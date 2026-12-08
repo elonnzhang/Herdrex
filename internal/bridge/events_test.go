@@ -70,3 +70,40 @@ func TestDiffOrder(t *testing.T) {
 func deletePane(ps []jsonapi.Pane, id string) []jsonapi.Pane {
 	return slices.DeleteFunc(ps, func(p jsonapi.Pane) bool { return p.ID == id })
 }
+
+// A closed workspace sends block_closed for each of its panes, then
+// session_destroyed, as the real server does for session.destroy.
+func TestDestroyClosesBlocks(t *testing.T) {
+	f := newFakeHerdr(t)
+	f.edit(func(s *fakeState) {
+		s.addWorkspace("w1", "one")
+		s.addTab("w1", "w1:t1", "w1:p1", "w1:p2")
+		s.addWorkspace("w2", "two")
+		s.addTab("w2", "w2:t1", "w2:p1")
+	})
+	b, conn := newRexBridge(t, f)
+	call(t, conn, "session.attach_all", P{"event_scope": "all"}, nil)
+	drain(t, conn)
+	f.edit(func(s *fakeState) {
+		s.snap.Workspaces = s.snap.Workspaces[1:]
+		s.snap.Tabs = s.snap.Tabs[1:]
+		s.snap.Panes = s.snap.Panes[2:]
+	})
+	if err := b.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	evs := drain(t, conn)
+	want := []string{"block_closed", "block_closed", "session_destroyed"}
+	if got := names(evs); !slices.Equal(got, want) {
+		t.Fatalf("events %v, want %v", got, want)
+	}
+	for i, pane := range []string{"w1:p1", "w1:p2"} {
+		var p struct {
+			BlockID string `json:"block_id"`
+		}
+		json.Unmarshal(evs[i].Payload, &p)
+		if p.BlockID != b.IDs.Rex("block", pane) {
+			t.Errorf("block_closed %d is %s, want %s", i, p.BlockID, pane)
+		}
+	}
+}

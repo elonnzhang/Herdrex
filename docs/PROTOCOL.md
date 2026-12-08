@@ -75,7 +75,7 @@ ID 规则 **[实测]**:Rex ID 为 `kind:uuid5(host_id, kind + "/" + herdr_id)`�
 
 | Rex 方法 | 桥接做法 | 状态 |
 |---|---|---|
-| `server.status` | 本地合成;`host_id` 来自 socket 路径,`instance_id` 每次启动新生成(第 2 节) | ◐ |
+| `server.status` | 本地合成;`host_id` 来自 socket 路径,`instance_id` 每次启动新生成(第 2 节),`started_at` 为桥接启动时刻 | ◐ |
 | `server.version` | 本地合成:`rex_version` 为 `herdrex/0.1`,`platform` 来自 Go 运行时,`commit` `built_at` `dirty` 来自构建信息。缺少 VCS 记录时省略 commit 和时间,不发 `built_at:""`(preview.23 的 `whoami` 不能把空串解为时间戳) | ✓ |
 | `server.whoami` | `{principal}`,principal 为 `{kind:"anonymous", transport:"tcp", display, remote_addr}`;Unix socket 上为 `{kind:"anonymous", transport:"unix", display:"unix socket"}`,没有 `remote_addr`(桥接不做鉴权) | ✓ |
 | `hosts.list` | 空列表 `{hosts:[], hash:"", diagnostics:[]}` | ✓ |
@@ -122,7 +122,7 @@ ID 规则 **[实测]**:Rex ID 为 `kind:uuid5(host_id, kind + "/" + herdr_id)`�
 | `session.focus_next_pane` `session.focus_previous_pane` | 按 layout 叶子顺序算出目标后 `pane.focus`;`wrap` 语义同 `focus_next_window` | ✓ |
 | `session.set_block_label` | `pane.rename`;空 label 清除 Herdr 的手动名。block 的 label 取 Herdr 手动名,没有时取终端标题(真实 server 用 flavor 名 "shell") | ✓ |
 | `session.zoom_block` | `pane.zoom {mode: toggle/on/off}`,结果 `{block_id, zoomed, revision}` | ✓ |
-| `session.swap_blocks` | `pane.swap {source_pane_id, target_pane_id}`,结果 `{revision}` | ✓ |
+| `session.swap_blocks` | `pane.swap {source_pane_id, target_pane_id}`,结果 `{revision}`。Herdr 总把焦点给 source,Rex 的焦点跟着原来有焦点的 block:活动窗口的焦点在 `other_block_id` 上时两者对调,两个都没有焦点时 swap 后再 `pane.focus` 回原来的 pane | ✓ |
 | `session.move_block` | `pane.move {destination:{type:"tab", tab_id, split, target_pane_id, ratio}}`;Herdr 对同一 tab 内的移动回 `changed:false, reason:"same_tab"` **[实测]**,所以同 tab 先 `pane.move` 到 `new_tab` 再移回,期间暂停刷新,客户端看不到中间的 tab。`side=before` 再 `pane.swap`。浮动 block 离开浮动层,这就是 Rex.app 的"停靠"。浮动 pane 在 Herdr 布局里没动过,所以停靠的位置就是它原来的位置(同 tab、同方向、同侧,锚点在另一侧)时只结束浮动,不调 `pane.move`,布局和比例与浮动前完全一样。结果 `{created_split_id, removed_split_id?, revision}` | ◐ |
 | `session.resize_pane` | `layout.set_split_ratio`(在 layout 树里找最内层、同方向、两侧分别含 before/after 的分割,转成 `path`)。同一 client 在 `float_block` 或停靠回原位后 500ms 内发来的第一条不应用,只加 revision,见第 6 节 | ✓ |
 | `block.close` | `pane.close`,结果 `{block_id, revision}` | ✓ |
@@ -186,7 +186,7 @@ ID 规则 **[实测]**:Rex ID 为 `kind:uuid5(host_id, kind + "/" + herdr_id)`�
 | Herdr 事件 / 来源 | Rex 事件 | 状态 |
 |---|---|---|
 | `workspace_created` | `session_created {session}`(只发给 `attach_all` 的连接);然后新会话里每个 pane 按 `pane_created` 一行发 `block_created`、`process_changed`,由 `session.create` 创建时再发 `block_owner_changed {reason:"create"}`;最后 `session_view_changed` | ◐ |
-| `workspace_closed` | `session_destroyed {session_id}` | ✓ |
+| `workspace_closed` | 先为它的每个 pane 发 `block_closed`,再发 `session_destroyed {session_id}`,与真实 server 一致 | ✓ |
 | `workspace_renamed` | `session_label_changed {label}`,再 `session_view_changed` | ✓ |
 | `workspace_moved` `workspace_reordered` | 按前后 workspace 顺序算出每次移动,发 `session_moved {session_id, before_session_id?}`(只发给 `attach_all` 的连接) | ✓ |
 | `tab_created` | `window_created {window_id, label}`,再 `session_view_changed` | ✓ |
@@ -302,7 +302,7 @@ WELCOME → 快照模板 → `resize` APC(布局尺寸)→ 每 100ms `pane.read 
 | T7 | 全屏程序 | `vim`、`top` 可用 | ✓ 2026-10-28(见 7.3) |
 | T8 | 尺寸 | Rex.app 不再记 `sizeRejected`;`size` 形状与真实 server 一致 | ✓ 2026-10-28 |
 | T9 | Rex.app 输入走哪条路径 | 记录 `client.key` 或 `block.event key` 的确切 payload | ✓ 2026-10-28(`client.key`,见 7.3) |
-| C3 | Rex 1.0.1(revision 31)客户端兼容性 | CLI 的 hello 为 `api_revision:31`、不带 `api_min_revision`,与桥接协商到 7;`internal/e2e` 全部通过 | 2026-12-08:`rex` 1.0.1 跑 `internal/e2e` 通过;Rex.app 1.0.0 待测 |
+| C3 | Rex 1.0.1(revision 31)客户端兼容性 | CLI 的 hello 为 `api_revision:31`、不带 `api_min_revision`,与桥接协商到 7;`internal/e2e` 全部通过;同一组 `rex` 命令在隔离的真实 Rex 1.0.1 和桥接上结果一致 | 2026-12-08:`rex` 1.0.1 通过(见 7.3);Rex.app 1.0.0 待测 |
 | C2 | Rex revision 18 客户端兼容性 | 协商 7,无交集时关闭 1008,发现接口仅列已实现方法,两种终端参数可用,启动票据可兑换 | 2026-11-23:Go 线级测试和 Rex CLI `api list --json` 在测试桥接通过,Rex.app 待测 |
 | L1 | 分割线拖拽 | Rex.app 拖动后保持,Herdr 比例一致 | ✓ 2026-10-28 |
 | L2 | 新建/关闭/重命名/切换 tab | 两侧一致 | ✓ 2026-10-29 |
@@ -494,6 +494,12 @@ WELCOME → 快照模板 → `resize` APC(布局尺寸)→ 每 100ms `pane.read 
 
 **拖选终点与收件人(2026-11-25)**:在隔离的原生 Rex `preview.23` 上,两个客户端附着同一会话。在字母行的 `C` 按下,移到 `G` 后在 `I` 松开,两端都收到 `CDEFGHI`。省略中间的移动事件时结果相同。反向从 `I` 到 `C` 得到 `CDEFGH`。在 `C` 单击没有复制事件。在 `C` 按下、移到 `G`、直接在 `C` 松开会保留最后一次移动的选区 `CDEFG`;若先移动回 `C` 再松开,得到 `C`。协商 revision 7 和 19 时结果相同。桥接回归还覆盖另一客户端滚动 5 行后松开,选区按当时画面从第 91 行到第 95 行。
 
+**Rex 1.0.1 CLI 对照(2026-12-08)**:隔离的真实 Rex 1.0.1(`rex server run --listen unix:///tmp/hx-api/rexsrv/s.sock --config /dev/null`)和 `herdrex --new` 起的桥接上,用 `HOME` 隔离的 `rex` 跑同一组命令:`new`、`split`(右 30%、下 40%、左)、`send` 和 `capture`、`focus`、`zoom` 开关、`swap`、`window new/rename/close`、`block close`、`kill`、`events --all --json`,以及 `block.method` 的 `title` `pwd` `size` `process`。`--ratio 30` 在 Herdr 里是 84/120 列(Rex 发 `ratio:0.7`,锚点占 70%)。找到三处不一致,修改后结果相同:
+- `swap`:真实 server 上焦点跟着原来有焦点的 block,与参数顺序无关;第三个 block 有焦点时焦点不动。桥接直接 `pane.swap`,Herdr 总把焦点给 source,所以焦点在 B 时 `swap A B` 把焦点移到 A,焦点在 C 时也移到 A。单元测试 `internal/bridge/swap_test.go` 的 `TestSwapKeepsFocus`。
+- `kill`:真实 server 在 `session_destroyed` 前为每个 block 发 `block_closed`,桥接只发 `session_destroyed`。单元测试 `events_test.go` 的 `TestDestroyClosesBlocks`。
+- `server status`:桥接的 `started` 每次调用都是当前时间,改为启动时刻。单元测试 `TestStatusStartedAt`。
+仍有差异、未改:`title`、`pwd` 的结果没有 `owner`(schema 允许在不知道时省略);新 split 的事件里桥接多发 `block_created` 和 `process_changed`(与 E1 记录的 `new_window` 一致);revision 19 以后的方法 `rex` 在本地就拒绝(`needs API revision 20, but the server uses revision 7`),不会发到桥接。
+
 ## 8. 工程
 
 - Go,单个二进制。WebSocket 用 `github.com/coder/websocket`。Rex 的 Go SDK 不公开,类型按 `rex-api.md` 和 `/api/help` 手写。
@@ -562,3 +568,4 @@ WELCOME → 快照模板 → `resize` APC(布局尺寸)→ 每 100ms `pane.read 
 - 2026-11-25:普通 shell 的数据流补发历史行,让 Rex.app 在本地处理滚动和选区。进入鼠标 TUI 后改走 `AttachMouse`,退出后恢复本地拖选。见 5.1 和 7.3 节。
 - 2026-11-25:修正普通 shell 拖选的松开终点和拖选中途滚动的行号换算。原生 Rex 的双客户端对照见 7.3 节。
 - 2026-12-08:按 Rex 1.0.1(commit `fd6318a2`,revision 31,支持 0–31)重新生成 `ref/rex-methods.md`。新增的 `client.undo_close` `focus_history.reverse` `session.transfer_window` `server.pairing.*`、`undoable` `idempotency_key` 参数、`event_dropped` 事件和 terminal 的 `program_resume_records` 都在 revision 7 之后,桥接仍只说 7,行为不变,3.1、3.2、3.4 节记下这些方法的状态。`rex` 1.0.1 的 hello 实测为 `api_revision:31` 且不带 `api_min_revision`(即 0),所以协商到 7。`internal/e2e` 给隔离 Herdr 设 `SHELL=/bin/sh`,用户 shell 的 dotfile 提示(如 mise 询问是否信任配置)不再吞掉测试输入。验证见 7.2 的 C3。
+- 2026-12-08:用 `rex` 1.0.1 对照隔离的真实 Rex server 验证(7.3):`session.swap_blocks` 的焦点跟着原来有焦点的 block,workspace 关掉时先发各 pane 的 `block_closed` 再发 `session_destroyed`,`server.status` 的 `started_at` 为桥接启动时刻。第 4 节 `workspace_closed` 一行随之更新。

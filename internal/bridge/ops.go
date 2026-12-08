@@ -443,7 +443,38 @@ func hSwap(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return b.revised(ctx, x.WorkspaceID, "pane.swap", map[string]any{"source_pane_id": a, "target_pane_id": o})
+	// Herdr focuses the source pane; Rex keeps focus on the block that had it
+	// in the active window, or where it was when neither block had it.
+	focused := b.activeFocus(ctx, x.WorkspaceID)
+	if focused == o {
+		a, o = o, a
+	}
+	if err := b.call(ctx, "pane.swap", map[string]any{"source_pane_id": a, "target_pane_id": o}, nil); err != nil {
+		return nil, err
+	}
+	if focused != "" && focused != a {
+		if err := b.call(ctx, "pane.focus", map[string]any{"pane_id": focused}, nil); err != nil {
+			log.Printf("swap: refocus %s: %v", focused, err)
+		}
+	}
+	return map[string]any{"revision": b.settle(ctx, x.WorkspaceID)}, nil
+}
+
+// activeFocus is the focused pane of the workspace's active tab, or "" when
+// it cannot be read.
+func (b *Bridge) activeFocus(ctx context.Context, ws string) string {
+	s, err := b.current(ctx)
+	if err != nil {
+		return ""
+	}
+	for _, w := range s.Workspaces {
+		if w.ID == ws {
+			if l, err := b.H.Layout(ctx, w.ActiveTabID); err == nil {
+				return l.Focused
+			}
+		}
+	}
+	return ""
 }
 
 // placement is a list_blocks item. Like Rex, it leaves owner out when the

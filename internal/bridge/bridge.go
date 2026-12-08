@@ -254,6 +254,12 @@ func (b *Bridge) refreshAfter(ctx context.Context, t time.Duration) error {
 		b.viewChanged(w.ID)
 	}
 	for _, id := range destroyed {
+		// The real server closes the blocks first, each with block_closed.
+		for _, p := range prev.Panes {
+			if p.WorkspaceID == id {
+				b.sessionEvent(id, ev("block_closed", map[string]any{"block_id": b.IDs.Rex("block", p.ID)}))
+			}
+		}
 		b.srv.Emit("session_destroyed", map[string]any{"session_id": b.IDs.Rex("session", id)})
 	}
 	b.sessionMoves(snap)

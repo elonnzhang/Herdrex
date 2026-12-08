@@ -66,7 +66,7 @@ func (b *Bridge) status() map[string]any {
 		"pid":              0,
 		"instance_id":      b.instance,
 		"host_id":          b.IDs.HostID,
-		"started_at":       time.Now().UTC().Format(time.RFC3339),
+		"started_at":       b.epoch.UTC().Format(time.RFC3339),
 		"exit_empty":       false,
 		"session_count":    n,
 		"api_revision":     rex.APIRevision,
