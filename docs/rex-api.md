@@ -6,6 +6,8 @@
 
 2026-11-23 更新:已用 Rex `0.1.0-preview.21` 核对 revision 18 的 `/api/help` 和 `/llms.txt`。`ref/rex-methods.md` 按 revision 18 生成。本文其余内容保留 revision 7 基线,Herdrex 已跟进的项目见 `PROTOCOL.md` 第 9 节。
 
+2026-12-08 更新:`ref/rex-methods.md` 按 Rex 1.0.1(revision 31)重新生成。server 会把消息换成客户端协商到的 revision 的形状,所以本文的 revision 7 规则仍然成立。
+
 标记:**[实测]** 在隔离的 Rex server 或 Rex.app 上验证过;**[文档]** 来自 `/llms.txt`;**[待定]** 未确认。
 
 ## 1. 端点 [文档]

@@ -65,6 +65,10 @@ func start(t *testing.T) *env {
 				"XDG_CONFIG_HOME=" + config,
 				"XDG_STATE_HOME=" + filepath.Join(dir, "state"),
 				"HERDR_SOCKET_PATH=" + socket,
+				// Panes run $SHELL. The user's shell reads their dotfiles,
+				// which may prompt (mise asks to trust its config) and
+				// swallow the input the tests type.
+				"SHELL=/bin/sh",
 			},
 		},
 		rexBin: rexBin,

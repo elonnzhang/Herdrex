@@ -6,7 +6,7 @@
 
 | 方法 | 参数 | 结果 |
 |---|---|---|
-| `block.close` | **session_id**: string, block_id: string, window_id: string, keep_last: boolean | **block_id**: string, **revision**: integer |
+| `block.close` | **session_id**: string, block_id: string, window_id: string, keep_last: boolean, undoable: boolean | **block_id**: string, **revision**: integer |
 | `block.event` | **session_id**: string, **block_id**: string, **event**: object | — |
 | `block.method` | **session_id**: string, **block_id**: string, **method**: string, args: any | — |
 | `block_creator.list` | — | **creators**: array? |
@@ -19,7 +19,9 @@
 | `client.reply` | **call_id**: string, result: any, error: object? | — |
 | `client.set_label` | **label**: string | — |
 | `client.set_script` | **scripts**: array? | bindings: array?, all_keys: boolean, diagnostics: array? |
+| `client.undo_close` | — | session_id: string, window_id: string, block_id: string |
 | `data.connect` | **session_id**: string, **block_id**: string, **data_ref_id**: string, subprotocol: string | **ticket**: string, **expires_in_ms**: integer |
+| `focus_history.reverse` | session_id: string, not_session_id: string, window_id: string, not_window_id: string, cursor: integer | **reversed**: boolean, cursor: integer, session_id: string, window_id: string, block_id: string |
 | `help.all` | — | — |
 | `hosts.list` | — | **hosts**: array?, **hash**: string, diagnostics: array? |
 | `hosts.put` | **host**: object | **host**: object, **hash**: string |
@@ -27,7 +29,12 @@
 | `server.apple.grant_file_access` | **files**: array? | **files**: array? |
 | `server.apple.privacy_status` | — | **services**: array?, responsible_path: string |
 | `server.config_reload` | — | **generation**: integer, **diagnostics**: array? |
-| `server.status` | — | **pid**: integer, **instance_id**: string, host_id: string, **started_at**: string, **exit_empty**: boolean, **session_count**: integer, tailscale: object, api_revision: integer, api_min_revision: integer, **config**: object, listeners: array? |
+| `server.pairing.close` | — | **pairing**: object |
+| `server.pairing.confirm` | **device_id**: string | **pairing**: object |
+| `server.pairing.open` | name: string | **pairing**: object, **link**: string |
+| `server.pairing.reject` | **device_id**: string | **pairing**: object |
+| `server.pairing.remove` | **device_id**: string | **pairing**: object |
+| `server.status` | — | **pid**: integer, **instance_id**: string, host_id: string, **started_at**: string, **exit_empty**: boolean, **session_count**: integer, tailscale: object, pairing: object, api_revision: integer, api_min_revision: integer, **config**: object, listeners: array? |
 | `server.stop` | if_idle: boolean | — |
 | `server.tailscale.disable` | — | **tailscale**: object |
 | `server.tailscale.enable` | hostname: string, **allow_tailnet_members**: boolean, auth_key: string, advertise_tags: array?, control_url: string | **tailscale**: object |
@@ -40,10 +47,10 @@
 | `session.attach_all` | **event_scope**: string | **sessions**: array? |
 | `session.bootstrap` | **event_scope**: string, preferred_session_id: string, attach_session_ids: array?, data_tickets: array? | **client_id**: string, **server_status**: object, **attach_all**: object, **selected_session**: object?, attached_sessions: array?, data_tickets: array? |
 | `session.close_layer` | **session_id**: string, **layer_id**: string? | **revision**: integer |
-| `session.close_window` | **session_id**: string, window_id: string? | **revision**: integer |
-| `session.create` | label: string, initial_windows: array? | **session_id**: string, initial_windows: array? |
+| `session.close_window` | **session_id**: string, window_id: string?, undoable: boolean | **revision**: integer |
+| `session.create` | label: string, initial_windows: array?, idempotency_key: string | **session_id**: string, initial_windows: array? |
 | `session.describe_block` | **session_id**: string, **block_id**: string? | **block**: object, api: object |
-| `session.destroy` | **session_id**: string | — |
+| `session.destroy` | **session_id**: string, undoable: boolean | — |
 | `session.detach` | **session_id**: string | — |
 | `session.detach_block` | **session_id**: string, **block_id**: string? | **revision**: integer |
 | `session.disown_block` | **session_id**: string, block_ids: array? | **blocks**: array? |
@@ -63,10 +70,10 @@
 | `session.move` | **session_id**: string, before_session_id: string? | — |
 | `session.move_block` | **session_id**: string, **block_id**: string?, **anchor_block_id**: string?, direction: horizontal\|vertical, side: before\|after, ratio: number | **created_split_id**: string?, removed_split_id: string?, **revision**: integer |
 | `session.move_window` | **session_id**: string, **window_id**: string?, before_window_id: string? | **revision**: integer |
-| `session.new_block` | **session_id**: string, **flavor**: string, options: any, label: string | **block_id**: string?, **revision**: integer |
-| `session.new_layer` | **session_id**: string, window_id: string?, **bounds**: number[]\|object, **layout**: object?, focus: boolean | **layer_id**: string?, **block_ids**: array?, **revision**: integer |
-| `session.new_split` | **session_id**: string, anchor_id: string?, window_id: string?, **direction**: horizontal\|vertical, **side**: before\|after, ratio: number, **layout**: object?, focus: boolean | **anchor_id**: string?, **block_ids**: array?, **split_ids**: array?, **revision**: integer |
-| `session.new_window` | **session_id**: string, window_label: string, layout: object?, focus: boolean? | **window_id**: string?, **block_ids**: array?, **revision**: integer |
+| `session.new_block` | **session_id**: string, **flavor**: string, options: any, label: string, idempotency_key: string | **block_id**: string?, **revision**: integer |
+| `session.new_layer` | **session_id**: string, window_id: string?, **bounds**: number[]\|object, **layout**: object?, focus: boolean, idempotency_key: string | **layer_id**: string?, **block_ids**: array?, **revision**: integer |
+| `session.new_split` | **session_id**: string, anchor_id: string?, window_id: string?, **direction**: horizontal\|vertical, **side**: before\|after, ratio: number, **layout**: object?, focus: boolean, idempotency_key: string | **anchor_id**: string?, **block_ids**: array?, **split_ids**: array?, **revision**: integer |
+| `session.new_window` | **session_id**: string, window_label: string, layout: object?, focus: boolean?, idempotency_key: string | **window_id**: string?, **block_ids**: array?, **revision**: integer |
 | `session.own_block` | **session_id**: string, block_ids: array?, mode: string | **blocks**: array? |
 | `session.raise_layer` | **session_id**: string, **layer_id**: string?, relative_layer_id: string? | **revision**: integer |
 | `session.resize_layer` | **session_id**: string, **layer_id**: string?, **bounds**: number[]\|object | **revision**: integer |
@@ -76,6 +83,7 @@
 | `session.set_layer_state` | **session_id**: string, **layer_id**: string?, **state**: string, focus: boolean | **revision**: integer |
 | `session.set_window_label` | **session_id**: string, **window_id**: string?, label: string | **revision**: integer |
 | `session.swap_blocks` | **session_id**: string, **block_id**: string?, **other_block_id**: string? | **revision**: integer |
+| `session.transfer_window` | **session_id**: string, **window_id**: string, **to_session_id**: string, before_window_id: string?, focus: boolean? | **revision**: integer, **to_revision**: integer |
 | `session.view` | **session_id**: string | **revision**: integer, **session_id**: string?, label: string, active_window_id: string?, windows: array? |
 | `session.zoom_block` | **session_id**: string, block_id: string?, window_id: string?, zoom: boolean? | **block_id**: string?, **zoomed**: boolean, **revision**: integer |
 | `target.complete` | **kinds**: array?, **prefix**: string, context: object?, scope: object? | **completions**: array? |
@@ -85,6 +93,8 @@
 
 | 方法 | args | 结果 |
 |---|---|---|
+| `com.superlogical.fs.download_begin` | **ref**: string, **paths**: array?, recursive: boolean | **ticket**: string, **expires_in_ms**: integer, **roots**: integer, **entries**: integer, **size**: integer |
+| `com.superlogical.fs.upload_begin` | **ref**: string, path: string, **roots**: integer, **entries**: integer, **size**: integer | **ticket**: string, **expires_in_ms**: integer, **path**: string |
 | `com.superlogical.onboarding.set_step` | **step**: string | **generation**: integer, step: string |
 | `com.superlogical.onboarding.state` | — | **generation**: integer, step: string |
 | `com.superlogical.terminal.blob_read` | id: integer, offset: integer, max_bytes: integer | **id**: integer, **data**: string, **total**: integer, **eof**: boolean |
@@ -97,6 +107,7 @@
 | `com.superlogical.terminal.modes` | — | **screen**: string, **modes**: array? |
 | `com.superlogical.terminal.ports` | — | **status**: string, **ports**: object[], **processes**: object[], truncated: boolean, id: integer |
 | `com.superlogical.terminal.process` | — | **last_exit**: object?, child: object?, foreground: object?, ancestors: array?, home: string |
+| `com.superlogical.terminal.program_resume_records` | — | **records**: object[] |
 | `com.superlogical.terminal.program_status` | — | **records**: object[] |
 | `com.superlogical.terminal.pwd` | — | pwd: string, owner: object? |
 | `com.superlogical.terminal.reset` | — | — |
@@ -106,7 +117,7 @@
 | `com.superlogical.terminal.title` | — | **title**: string, owner: object? |
 | `com.superlogical.terminal.upload_begin` | **ref**: string, **name**: string, **size**: integer, batch: string, index: integer, count: integer | **ticket**: string, **expires_in_ms**: integer |
 | `com.superlogical.terminal.write` | **data**: string | **bytes_written**: integer |
-| `com.superlogical.tunnel.info` | — | **flavor**: string, target: string, address: string, client_address: string, client_target: string, last_owner: string, **connections**: integer |
+| `com.superlogical.tunnel.info` | — | **flavor**: string, target: string, address: string, requested_path: string, ssh_agent: boolean, client_address: string, client_target: string, last_owner: string, **connections**: integer |
 
 ## Block 事件
 
@@ -119,6 +130,7 @@
 | `com.superlogical.terminal` | `desktop_notification` | **title**: string, **body**: string |
 | `com.superlogical.terminal` | `ports_changed` | **status**: string, **ports**: object[], **processes**: object[], truncated: boolean, id: integer |
 | `com.superlogical.terminal` | `process_changed` | **generation**: integer, **foreground**: object?, ancestors: array? |
+| `com.superlogical.terminal` | `program_resume_changed` | **records**: object[], **reason**: string |
 | `com.superlogical.terminal` | `program_status_changed` | **id**: string, **record**: object, **reason**: string |
 | `com.superlogical.terminal` | `program_status_removed` | **ids**: string[], **reason**: string |
 | `com.superlogical.terminal` | `progress_report` | **state**: string, progress: integer? |

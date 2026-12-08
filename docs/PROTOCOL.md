@@ -84,7 +84,8 @@ ID 规则 **[实测]**:Rex ID 为 `kind:uuid5(host_id, kind + "/" + herdr_id)`�
 | `target.complete` | 与 `target.resolve` 共用范围规则。`scope.session` 接受完整 block ID,省略 scope 时用调用方 block 所在的会话补全窗口和 block。按 kinds 分组补全 label、窗口序号和短 ID(末 6 位十六进制),scope 无匹配时回空列表 | ◐ |
 | `help.all` / `GET /api/help` | 用上游 schema 描述已注册方法。HTTP 结果额外带 `http` 端点信息 | ◐ |
 | `session.help` | 未实现 | ○ |
-| `hosts.put` `hosts.remove` `server.stop` `server.config_reload` `server.tailscale.enable` `server.tailscale.disable` `server.tailscale.login` `server.tailscale.logout` `server.tailscale.rename` `server.apple.grant_file_access` `server.apple.privacy_status` | 无对应 | ✗ |
+| `hosts.put` `hosts.remove` `server.stop` `server.config_reload` `server.tailscale.enable` `server.tailscale.disable` `server.tailscale.login` `server.tailscale.logout` `server.tailscale.rename` `server.apple.grant_file_access` `server.apple.privacy_status` `server.pairing.open` `server.pairing.close` `server.pairing.confirm` `server.pairing.reject` `server.pairing.remove` | 无对应 | ✗ |
+| `client.undo_close` `focus_history.reverse` | revision 19–31 之间新增(同时还有 `block.close` `session.close_window` `session.destroy` 的 `undoable`,和 `session.create` `new_*` 的 `idempotency_key`)。桥接只说 revision 7,协商到 7 的客户端不该调用它们;未实现 | ○ |
 | `client.list` | 桥接本地记录:`connected_at` 为连接时刻,attach 过会话时带 `session_ids`;支持 `session_id`、`kinds` 过滤 | ✓ |
 | `client.set_label` | 改本连接 `info.label`,空串删除 | ✓ |
 | `client.action` `client.inspect` `client.perform` `client.reply` `client.set_script` | 客户端之间的动作与脚本,桥接不提供 | ✗ |
@@ -108,6 +109,7 @@ ID 规则 **[实测]**:Rex ID 为 `kind:uuid5(host_id, kind + "/" + herdr_id)`�
 | `session.move_window` | `tab.move`(`before_window_id` 换算成 `insert_index`),结果 `{revision}` | ✓ |
 | `session.focus_next_window` `session.focus_previous_window` | 按 tab 顺序算出目标后 `tab.focus`;`wrap` 为假时到头不动、revision 不变。没有窗口时 `conflict` | ✓ |
 | `session.list_clients` | 桥接本地记录,`connected_at` 为 attach 时刻,不带 `session_ids` | ✓ |
+| `session.transfer_window` | revision 19–31 之间新增。Herdr 有 `pane.move` 到别的 workspace,但没有整 tab 跨 workspace 移动;未实现 | ○ |
 
 ### 3.3 block 与布局
 
@@ -153,6 +155,8 @@ ID 规则 **[实测]**:Rex ID 为 `kind:uuid5(host_id, kind + "/" + herdr_id)`�
 | `modes` `input_mode` `clipboard_read` `list_dir` `blob_read` | 无对应 | ✗ |
 | 方法名 `com.superlogical.terminal.<m>` 作为顶层方法调用 | 支持 Rex 的 `{session_id, block_id, args}` 和桥接原有的平铺参数,两种格式均进入同一个处理器 | ◐ |
 | `download_begin` `ports` `com.superlogical.tunnel.info` | revision 18 参考表收录,桥接尚未实现 | ○ |
+| `program_resume_records`,事件 `program_resume_changed`;creator `com.superlogical.fs` 的 `upload_begin` `download_begin` | Rex 1.0.1(revision 31)参考表收录。Herdr 没有 OSC 7577 记录,桥接也不提供 fs creator;未实现 | ○ |
+| `block.method` `{session_id, block_id, method, args}` | 按 `method` 分到上面的终端方法,不认识的回 `method_not_found` | ✓ |
 
 ### 3.5 输入
 
@@ -298,6 +302,7 @@ WELCOME → 快照模板 → `resize` APC(布局尺寸)→ 每 100ms `pane.read 
 | T7 | 全屏程序 | `vim`、`top` 可用 | ✓ 2026-10-28(见 7.3) |
 | T8 | 尺寸 | Rex.app 不再记 `sizeRejected`;`size` 形状与真实 server 一致 | ✓ 2026-10-28 |
 | T9 | Rex.app 输入走哪条路径 | 记录 `client.key` 或 `block.event key` 的确切 payload | ✓ 2026-10-28(`client.key`,见 7.3) |
+| C3 | Rex 1.0.1(revision 31)客户端兼容性 | CLI 的 hello 为 `api_revision:31`、不带 `api_min_revision`,与桥接协商到 7;`internal/e2e` 全部通过 | 2026-12-08:`rex` 1.0.1 跑 `internal/e2e` 通过;Rex.app 1.0.0 待测 |
 | C2 | Rex revision 18 客户端兼容性 | 协商 7,无交集时关闭 1008,发现接口仅列已实现方法,两种终端参数可用,启动票据可兑换 | 2026-11-23:Go 线级测试和 Rex CLI `api list --json` 在测试桥接通过,Rex.app 待测 |
 | L1 | 分割线拖拽 | Rex.app 拖动后保持,Herdr 比例一致 | ✓ 2026-10-28 |
 | L2 | 新建/关闭/重命名/切换 tab | 两侧一致 | ✓ 2026-10-29 |
@@ -556,3 +561,4 @@ WELCOME → 快照模板 → `resize` APC(布局尺寸)→ 每 100ms `pane.read 
 - 2026-11-25:按 Rex `0.1.0-preview.23` 对齐 `target.resolve` 和 `target.complete` 的会话选择。完整 block ID 可选所属会话,窗口和 block 的查询与补全也可从调用方 block 确定范围。`server.version` 省略未知的构建时间,使 `rex whoami --json` 在没有 VCS 信息的构建上也能报告会话。验证见 7.2 的 R2。
 - 2026-11-25:普通 shell 的数据流补发历史行,让 Rex.app 在本地处理滚动和选区。进入鼠标 TUI 后改走 `AttachMouse`,退出后恢复本地拖选。见 5.1 和 7.3 节。
 - 2026-11-25:修正普通 shell 拖选的松开终点和拖选中途滚动的行号换算。原生 Rex 的双客户端对照见 7.3 节。
+- 2026-12-08:按 Rex 1.0.1(commit `fd6318a2`,revision 31,支持 0–31)重新生成 `ref/rex-methods.md`。新增的 `client.undo_close` `focus_history.reverse` `session.transfer_window` `server.pairing.*`、`undoable` `idempotency_key` 参数、`event_dropped` 事件和 terminal 的 `program_resume_records` 都在 revision 7 之后,桥接仍只说 7,行为不变,3.1、3.2、3.4 节记下这些方法的状态。`rex` 1.0.1 的 hello 实测为 `api_revision:31` 且不带 `api_min_revision`(即 0),所以协商到 7。`internal/e2e` 给隔离 Herdr 设 `SHELL=/bin/sh`,用户 shell 的 dotfile 提示(如 mise 询问是否信任配置)不再吞掉测试输入。验证见 7.2 的 C3。
