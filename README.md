@@ -26,7 +26,7 @@ go install github.com/elonnzhang/herdrex/cmd/herdrex@latest
 curl -fsSL https://raw.githubusercontent.com/elonnzhang/Herdrex/main/install.sh | sh
 ```
 
-`install.sh` downloads the archive for your system from the latest [GitHub Release](https://github.com/elonnzhang/Herdrex/releases), checks it against `checksums.txt`, and installs `herdrex` beside the one already on your PATH, else in `/usr/local/bin` or `~/.local/bin`. It leaves a Homebrew install alone and tells you to run `brew upgrade` instead. Run it again to update. `checksums.txt` is not signed and comes from the same Release as the archive, so it catches a damaged download but not a replaced Release. `HERDREX_VERSION=v0.1.0` picks a release, `HERDREX_INSTALL_DIR` the directory. Pushing a `v*` tag builds the archives for all four platforms in GitHub Actions (`.github/workflows/release.yml`). The Homebrew formula in `elonnzhang/homebrew-tap` is bumped by hand after each release with `scripts/bump-tap.sh`.
+`install.sh` downloads the archive for your system from the latest [GitHub Release](https://github.com/elonnzhang/Herdrex/releases), checks it against `checksums.txt`, and installs `herdrex` beside the one already on your PATH, else in `/usr/local/bin` or `~/.local/bin`. It leaves a Homebrew install alone and tells you to run `brew upgrade` instead. Run it again to update. `checksums.txt` is not signed and comes from the same Release as the archive, so it catches a damaged download but not a replaced Release. `HERDREX_VERSION=v0.1.0` picks a release, `HERDREX_INSTALL_DIR` the directory. Pushing a `v*` tag builds the archives for all four platforms in GitHub Actions (`.github/workflows/release.yml`). `scripts/release.sh vX.Y.Z` tags and pushes the release, waits for the workflow, checks the archive, and bumps the Homebrew formula in `elonnzhang/homebrew-tap` (`scripts/bump-tap.sh`).
 
 `herdrex update` (or `herdrex upgrade`) does the upgrade for you through the way you installed it: `brew update` and `brew upgrade` for a Homebrew install, `go install ...@latest` when the binary is in `$GOBIN` or `$GOPATH/bin`, and, for a binary `install.sh` installed, the `install.sh` of the latest release tag (never the one on `main`). For a binary anywhere else, such as one built from source, pick with `--channel brew|go|script`; `--dry-run` prints the commands without running them. A herdrex that is already running keeps the old version until you restart it.
 
@@ -157,49 +157,15 @@ When an agent in a pane is blocked or done, the bridge sends Rex.app a `desktop_
 
 ## Limits
 
-Herdr has no floating layers, so herdrex keeps them itself: a floating pane stays in Herdr's layout and only the Rex view floats it, and a new floating pane is a Herdr pane split off the window and then floated, so it runs where Herdr runs (on the remote machine under `herdrex ssh`). Floating layers live in the bridge's memory: after a restart the panes are tiled again. Herdr has no detached blocks, Lua scripts or client actions, so the Rex methods for them fail. `docs/PROTOCOL.md` lists every method and event with its mapping, and section 6 lists the known gaps.
-
-## Packages
-
-One Go module, `github.com/elonnzhang/herdrex`. The packages under `pkg/` can be used on their own.
-
-| Package | Contents |
-|---|---|
-| `pkg/rex` | Rex protocol types: hello, welcome, requests, responses, events, error and close codes, the session view |
-| `pkg/rex/client` | Rex client: dial `unix://`, `http://` or `https://`, make calls, read events in order, open a block's terminal stream |
-| `pkg/rex/server` | Rex server framework: the handshake, event seq, request order, attachments and the events they select, clients, data tickets |
-| `pkg/rex/termstream` | Encoding and decoding of the terminal data stream |
-| `pkg/herdr` | Herdr's socket path rules |
-| `pkg/herdr/jsonapi` | Client for Herdr's JSON API (`herdr.sock`) |
-| `pkg/herdr/term` | Client for Herdr's direct terminal protocol (`herdr-client.sock`) |
-| `pkg/herdr/endpoint` | Client for Herdr's endpoint protocol (`herdr-client.sock`) |
-| `pkg/herdr/cli` | Wrapper for the `herdr` command: version, status, sessions, schema, and an isolated `herdr server` |
-| `internal/bridge` | The mapping from Rex methods to Herdr calls and from Herdr events to Rex events |
-| `internal/registry` | The records of the bridges running on this machine, for `herdrex ls` and `herdrex stop` |
-| `plugin` | The Rex Lua plugin that `herdrex rex install` writes |
+Herdr has no floating layers, so herdrex keeps them itself: a floating pane stays in Herdr's layout and only the Rex view floats it, and a new floating pane is a Herdr pane split off the window and then floated, so it runs where Herdr runs (on the remote machine under `herdrex ssh`). Floating layers live in the bridge's memory: after a restart the panes are tiled again. Herdr has no detached blocks, Lua scripts or client actions, so the Rex methods for them fail.
 
 ## Development
 
-```sh
-go test ./...
-REX_TEST_SERVER=http://127.0.0.1:7388 go test ./pkg/rex/client/   # also runs against a live Rex server or bridge
-HERDREX_TRACE=1 ./bin/herdrex ...                                  # logs every request, event and frame
-HERDR_TEST_SOCKET=/tmp/hx-live/herdr.sock HERDR_TEST_BIN=$(command -v herdr) go test -p 1 -run Live ./pkg/herdr/...   # live tests, isolated Herdr only
-HERDR_SOCKET_PATH=path/to/herdr-socket herdr                         # enter herdr
-```
-
-The test with `REX_TEST_SERVER` creates a session on that server and destroys it at the end. The `pkg/herdr` live tests create and close workspaces and tabs, so point `HERDR_TEST_SOCKET` at a Herdr server started only for them (`docs/TESTING.md`); the `cli` test starts its own. `docs/TESTING.md` sets up an isolated Herdr, Rex server and Rex client under `/tmp/rexbridge`, so tests don't touch the ones you use every day.
+Run `sh scripts/check.sh` for the build, vet, and offline tests.
 
 ## Docs
 
 The docs are in Chinese.
 
-- `docs/USAGE.md`: the usage guide: the three ways to run herdrex (the local Herdr, a remote Herdr through `herdrex ssh`, herdrex on the remote host), how each combines with HTTP or a Unix socket, limits and troubleshooting
-- `BRIDGE.md`: one diagram of how herdrex sits between Rex and Herdr, and how their objects, input, output and events map
-- `docs/PROTOCOL.md`: how the two sides map, the mapping and status of every method and event, the test checklist
-- `docs/herdr-api.md`: the Herdr socket API (basis of `pkg/herdr/jsonapi`)
-- `docs/herdr-client-protocols.md`: the direct terminal protocol and the endpoint protocol on Herdr's client socket, and how they differ
-- `docs/rex-api.md`: the Rex control and data protocols (basis of `pkg/rex`)
-- `docs/ref/`: per-method field tables, generated by `tools/apidoc/gen.py`
-- `docs/TESTING.md`: the isolated test environment
-- `docs/remote-herdr.md`: how `herdrex ssh` reaches a remote Herdr
+- [Usage guide](docs/USAGE.md) covers local and remote setups, listeners, and troubleshooting.
+- [Herdr method reference](docs/ref/herdr-methods.md) and [Rex method reference](docs/ref/rex-methods.md) list API fields.

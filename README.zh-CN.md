@@ -26,7 +26,7 @@ go install github.com/elonnzhang/herdrex/cmd/herdrex@latest
 curl -fsSL https://raw.githubusercontent.com/elonnzhang/Herdrex/main/install.sh | sh
 ```
 
-`install.sh` 按你的系统从最新的 [GitHub Release](https://github.com/elonnzhang/Herdrex/releases) 下载压缩包,用 `checksums.txt` 校验后,装到 PATH 上已有的 `herdrex` 旁边,没有就装到 `/usr/local/bin` 或 `~/.local/bin`。Homebrew 装的不动,提示改用 `brew upgrade`。再运行一次就是更新。`checksums.txt` 没有签名,和压缩包来自同一个 Release,只能发现下载损坏,发现不了 Release 被整个替换。`HERDREX_VERSION=v0.1.0` 指定版本,`HERDREX_INSTALL_DIR` 指定目录。推送 `v*` 标签后,GitHub Actions(`.github/workflows/release.yml`)会自动构建四个平台的压缩包并发布。`elonnzhang/homebrew-tap` 里的 Homebrew formula 在每次发布后用 `scripts/bump-tap.sh` 手动更新。
+`install.sh` 按你的系统从最新的 [GitHub Release](https://github.com/elonnzhang/Herdrex/releases) 下载压缩包,用 `checksums.txt` 校验后,装到 PATH 上已有的 `herdrex` 旁边,没有就装到 `/usr/local/bin` 或 `~/.local/bin`。Homebrew 装的不动,提示改用 `brew upgrade`。再运行一次就是更新。`checksums.txt` 没有签名,和压缩包来自同一个 Release,只能发现下载损坏,发现不了 Release 被整个替换。`HERDREX_VERSION=v0.1.0` 指定版本,`HERDREX_INSTALL_DIR` 指定目录。推送 `v*` 标签后,GitHub Actions(`.github/workflows/release.yml`)会自动构建四个平台的压缩包并发布。`scripts/release.sh vX.Y.Z` 打标签并推送、等发布工作流跑完、核对压缩包,再更新 `elonnzhang/homebrew-tap` 里的 Homebrew formula(`scripts/bump-tap.sh`)。
 
 `herdrex update`(或 `herdrex upgrade`)按安装渠道升级:Homebrew 安装执行 `brew update` 和 `brew upgrade`,二进制在 `$GOBIN` 或 `$GOPATH/bin` 时执行 `go install ...@latest`,`install.sh` 装的则运行最新 release 标签下的 `install.sh`(不用 `main` 上的)。二进制在其他位置(例如自己编译的)时用 `--channel brew|go|script` 指定;`--dry-run` 只打印命令不执行。已经在运行的 herdrex 要重启后才会用新版本。
 
@@ -139,45 +139,13 @@ pane 里的 agent 需要处理(blocked)或完成(done)时,桥接给 Rex.app 发 
 
 ## 限制
 
-Herdr 没有浮动层,所以由 herdrex 自己记:浮动的 pane 留在 Herdr 布局里,只在 Rex 的视图里浮起来;新建浮动 pane 是先从窗口里拆出一个 Herdr pane 再浮动,所以它在 Herdr 所在的机器上运行(`herdrex ssh` 时在远端)。浮动层只在桥接内存里,重启后这些 pane 回到平铺。Herdr 没有 detached block、Lua 脚本和客户端动作,对应的 Rex 方法会失败。每个方法和事件的映射见 `docs/PROTOCOL.md`,已知差异在第 6 节。
-
-## 包
-
-一个 Go module `github.com/elonnzhang/herdrex`。`pkg/` 下的包可以单独用。
-
-| 包 | 内容 |
-|---|---|
-| `pkg/rex` | Rex 协议类型:hello、welcome、请求、响应、事件、错误码和关闭码、session view |
-| `pkg/rex/client` | Rex 客户端:dial `unix://`、`http://` 或 `https://`,发起调用,按顺序读事件,打开 block 的终端流 |
-| `pkg/rex/server` | Rex server 框架:握手、事件序号、请求顺序、attachment 及其选择的事件、客户端、data ticket |
-| `pkg/rex/termstream` | 终端数据流的编解码 |
-| `pkg/herdr` | Herdr 的 socket 路径规则 |
-| `pkg/herdr/jsonapi` | Herdr JSON API(`herdr.sock`)的客户端 |
-| `pkg/herdr/term` | Herdr 直连终端协议(`herdr-client.sock`)的客户端 |
-| `pkg/herdr/endpoint` | Herdr endpoint 协议(`herdr-client.sock`)的客户端 |
-| `pkg/herdr/cli` | `herdr` 命令的封装:version、status、sessions、schema,以及隔离的 `herdr server` |
-| `internal/bridge` | Rex 方法与 Herdr 调用的映射,以及 Herdr 事件到 Rex 事件的映射 |
+Herdr 没有浮动层,所以由 herdrex 自己记:浮动的 pane 留在 Herdr 布局里,只在 Rex 的视图里浮起来;新建浮动 pane 是先从窗口里拆出一个 Herdr pane 再浮动,所以它在 Herdr 所在的机器上运行(`herdrex ssh` 时在远端)。浮动层只在桥接内存里,重启后这些 pane 回到平铺。Herdr 没有 detached block、Lua 脚本和客户端动作,对应的 Rex 方法会失败。
 
 ## 开发
 
-```sh
-go test ./...
-REX_TEST_SERVER=http://127.0.0.1:7388 go test ./pkg/rex/client/   # 另外对一个运行中的 Rex server 或桥接跑一遍
-HERDREX_TRACE=1 ./bin/herdrex ...                                  # 记录每个请求、事件和帧
-HERDR_TEST_SOCKET=/tmp/hx-live/herdr.sock HERDR_TEST_BIN=$(command -v herdr) go test -p 1 -run Live ./pkg/herdr/...   # 实测,只对隔离的 Herdr
-HERDR_SOCKET_PATH=path/to/herdr-socket herdr                         # 进入 herdr
-```
-
-带 `REX_TEST_SERVER` 的测试会在那个 server 上建一个 session,结束时销毁。`pkg/herdr` 的实测会创建、关闭 workspace 和 tab,所以 `HERDR_TEST_SOCKET` 要指向专门为它起的 Herdr server(`docs/TESTING.md`);`cli` 的实测自己起 server。`docs/TESTING.md` 在 `/tmp/rexbridge` 下搭一套隔离的 Herdr、Rex server 和 Rex 客户端,测试不会碰你日常用的那一套。
+用 `sh scripts/check.sh` 构建,运行 `go vet` 和离线测试。
 
 ## 文档
 
-- `docs/USAGE.md`:使用说明:三种用法(本机的 Herdr、`herdrex ssh` 拿来远端的 Herdr、herdrex 跑在远端)和监听方式(HTTP、Unix socket)的组合,以及限制和排查
-- `BRIDGE.md`:一张图说明 herdrex 怎样连接 Rex 和 Herdr,以及对象、输入、输出和事件怎样对应
-- `docs/PROTOCOL.md`:两侧的对应关系、每个方法和事件的映射与状态、验证清单
-- `docs/herdr-api.md`:Herdr socket API 规格(`pkg/herdr/jsonapi` 的依据)
-- `docs/herdr-client-protocols.md`:Herdr client socket 上的直连终端协议与 endpoint 协议,能力差异和优劣
-- `docs/rex-api.md`:Rex 控制与数据协议规格(`pkg/rex` 的依据)
-- `docs/ref/`:逐方法字段表,由 `tools/apidoc/gen.py` 生成
-- `docs/TESTING.md`:隔离测试环境
-- `docs/remote-herdr.md`:`herdrex ssh` 怎样连到远端的 Herdr
+- [使用说明](docs/USAGE.md)介绍本地与远端用法、监听方式和常见问题。
+- [Herdr 方法表](docs/ref/herdr-methods.md)和 [Rex 方法表](docs/ref/rex-methods.md)列出 API 字段。

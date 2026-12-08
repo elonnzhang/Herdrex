@@ -1,6 +1,6 @@
 # Herdrex 使用说明
 
-herdrex 把一个 Herdr server 当作 Rex host 提供出去,Rex.app 和 `rex` 命令行像连普通 host 一样连它。安装渠道的细节见 [README](../README.zh-CN.md),连接和映射的原理见 [BRIDGE.md](../BRIDGE.md)。
+herdrex 把一个 Herdr server 当作 Rex host 提供出去,Rex.app 和 `rex` 命令行像连普通 host 一样连它。安装渠道的细节见 [README](../README.zh-CN.md)。
 
 ## 1. 三种用法
 
@@ -167,7 +167,7 @@ herdrex ssh --add-host=box HOST   # 同时加成 Rex host "box"
 - 粘贴进 pane 的文件经同一条 SSH 连接写到远端的 `$TMPDIR/herdrex-upload-*`,pane 里拿到的是远端的路径。
 - 远端 pane 里用不了本机的 ssh-agent。
 
-它按 SSH 服务端允许的方式,依次尝试三种转发:经 ControlMaster 转发 Unix socket;一个 SSH 会话承载所有连接,远端跑一小段 Perl 脚本;Herdr 自带的 `remote-api-bridge` 和 `remote-client-bridge`,每个连接一个 SSH 会话。第三种会很快用完 sshd 每条连接的会话数上限(`MaxSessions`,默认 10),Rex.app 可能停在 "Opening terminal...";远端装上 Perl 就会改走第二种。细节见 [remote-herdr.md](remote-herdr.md)。
+它按 SSH 服务端允许的方式,依次尝试三种转发:经 ControlMaster 转发 Unix socket、用一段远端 Perl 脚本让一个 SSH 会话承载所有连接、用 Herdr 自带的 `remote-api-bridge` 和 `remote-client-bridge` 为每个连接开一个 SSH 会话。第三种会很快用完 sshd 每条连接的会话数上限(`MaxSessions`,默认 10),Rex.app 可能停在 "Opening terminal..."。远端装上 Perl 就会改走第二种。
 
 ## 5. 用法三:herdrex 跑在远端
 
@@ -359,7 +359,7 @@ herdrex update --dry-run  # 只打印要执行的命令
 
 ## 10. 已知限制
 
-Herdr 和 Rex 的模型不完全一样,下面这些会影响使用。完整的列表见 [PROTOCOL.md](PROTOCOL.md) 第 6 节。
+Herdr 和 Rex 的模型不完全一样,下面这些会影响使用。
 
 - 新建 session、窗口、pane 时只用工作目录,命令、shell、初始输入等选项被忽略,也不报错,见第 7.2 节。
 - Herdr 没有 detached block、Lua 脚本和客户端动作,对应的 Rex 方法会失败。浮动 pane 由 herdrex 在内存里模拟,只放一个 block,herdrex 重启后回到平铺;Herdr TUI 里它一直是平铺的。新建浮动 pane(New Floating Pane)是先拆出一个 Herdr pane 再浮动,在 Herdr 所在的机器上运行,Herdr TUI 里它占原 pane 的一半。
