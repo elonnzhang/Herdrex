@@ -3,6 +3,8 @@ package bridge
 import (
 	"context"
 
+	"github.com/elonnzhang/herdrex/pkg/herdr/jsonapi"
+
 	"github.com/elonnzhang/herdrex/pkg/rex"
 	rexsvr "github.com/elonnzhang/herdrex/pkg/rex/server"
 )
@@ -41,25 +43,30 @@ func trackFocus(h handler) handler {
 }
 
 // focusPlace is where focus is in workspace ws: its active tab and that
-// tab's focused pane.
+// tab's focused pane, from the cached snapshot. Callers that changed Herdr
+// have settled, so the cache already holds the change.
 func (b *Bridge) focusPlace(ctx context.Context, ws string) (rexsvr.Place, bool) {
-	s, err := b.fresh(ctx)
+	s, err := b.current(ctx)
 	if err != nil {
 		return rexsvr.Place{}, false
 	}
+	return b.placeIn(s, ws)
+}
+
+func (b *Bridge) placeIn(s *jsonapi.Snapshot, ws string) (rexsvr.Place, bool) {
 	for _, w := range s.Workspaces {
 		if w.ID != ws || w.ActiveTabID == "" {
 			continue
 		}
-		l, err := b.H.Layout(ctx, w.ActiveTabID)
-		if err != nil || l.Focused == "" {
-			return rexsvr.Place{}, false
+		for _, l := range s.Layouts {
+			if l.TabID == w.ActiveTabID && l.FocusedPaneID != "" {
+				return rexsvr.Place{
+					SessionID: b.IDs.Rex("session", ws),
+					WindowID:  b.IDs.Rex("window", w.ActiveTabID),
+					BlockID:   b.IDs.Rex("block", l.FocusedPaneID),
+				}, true
+			}
 		}
-		return rexsvr.Place{
-			SessionID: b.IDs.Rex("session", ws),
-			WindowID:  b.IDs.Rex("window", w.ActiveTabID),
-			BlockID:   b.IDs.Rex("block", l.Focused),
-		}, true
 	}
 	return rexsvr.Place{}, false
 }
@@ -86,7 +93,7 @@ func hFocusHistory(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, 
 	var current rexsvr.Place
 	for _, w := range s.Workspaces {
 		if w.Focused {
-			current, _ = b.focusPlace(ctx, w.ID)
+			current, _ = b.placeIn(s, w.ID)
 		}
 	}
 	exists := func(at rexsvr.Place) bool {

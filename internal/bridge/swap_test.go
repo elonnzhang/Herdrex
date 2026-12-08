@@ -11,11 +11,13 @@ import (
 // had it, and leaves it alone when neither block had it, as the real server
 // does (docs/PROTOCOL.md 7.3).
 func TestSwapKeepsFocus(t *testing.T) {
+	// Like Herdr's, the snapshot has each tab's focused pane.
 	const snapshot = `{"type":"session_snapshot","snapshot":{"workspaces":[{"workspace_id":"w1","active_tab_id":"w1:t1"}],` +
 		`"tabs":[{"workspace_id":"w1","tab_id":"w1:t1"}],"panes":[` +
 		`{"workspace_id":"w1","tab_id":"w1:t1","pane_id":"w1:p1"},` +
 		`{"workspace_id":"w1","tab_id":"w1:t1","pane_id":"w1:p2"},` +
-		`{"workspace_id":"w1","tab_id":"w1:t1","pane_id":"w1:p3"}]}}`
+		`{"workspace_id":"w1","tab_id":"w1:t1","pane_id":"w1:p3"}],` +
+		`"layouts":[{"workspace_id":"w1","tab_id":"w1:t1","focused_pane_id":%q}]}}`
 	for _, tc := range []struct {
 		focused string
 		want    []herdrCall
@@ -31,7 +33,7 @@ func TestSwapKeepsFocus(t *testing.T) {
 			f := newRecordHerdr(t, func(c herdrCall) string {
 				switch c.Method {
 				case "session.snapshot":
-					return snapshot
+					return fmt.Sprintf(snapshot, tc.focused)
 				case "layout.export":
 					return fmt.Sprintf(`{"type":"layout_export","layout":{"focused_pane_id":%q,"root":{"type":"split","direction":"right","ratio":0.5,`+
 						`"first":{"type":"pane","pane_id":"w1:p1"},"second":{"type":"split","direction":"down","ratio":0.5,`+

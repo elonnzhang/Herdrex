@@ -507,6 +507,34 @@ WELCOME → 快照模板 → `resize` APC(布局尺寸)→ 每 100ms `pane.read 
 
 **Rex.app 1.0.0 实测(2026-12-08)**:用 lcu 的 computer use 操作 Rex.app。桥接用 `herdrex --new` 起一个新 Herdr,监听 Rex.app 已有的 host `mis` 的地址 `127.0.0.1:7388`(真正的 `mis` 当时没运行)。Rex.app 的 hello 是 `api_revision:24`、不带下限,协商到 24(bundle 里的 `rex` 是 1.0.1、31)。在侧栏点开 `app-test` 后,Rex.app 调 `data.connect`、`own_block`、`set_theme`、`resize`,数据流打开;用 lcu 输入 `echo rexapp-$((6*7))` 回车,经 43 次 `client.key` 全部成功,`herdr pane read` 里有命令和输出 `rexapp-42`,截图里画面正确。之后经本机 Rex server 的 `rex -C <Rex.app> do` 触发 Rex.app 自己的动作,每步核对桥接收到的请求和 Herdr 的状态:`pane.split.right/down`(`new_split`)、`pane.focus.left/right`(`focus_direction`)、`pane.focus_previous`、`pane.zoom` 开关、`pane.move.left`(`swap_blocks`)、`pane.resize`、`pane.balance`(`resize_pane`)、`pane.float`(`float_block`)、`pane.minimize_floating` 和 `pane.minimize_all_floating`(`set_layer_state`,最小化有焦点的层后 Herdr 焦点回到平铺 pane)、`pane.new_floating`(`new_layer`)、`client.tab.new`(`new_window`)、`client.tab.previous/next`(`focus_window`)、`client.navigate.back`、`client.tab.close`(`close_window`)。全部没有报错,Herdr 的 pane、tab、焦点和缩放与每个动作一致。这一轮修了一处:Rex.app 每打开一个 block 都调 terminal 的 `ports`,原先回 `method_not_found`,现在回 `status:"unsupported"`。没解决的:Rex.app 关 tab 时带 `undoable:true`,但 Herdr 的关闭不能撤销,`session.undo_close` 回 `nothing to undo`,关掉的 tab 找不回来。
 
+**revision 31 之后的性能(2026-12-08)**:`tools/bench`,同一台机器,真实 Rex 1.0.1 server 和 herdrex 各放 12 个会话、每个 10 个 block(Herdr 侧 120 个 pane),一次只跑一个。第一轮发现焦点历史拖慢了会移动焦点的方法:`trackFocus` 在调用前后各读一次新的 snapshot 加 `layout.export`,`swap_blocks` 的焦点检查也现读布局,`focus_block` 9.27ms、`focus_direction` 12.39ms、`focus_window` 12.73ms、`swap_blocks` 10.41ms。改为从缓存的 snapshot 的 `layouts[].focused_pane_id` 读焦点(改动 Herdr 的调用在 `settle` 后缓存已是新的)后,第二轮回到 3ms 左右,与 10-30 的结果相当。p50(读 n=200,改动 n=30):
+
+| 操作 | Rex 1.0.1 | herdrex | Herdr 本身 |
+|---|---|---|---|
+| 连接 / 加 `bootstrap` | 2.17ms / 4.19ms | 1.48ms / 3.87ms | - |
+| `server.status`、`session.list`、`list_blocks` | 125-148µs | 61-102µs | 73-153µs |
+| `session.view` | 197µs | 199µs | 三次调用 332µs |
+| `describe_block`、`block_creator.list` | 2.41ms、2.36ms | 948µs、713µs | `pane.get` 129µs |
+| `target.resolve` | 247µs | 2.45ms | - |
+| 读屏、`title`、`pwd`、`process` | 137-200µs | 177-358µs | `pane.read` 238µs |
+| 终端 `size` | 140µs | 2.9ms | - |
+| 建会话、建窗口、分割 | 13.3-13.8ms | 10.4-11.7ms | 6.2-6.5ms |
+| 关会话、关窗口、关 block | 2.1-2.2ms | 30.1-30.4ms | 24.3-25.0ms |
+| 改名(会话、窗口、block) | 185-301µs | 3.3-4.3ms | 108-289µs |
+| `focus_block`、`focus_window` | 139-176µs | 3.1ms、3.86ms | 163-189µs |
+| `focus_next_pane`、`focus_direction` | 126µs | 5.6ms、5.3ms | 222µs |
+| 缩放、交换、浮动、停靠 | 108-131µs | 2.9-3.2ms | 92-104µs |
+| `resize_pane` | 204µs | 573µs | 171µs |
+| 改动到另一个 client 收到事件 | 192µs | 2.8ms | 订阅 103ms |
+| Herdr 侧改名、agent 状态到 Rex 事件 | - | 104ms、115ms | - |
+| 打开数据流到首个快照 | 3.75ms | 4.52ms | `Control` 到首帧 17.36ms |
+| `seq 1 100000` 到结束标记 | 150ms | 140ms | 239ms |
+| 按键回显 | 1.25ms | 836µs | `Input` 1.83ms |
+| 粘贴 4 KiB | 2.15ms | 22.81ms | `Input` 18.39ms |
+| `client.key` 往返 | 118µs | 207µs | - |
+
+结论与 10-30 相同:读方法、输入输出和数据流与真实 server 持平或更快;改动方法多出的约 3ms 是改完后为 `revision` 读的 snapshot(Herdr 的 `session.snapshot` 本身 2.48ms),焦点的 next/direction 改之前还读一次;`target.resolve` 和终端 `size` 还在读整份 snapshot;关闭约 30ms 和粘贴约 20ms 主要是 Herdr 本身;Herdr 侧的变化到 Rex 约 100ms,是 Herdr 订阅循环的间隔。
+
 ## 8. 工程
 
 - Go,单个二进制。WebSocket 用 `github.com/coder/websocket`。Rex 的 Go SDK 不公开,类型按 `rex-api.md` 和 `/api/help` 手写。
@@ -578,3 +606,4 @@ WELCOME → 快照模板 → `resize` APC(布局尺寸)→ 每 100ms `pane.read 
 - 2026-12-08:用 `rex` 1.0.1 对照隔离的真实 Rex server 验证(7.3):`session.swap_blocks` 的焦点跟着原来有焦点的 block,workspace 关掉时先发各 pane 的 `block_closed` 再发 `session_destroyed`,`server.status` 的 `started_at` 为桥接启动时刻。第 4 节 `workspace_closed` 一行随之更新。
 - 2026-12-08:桥接从只说 revision 7 升到 7–31,整条连接用 Rex 1.0.1(revision 31)的形状。依据是 `tools/revprobe` 对真实 server 7 到 31 每个 revision 的逐个对照(7.3):其间只增加了可选字段和方法。新增 `session.set_layer_state`(9)、`focus_history.reverse`(19)、`idempotency_key`;`client.undo_close`(20)总回 `nothing to undo`,`session.transfer_window`(22)回 `not_supported`;连接在比方法门槛低的 revision 上回 `revision_too_low`。超过 1 MiB 的事件改为发 `event_dropped`,不再以 1009 关闭;`client.set_label` 发 `client_changed`。`rex-help.json` 按 revision 31 重新生成。第 1 节、3.1–3.3 节和 BRIDGE.md 随之更新。
 - 2026-12-08:用 lcu 在 Rex.app 1.0.0 上实测桥接(7.3):Rex.app 以 revision 24 连接,输入和二十多个窗口、pane、浮动层动作都正确。terminal 的 `ports` 改回 `status:"unsupported"`,`block_creator.list` 加上 `ports`。`HERDREX_TRACE` 下记录每个连接协商到的 revision。
+- 2026-12-08:焦点历史和 `swap_blocks` 的焦点检查改从缓存的 snapshot 读焦点,不再现读 snapshot 和 `layout.export`;120 个 pane 时 `focus_block` 从 9.27ms 回到 3.1ms,`swap_blocks` 从 10.41ms 到 2.96ms。性能对比见 7.3。

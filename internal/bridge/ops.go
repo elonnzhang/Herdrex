@@ -468,9 +468,12 @@ func (b *Bridge) activeFocus(ctx context.Context, ws string) string {
 		return ""
 	}
 	for _, w := range s.Workspaces {
-		if w.ID == ws {
-			if l, err := b.H.Layout(ctx, w.ActiveTabID); err == nil {
-				return l.Focused
+		if w.ID != ws {
+			continue
+		}
+		for _, l := range s.Layouts {
+			if l.TabID == w.ActiveTabID {
+				return l.FocusedPaneID
 			}
 		}
 	}
