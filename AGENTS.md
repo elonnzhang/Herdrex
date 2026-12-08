@@ -42,6 +42,31 @@ Several agent sessions often edit this checkout at once. Stage only your own hun
 
 `BRIDGE.md` is the one-page diagram of how herdrex connects Rex and Herdr and how they map. A change to the sockets or protocols used, the package layout, the object mapping, or how input, output and events flow must update `BRIDGE.md` in the same change, together with `docs/PROTOCOL.md` sections 1 and 2, which describe the same things.
 
+## Releasing
+
+Release only when the user asks. `go vet ./... && go test ./...` must pass, and `git status` must show only your own changes, committed. Then:
+
+```sh
+git push origin main
+git tag -a vX.Y.Z -m "herdrex vX.Y.Z ..."   # next number after `git tag --sort=-v:refname | head -1`
+git push origin vX.Y.Z
+gh run watch "$(gh run list --workflow release.yml --limit 1 --json databaseId -q '.[0].databaseId')" --exit-status
+```
+
+The tag runs `.github/workflows/release.yml`: tests, then the four archives and `checksums.txt` on a GitHub Release. Check that the Release is Latest and that a downloaded archive's `herdrex --version` prints the tag.
+
+Then bump the Homebrew tap, which nothing does automatically. It lives at `~/g/homebrew-tap` (`github.com/elonnzhang/homebrew-tap`); `Formula/herdrex.rb` builds from the tag's source archive, so only `url` and `sha256` change:
+
+```sh
+cd ~/g/homebrew-tap && git pull --ff-only
+~/code-space/GitHub/Herdrex/scripts/bump-tap.sh . vX.Y.Z      # prints X.Y.Z
+git diff                                                      # url and sha256 only
+brew style Formula/herdrex.rb
+git commit -am "Update herdrex to X.Y.Z" && git push origin main
+```
+
+Skip the tap for a prerelease tag such as `v0.1.0-rc1`. Don't `brew upgrade` to test the formula: that replaces the user's installed herdrex. To check the build, unpack the tag's archive and run the formula's `go build -ldflags "-s -w -X main.version=X.Y.Z" ./cmd/herdrex`, then the formula's `test do` commands on the result.
+
 ## Code standards
 
 golang 1.27

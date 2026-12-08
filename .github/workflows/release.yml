@@ -40,38 +40,3 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
 
-  # Point Formula/herdrex.rb in elonnzhang/homebrew-tap at the new tag. It
-  # pushes with HOMEBREW_TAP_DEPLOY_KEY, a deploy key with write access on
-  # the tap alone; without it the job only warns, and the tap is bumped by
-  # hand with scripts/bump-tap.sh. Tags with a "-", such as v0.1.0-rc1, are
-  # prereleases and leave the tap alone.
-  tap:
-    needs: release
-    if: ${{ !contains(github.ref_name, '-') }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      - name: Bump the formula
-        env:
-          TAP_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          set -eu
-          if [ -z "$TAP_KEY" ]; then
-            echo "::warning::HOMEBREW_TAP_DEPLOY_KEY is not set, so elonnzhang/homebrew-tap still has the previous herdrex. Bump it by hand: scripts/bump-tap.sh TAP_DIR $TAG"
-            exit 0
-          fi
-          key="$RUNNER_TEMP/tap_key"
-          printf '%s\n' "$TAP_KEY" > "$key"
-          chmod 600 "$key"
-          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
-          git clone --depth 1 git@github.com:elonnzhang/homebrew-tap.git "$RUNNER_TEMP/tap"
-          version=$(scripts/bump-tap.sh "$RUNNER_TEMP/tap" "$TAG")
-          cd "$RUNNER_TEMP/tap"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Formula/herdrex.rb
-          git commit -m "Update herdrex to $version" || { echo "Formula already at $version"; exit 0; }
-          git push origin HEAD:main
