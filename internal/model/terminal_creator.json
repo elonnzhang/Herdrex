@@ -658,6 +658,127 @@
      "additionalProperties": false
     }
    },
+   "ports": {
+    "description": "List the TCP ports that programs in the terminal are listening on, such as a development server's, with each port's address and the process that holds it. status is 'partial' when some processes couldn't be looked at, so a port missing from a partial reply may still be open. A truncated reply has an id, and blob_read with that id returns the whole list. It doesn't wake an idle terminal. To follow changes, call it once and then follow the ports_changed event.",
+    "input_schema": {
+     "type": "object",
+     "additionalProperties": false
+    },
+    "output_schema": {
+     "type": "object",
+     "properties": {
+      "status": {
+       "type": "string",
+       "description": "How complete ports is: 'ok' if every process in the terminal was looked at, 'partial' if some could not be, so ports may be missing some, or 'unsupported' if this server cannot list ports for this terminal. Treat any other value as 'partial'."
+      },
+      "ports": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "port": {
+          "type": "integer",
+          "description": "The port number.",
+          "minimum": 0,
+          "maximum": 65535
+         },
+         "address": {
+          "type": "string",
+          "description": "The address the socket is bound to, as an IP literal with no brackets, such as 127.0.0.1, ::1, 0.0.0.0, or ::. An IPv4 address mapped into IPv6 is given as plain IPv4. An IPv6 link-local address keeps its zone, an interface index, as in fe80::1%1."
+         },
+         "protocol": {
+          "type": "string",
+          "description": "The transport protocol, 'tcp' today. Skip an entry whose protocol you don't know."
+         },
+         "first_seen_at": {
+          "type": "string",
+          "description": "When the server first saw this address and port held by this process in this terminal, as an RFC 3339 timestamp. The server looks in the background, every second while there is output or input in any terminal and every 5 minutes at most while nothing happens, and also when asked, so this can be minutes after the port opened. It changes if the port closes and opens again or another process holds it.",
+          "format": "date-time"
+         },
+         "pid": {
+          "type": "integer",
+          "description": "The ID of the process that holds the socket, or the first started of several that share it. The process is described by the entry in processes with the same pid. Left out when the server can't tell which process holds the socket, such as a server started with sudo, and the reply is then partial."
+         }
+        },
+        "required": [
+         "port",
+         "address",
+         "protocol",
+         "first_seen_at"
+        ],
+        "additionalProperties": false
+       },
+       "description": "The ports that programs in the terminal listen on, sorted by port and then by address, with one entry for each protocol, address and port. An empty array when nothing is listening."
+      },
+      "processes": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "pid": {
+          "type": "integer",
+          "description": "The process ID."
+         },
+         "user_id": {
+          "type": "integer",
+          "description": "The user ID the process runs as on Unix, which shows when a command runs as another user, such as with sudo. Zero on Windows."
+         },
+         "user": {
+          "type": "string",
+          "description": "The name of the account the process runs as. Left out if it can't be looked up."
+         },
+         "name": {
+          "type": "string",
+          "description": "The file name of the executable, such as zsh. When path is left out, the system's own name for the process, which Linux limits to 15 bytes. To label a process, use the first of script, argv0, and name that is present."
+         },
+         "path": {
+          "type": "string",
+          "description": "The absolute path of the executable, with symlinks resolved. Left out if it can't be read, as for another user's process on Linux."
+         },
+         "invoked_path": {
+          "type": "string",
+          "description": "The absolute path the executable was started through, before symlinks were resolved, such as a link in a bin directory. Present only when Rex can confirm it leads to the same file as path."
+         },
+         "argv0": {
+          "type": "string",
+          "description": "The first argument as the process shows it now, such as -zsh for a login shell, cut to 256 bytes. Rex never returns the other arguments, because they can hold secrets."
+         },
+         "script": {
+          "type": "string",
+          "description": "For an interpreter such as node or python, the absolute path of the script it is running, as the user named it. Left out for other programs."
+         },
+         "cwd": {
+          "type": "string",
+          "description": "The process's working directory, as an absolute path. Left out if it can't be read, as for another user's process."
+         }
+        },
+        "required": [
+         "pid",
+         "user_id",
+         "name"
+        ],
+        "additionalProperties": false
+       },
+       "description": "The processes that hold the ports, sorted by pid, with one entry for each, described as the process method describes them. A pid in ports with no entry here is a process the server couldn't describe. Each is described when its first port is found, so fields such as cwd show their value from then."
+      },
+      "truncated": {
+       "type": "boolean",
+       "description": "True if entries were left out from the end of ports so that the reply fits in one message. processes then describes only the processes that the remaining entries name. Left out when false."
+      },
+      "id": {
+       "type": "integer",
+       "description": "Set only when truncated is true. Names a stored copy of the whole reply, from the same scan. Read it with blob_read from offset 0 until eof, and decode the text as a ports reply. The server keeps it for a few minutes. Left out if the server couldn't store the copy.",
+       "minimum": 0
+      }
+     },
+     "required": [
+      "status",
+      "ports",
+      "processes"
+     ],
+     "additionalProperties": false
+    }
+   },
    "process": {
     "description": "Get the processes running in the terminal and how its program exited.",
     "input_schema": {

@@ -108,6 +108,10 @@ func hBlockMethod(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, e
 			records = append(records, rec)
 		}
 		return map[string]any{"records": records}, nil
+	case "ports":
+		// Herdr does not report listening ports; Rex's answer for a terminal
+		// whose server cannot list them.
+		return map[string]any{"status": "unsupported", "ports": []any{}, "processes": []any{}}, nil
 	}
 	return nil, rex.NewError("method_not_found", "block method not supported: "+p.str("method"), 404)
 }
@@ -115,7 +119,7 @@ func hBlockMethod(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, e
 // terminalMethods are the block methods also served as top-level methods.
 var terminalMethods = []string{
 	"format", "write", "title", "pwd", "size", "resize", "set_theme",
-	"process", "program_status", "clear", "reset", "upload_begin",
+	"process", "program_status", "clear", "reset", "upload_begin", "ports",
 }
 
 // terminalMethod serves com.superlogical.terminal.<m> with either Rex's

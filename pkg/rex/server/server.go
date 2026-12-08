@@ -148,6 +148,9 @@ func (s *Server) serveControl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.revision = revision
+	if s.Trace {
+		log.Printf("hello client=%s api_revision=%d api_min_revision=%d -> revision %d", c.ID, hello.APIRevision, hello.APIMinRevision, revision)
+	}
 	go c.out.run(conn)
 	defer c.out.close(websocket.StatusNormalClosure, "")
 	tok := make([]byte, 16)
