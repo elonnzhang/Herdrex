@@ -2,7 +2,9 @@ package util
 
 import (
 	"bytes"
+	"crypto/rand"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -64,7 +66,9 @@ func TestTailWriter(t *testing.T) {
 }
 
 func TestLockDir(t *testing.T) {
-	prefix := "herdrex-test-" + filepath.Base(t.TempDir()) + "-"
+	// The prefix is unique per run: t.TempDir's base name is always 001, so a
+	// shared prefix collided with a concurrent run or one a crash left behind.
+	prefix := fmt.Sprintf("herdrex-test-%d-%s-", os.Getpid(), rand.Text()[:8])
 	dir, unlock, err := LockDir(prefix, "seed", "a.sock", "b.sock")
 	if err != nil {
 		t.Fatal(err)

@@ -29,6 +29,22 @@ func TestIDsPerHost(t *testing.T) {
 	}
 }
 
+func TestPublishedIDsStayStable(t *testing.T) {
+	ids := NewIDs("/tmp/a/herdr.sock")
+	if ids.HostID != "3091f64a-30ac-5d3d-a6dc-a53ecadfab54" {
+		t.Fatalf("host ID changed: %s", ids.HostID)
+	}
+	for kind, want := range map[string]string{
+		"session": "session:25807f3c-a44a-5675-8048-cdebff5e4d3a",
+		"window":  "window:ce3e456d-b87c-5c15-8d72-1b310f80495c",
+		"block":   "block:e65cdde0-9455-53fe-9f6f-360fd834d070",
+	} {
+		if got := ids.Rex(kind, "w1"); got != want {
+			t.Errorf("published %s ID = %s, want %s", kind, got, want)
+		}
+	}
+}
+
 // p1 | (p2 / p3), with p2 floating: the tiled layer keeps the root split
 // and its ID, p3 takes the right half, and p2 gets a layer of its own.
 func TestWindowFloat(t *testing.T) {

@@ -12,8 +12,7 @@ import (
 	"github.com/elonnzhang/herdrex/pkg/rex/termstream"
 )
 
-// TestServer runs against a live server, such as the isolated Rex server of
-// docs/TESTING.md: REX_TEST_SERVER=unix:///tmp/rexbridge/server.sock. It
+// TestServer runs against an isolated live server named by REX_TEST_SERVER. It
 // creates a session, reads the start of a terminal stream and destroys the
 // session.
 func TestServer(t *testing.T) {

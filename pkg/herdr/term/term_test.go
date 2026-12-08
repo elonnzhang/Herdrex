@@ -560,8 +560,8 @@ func showing(text string) func(*Frame) bool {
 }
 
 // TestLive runs against a real Herdr server whose API socket is
-// HERDR_TEST_SOCKET. Use an isolated server (docs/TESTING.md): the test
-// creates a workspace, resizes and scrolls its pane, and closes it.
+// HERDR_TEST_SOCKET. The test creates a workspace on an isolated server,
+// resizes and scrolls its pane, and closes it.
 func TestLive(t *testing.T) {
 	sock := os.Getenv("HERDR_TEST_SOCKET")
 	if sock == "" {

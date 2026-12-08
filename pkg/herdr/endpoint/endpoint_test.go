@@ -1158,6 +1158,16 @@ func TestMessageTypes(t *testing.T) {
 	encodeMessage(&AgentView{View: json.RawMessage("{")})
 }
 
+func TestGraphicsFileIsOpaque(t *testing.T) {
+	const graphicsFile = 10
+	var frame wire.Enc
+	frame.U(graphicsFile).Str("/tmp/server-chosen-image").U(1024)
+	message, err := decodeMessage(frame)
+	if !reflect.DeepEqual(message, &Other{Tag: graphicsFile}) || err != nil {
+		t.Fatalf("GraphicsFile decoded as %#v, %v; want only its variant tag", message, err)
+	}
+}
+
 func TestSendRefuses(t *testing.T) {
 	const maxInput = 1 << 20
 	text := strings.Repeat("x", maxInput+1)

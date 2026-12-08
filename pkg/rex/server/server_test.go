@@ -240,7 +240,6 @@ func TestSeq(t *testing.T) {
 	}
 }
 
-// TestScopes checks who gets which events (docs/rex-api.md 2.5).
 func TestScopes(t *testing.T) {
 	_, url := newServer(t)
 	sess, all, none := dial(t, url, "sess"), dial(t, url, "all"), dial(t, url, "none")

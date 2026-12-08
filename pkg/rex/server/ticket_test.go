@@ -3,6 +3,7 @@ package server_test
 import (
 	"encoding/base64"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -66,7 +67,7 @@ func redeem(t *testing.T, url string, tk [16]byte) []byte {
 }
 
 // A data ticket needs its control connection to stay attached to the
-// session (docs/rex-api.md 5.1): detaching or disconnecting revokes it.
+// session. Detaching or disconnecting revokes it.
 func TestTicketRevoked(t *testing.T) {
 	s, url := newServer(t)
 	for _, tc := range []struct {
@@ -95,5 +96,30 @@ func TestTicketRevoked(t *testing.T) {
 	c := dial(t, url, "")
 	if _, _, _, ok := termstream.ParseWelcome(redeem(t, url, ticket(t, c))); !ok {
 		t.Fatal("an attached client's ticket was refused")
+	}
+}
+
+func TestTruncatedTerminalResumeIsMalformed(t *testing.T) {
+	_, url := newServer(t)
+	for _, length := range []int{1, 17, 24} {
+		t.Run(strconv.Itoa(length), func(t *testing.T) {
+			ws, _, err := websocket.Dial(ctx(t), url+"/api/data", &websocket.DialOptions{
+				Subprotocols: []string{rex.DataProtocol},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ws.CloseNow()
+			frame := make([]byte, length)
+			frame[0] = 0x02
+			if err := ws.Write(ctx(t), websocket.MessageBinary, frame); err != nil {
+				t.Fatal(err)
+			}
+			kind, reply, err := ws.Read(ctx(t))
+			reason, ok := termstream.ParseReject(reply)
+			if err != nil || kind != websocket.MessageBinary || !ok || reason != termstream.RejectMalformed {
+				t.Errorf("truncated RESUME of %d bytes: got %x (%v), want malformed rejection", length, reply, err)
+			}
+		})
 	}
 }

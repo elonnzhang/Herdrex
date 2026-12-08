@@ -35,6 +35,36 @@ func rexTestClient(t *testing.T, bridge *Bridge) (*client.Conn, string) {
 	return conn, server.URL
 }
 
+func TestRexHostIdentityAcrossRestarts(t *testing.T) {
+	type identity struct {
+		Host     string `json:"host_id"`
+		Instance string `json:"instance_id"`
+	}
+	read := func(socket string) identity {
+		t.Helper()
+		conn, _ := rexTestClient(t, New(socket))
+		var status identity
+		var keymap struct {
+			Config identity `json:"config"`
+		}
+		call(t, conn, "server.status", nil, &status)
+		call(t, conn, "client.keymap", nil, &keymap)
+		if status.Host == "" || status.Instance == "" || keymap.Config.Instance != status.Instance {
+			t.Fatalf("server.status = %+v, client.keymap = %+v", status, keymap)
+		}
+		return status
+	}
+	first := read("/tmp/identity-one/herdr.sock")
+	restarted := read("/tmp/identity-one/herdr.sock")
+	other := read("/tmp/identity-two/herdr.sock")
+	if first.Host != restarted.Host || first.Host == other.Host {
+		t.Fatalf("host IDs across restart and another socket: %v, %v, %v", first, restarted, other)
+	}
+	if first.Instance == restarted.Instance || first.Instance == other.Instance || restarted.Instance == other.Instance {
+		t.Fatalf("instance IDs across restart and another socket: %v, %v, %v", first, restarted, other)
+	}
+}
+
 func TestRexHelp(t *testing.T) {
 	conn, url := rexTestClient(t, New("/tmp/hx-no-herdr.sock"))
 	type method struct {

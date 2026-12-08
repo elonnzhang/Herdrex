@@ -102,7 +102,7 @@ func TestSlowClientDoesNotBlockOthers(t *testing.T) {
 }
 
 // A client whose events back up past 8 MiB is closed with 1008 "event
-// backlog exceeded" (docs/rex-api.md 2.6). What it got before then has no
+// backlog exceeded". What it got before then has no
 // gap in seq.
 func TestEventBacklogCloses(t *testing.T) {
 	s, url := newServer(t)

@@ -9,7 +9,7 @@ import (
 
 // Herdr's pane.swap focuses its source pane. Rex keeps focus on the block that
 // had it, and leaves it alone when neither block had it, as the real server
-// does (docs/PROTOCOL.md 7.3).
+// does.
 func TestSwapKeepsFocus(t *testing.T) {
 	// Like Herdr's, the snapshot has each tab's focused pane.
 	const snapshot = `{"type":"session_snapshot","snapshot":{"workspaces":[{"workspace_id":"w1","active_tab_id":"w1:t1"}],` +
