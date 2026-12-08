@@ -26,7 +26,7 @@ go install github.com/elonnzhang/herdrex/cmd/herdrex@latest
 curl -fsSL https://raw.githubusercontent.com/elonnzhang/Herdrex/main/install.sh | sh
 ```
 
-`install.sh` 按你的系统从最新的 [GitHub Release](https://github.com/elonnzhang/Herdrex/releases) 下载压缩包,用 `checksums.txt` 校验后,装到 PATH 上已有的 `herdrex` 旁边,没有就装到 `/usr/local/bin` 或 `~/.local/bin`。Homebrew 装的不动,提示改用 `brew upgrade`。再运行一次就是更新。`checksums.txt` 没有签名,和压缩包来自同一个 Release,只能发现下载损坏,发现不了 Release 被整个替换。`HERDREX_VERSION=v0.1.0` 指定版本,`HERDREX_INSTALL_DIR` 指定目录。推送 `v*` 标签后,GitHub Actions(`.github/workflows/release.yml`)会自动构建四个平台的压缩包并发布。
+`install.sh` 按你的系统从最新的 [GitHub Release](https://github.com/elonnzhang/Herdrex/releases) 下载压缩包,用 `checksums.txt` 校验后,装到 PATH 上已有的 `herdrex` 旁边,没有就装到 `/usr/local/bin` 或 `~/.local/bin`。Homebrew 装的不动,提示改用 `brew upgrade`。再运行一次就是更新。`checksums.txt` 没有签名,和压缩包来自同一个 Release,只能发现下载损坏,发现不了 Release 被整个替换。`HERDREX_VERSION=v0.1.0` 指定版本,`HERDREX_INSTALL_DIR` 指定目录。推送 `v*` 标签后,GitHub Actions(`.github/workflows/release.yml`)会自动构建四个平台的压缩包并发布,然后把 `elonnzhang/homebrew-tap` 里的 Homebrew formula 指向新标签(`scripts/bump-tap.sh`;带 `-` 的预发布标签如 `v0.1.0-rc1` 不更新)。
 
 `herdrex update`(或 `herdrex upgrade`)按安装渠道升级:Homebrew 安装执行 `brew update` 和 `brew upgrade`,二进制在 `$GOBIN` 或 `$GOPATH/bin` 时执行 `go install ...@latest`,`install.sh` 装的则运行最新 release 标签下的 `install.sh`(不用 `main` 上的)。二进制在其他位置(例如自己编译的)时用 `--channel brew|go|script` 指定;`--dry-run` 只打印命令不执行。已经在运行的 herdrex 要重启后才会用新版本。
 
