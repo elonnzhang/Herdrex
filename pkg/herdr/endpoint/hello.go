@@ -24,7 +24,7 @@ const (
 // Hello is what the client announces in the handshake. The zero value is an
 // inactive 80×24 connection: it receives snapshots and notifications, but no
 // surface; it cannot send pane input, does not claim tab size or focus, and
-// never becomes the foreground client (pkg/herdr/HERDR.md §6.7).
+// never becomes the foreground client.
 type Hello struct {
 	Cols, Rows                uint16 // surface size; 0 means 80 or 24
 	CellWidthPx, CellHeightPx uint32 // 0 when unknown

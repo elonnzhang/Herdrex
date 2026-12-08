@@ -364,7 +364,7 @@ var watchTypes = []string{
 
 // Watch refreshes whenever Herdr reports a change, so Herdr-side edits reach
 // Rex clients within milliseconds instead of at the next poll. Events only
-// say that state is stale (docs/herdr-api.md 6.3): a burst of them leads to
+// say that state is stale, so a burst of them leads to
 // one refresh. When the subscription fails it resubscribes and refreshes,
 // since events may have been lost.
 func (b *Bridge) Watch(ctx context.Context) {

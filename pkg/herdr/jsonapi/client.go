@@ -27,7 +27,7 @@ const MaxReply = 64 << 20
 var ErrTooLarge = errors.New("herdr: request too large")
 
 // Error is an error reply from Herdr. Code is a string such as
-// pane_not_found or events_lost (pkg/herdr/HERDR.md §3.6).
+// pane_not_found or events_lost.
 type Error struct{ Code, Message string }
 
 func (e *Error) Error() string { return e.Code + ": " + e.Message }
@@ -141,7 +141,7 @@ func (c *Client) Call(ctx context.Context, method string, params, out any) error
 
 // Event is one pushed event from events.subscribe. Name is the kind as
 // pushed: tab_renamed for lifecycle events, pane.agent_status_changed for the
-// filtered ones (pkg/herdr/HERDR.md §3.5). Data holds the raw payload; treat
+// filtered ones. Data holds the raw payload; treat
 // it as a hint to reread state, since events and snapshots share no sequence
 // number.
 type Event struct {

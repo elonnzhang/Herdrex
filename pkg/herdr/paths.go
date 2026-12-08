@@ -1,5 +1,5 @@
-// Package herdr holds the socket path rules that Herdr's clients share
-// (pkg/herdr/HERDR.md §2). The protocols live in its subpackages: jsonapi for
+// Package herdr holds the socket path rules that Herdr's clients share.
+// The protocols live in its subpackages: jsonapi for
 // the JSON API on herdr.sock, term for the direct terminal protocol and
 // endpoint for the endpoint protocol on herdr-client.sock, and cli for the
 // herdr command.

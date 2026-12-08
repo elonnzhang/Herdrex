@@ -1,6 +1,6 @@
 package rex
 
-// View is the result of session.view (docs/rex-api.md 3.1). Rects and bounds
+// View is the result of session.view. Rects and bounds
 // are fractions of the window's width and height.
 type View struct {
 	Revision       int      `json:"revision"`

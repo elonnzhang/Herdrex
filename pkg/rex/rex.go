@@ -1,5 +1,5 @@
 // Package rex holds the types and names of Rex's control protocol
-// rex.control.v1 that its clients and servers share (docs/rex-api.md).
+// rex.control.v1 that its clients and servers share.
 // Package client is the client half, package server the server half, and
 // package termstream the terminal data protocol rex.data.terminal.v1.
 package rex
@@ -14,7 +14,7 @@ const (
 	DataBytesProtocol = "rex.data.bytes.v1"
 	// APIRevision is the newest revision served: Rex 1.0.1's. Every message
 	// uses its shapes. The revisions from APIMinRevision on differ from it only
-	// by fields and methods they lack (docs/PROTOCOL.md 7.3), and methods a
+	// by fields and methods they lack, and methods a
 	// revision lacks are refused with revision_too_low.
 	APIRevision     = 31
 	APIMinRevision  = 7
@@ -27,7 +27,7 @@ const (
 	ShellFlavor     = "com.superlogical.terminal.shell"
 )
 
-// Error codes (docs/rex-api.md 2.3). Clients branch on the code and treat
+// Error codes. Clients branch on the code and treat
 // codes they do not know by status.
 const (
 	CodeBadRequest        = "bad_request"
@@ -55,7 +55,7 @@ func NewError(code, message string, status int) *Error { return &Error{code, mes
 
 func (e *Error) Error() string { return e.Code + ": " + e.Message }
 
-// Close codes of data connections (docs/rex-api.md 5.3).
+// Close codes of data connections.
 const (
 	CloseNormal              = 1000 // the stream ended
 	CloseProviderCanceled    = 1001

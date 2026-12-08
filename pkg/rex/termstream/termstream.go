@@ -1,5 +1,5 @@
 // Package termstream encodes and decodes the terminal data protocol
-// rex.data.terminal.v1 (docs/rex-api.md 5): the handshake messages, and the
+// rex.data.terminal.v1, including the handshake messages and the
 // Rex messages a server puts between program output.
 package termstream
 

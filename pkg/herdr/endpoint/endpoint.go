@@ -1,6 +1,6 @@
 // Package endpoint is a client for Herdr's endpoint protocol, generation 1:
-// the protocol on herdr-client.sock that client-rendered Herdr shells use
-// (pkg/herdr/HERDR.md §6). A connection receives session snapshots and
+// the protocol on herdr-client.sock that client-rendered Herdr shells use.
+// A connection receives session snapshots and
 // notifications, can call the JSON API methods the server lists in its
 // welcome (40 in Herdr 0.9.5), and, once its surface is active, receives the
 // rendered content of the tab it views and sends semantic input to its panes.
@@ -17,8 +17,8 @@
 // not, the goroutine blocks, and Call and HealthPing get no answers.
 //
 // An active connection changes the server's state for everyone: it claims
-// the size of the tab it views and moves the session's focus (HERDR.md
-// §6.7). Connect with the zero Hello, which is inactive, unless the client
+// the size of the tab it views and moves the session's focus.
+// Connect with the zero Hello, which is inactive, unless the client
 // shows the surface.
 package endpoint
 

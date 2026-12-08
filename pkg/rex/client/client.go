@@ -1,5 +1,5 @@
 // Package client is a Rex client for rex.control.v1 and
-// rex.data.terminal.v1 (docs/rex-api.md). It works with the real Rex server
+// rex.data.terminal.v1. It works with the real Rex server
 // over its Unix socket and with any server on HTTP, such as the bridge.
 package client
 
@@ -184,7 +184,7 @@ func (c *Conn) Call(ctx context.Context, method string, payload, out any) error 
 
 // Do sends a request and returns the response, failed or not. To merge
 // results and events, apply the result, drop events with seq up to the
-// response's Seq, and apply later ones (docs/rex-api.md 2.6).
+// response's Seq, and apply later ones.
 func (c *Conn) Do(ctx context.Context, method string, payload any) (*rex.Response, error) {
 	id := strconv.FormatUint(c.n.Add(1), 10)
 	req := map[string]any{"type": "request", "id": id, "method": method}

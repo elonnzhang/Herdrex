@@ -7,15 +7,13 @@ Usage:
 HERDR_SCHEMA is docs/next/api/herdr-api.schema.json from the Herdr source tree.
 REX_API_JSON is the output of `rex api list --json` against a Rex server.
 REX_CREATORS_JSON is `rex api call block_creator.list`; it adds block events.
-Writes OUT_DIR/herdr-methods.md and OUT_DIR/rex-methods.md, then prints the
-Rex and Herdr methods that docs/PROTOCOL.md does not mention.
+Writes OUT_DIR/herdr-methods.md and OUT_DIR/rex-methods.md.
 
 Only names, parameter names and requiredness are copied; descriptions stay in
 the upstream sources.
 """
 import json
 import os
-import re
 import sys
 
 
@@ -125,14 +123,6 @@ def main():
             for c in json.load(open(sys.argv[4]))["creators"]:
                 for name, sch in sorted(c.get("api", {}).get("events", {}).items()):
                     f.write("| `%s` | `%s` | %s |\n" % (c["name"], name, esc(fields(sch, {}))))
-    doc = open(os.path.join(os.path.dirname(__file__), "..", "..", "docs", "PROTOCOL.md")).read()
-    seen = set(re.findall(r"`([a-z_]+(?:\.[a-z_]+)+)`", doc))
-    print("Rex methods missing from PROTOCOL.md:",
-          " ".join(m for m, _, _ in rows if m not in seen) or "none")
-    print("Herdr methods used in PROTOCOL.md but not in schema:",
-          " ".join(sorted(x for x in seen if x.split(".")[0] in
-                          ("pane", "tab", "workspace", "layout", "events")
-                          and x not in {m for m, _ in h})) or "none")
 
 
 if __name__ == "__main__":

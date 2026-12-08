@@ -1,6 +1,5 @@
 // Package wire is the framing and bincode encoding that Herdr's direct
-// terminal protocol and endpoint protocol share on herdr-client.sock
-// (pkg/herdr/HERDR.md §4.1).
+// terminal protocol and endpoint protocol share on herdr-client.sock.
 //
 // A frame is a little-endian u32 payload length followed by one message
 // encoded with bincode 2's standard configuration through serde:

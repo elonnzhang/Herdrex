@@ -1,6 +1,6 @@
 // Package term is a client for Herdr's direct terminal protocol: the binary
 // protocol on the client socket that Herdr's own CLI uses to control or
-// observe one terminal (pkg/herdr/HERDR.md §5).
+// observe one terminal.
 //
 // Herdr only promises compatibility within one installation: the hello must
 // carry exactly the server's protocol version. Pass the protocol that the
@@ -10,7 +10,7 @@
 //
 // Next decodes Clipboard, WindowTitle and Bell, but Herdr 0.9.5 sends them
 // only to its foreground shell client, which a direct terminal connection
-// never is (HERDR.md §4.3).
+// never is.
 package term
 
 import (

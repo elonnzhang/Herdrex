@@ -1,5 +1,5 @@
 // Command revprobe records the shape of a Rex server's responses and events
-// at one API revision, so two revisions can be diffed (docs/PROTOCOL.md 7.1).
+// at one API revision, so two revisions can be diffed.
 // It creates one session on the server and destroys it at the end; point it
 // only at an isolated server.
 //

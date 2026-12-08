@@ -11,7 +11,7 @@ import (
 )
 
 // Terminal sizes follow Rex's rule: every client reports the size it wants
-// with resize, and the terminal uses its owner's (docs/PROTOCOL.md §5.2).
+// with resize, and the terminal uses its owner's.
 
 const defaultCellW, defaultCellH = 8, 16
 
@@ -81,7 +81,7 @@ func (b *Bridge) forget(client string) {
 
 // applyOwnerSize resizes the pane's terminal to what its owner asked for
 // and reports whether the size changed. An observing hub keeps the layout
-// size: another Herdr client sizes the PTY (docs/PROTOCOL.md §5.1).
+// size because another Herdr client sizes the PTY.
 func (b *Bridge) applyOwnerSize(sid, block, pane string) bool {
 	h := b.hub(pane)
 	s, ok := b.ownerDesired(block)

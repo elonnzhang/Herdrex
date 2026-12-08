@@ -1,12 +1,11 @@
 // Package server serves Rex's control protocol rex.control.v1 and data
-// protocol rex.data.terminal.v1 (docs/rex-api.md). It does the parts every
+// protocol rex.data.terminal.v1. It does the parts every
 // Rex server shares: the hello and welcome, per-connection event seq and the
 // seq of responses, attachments and the events they select, client presence,
 // and data tickets and handshakes. Handlers registered with Handle decide
 // what each method does.
 //
-// Requests on one connection run one at a time in arrival order, which meets
-// the ordering rule of docs/rex-api.md 2.4 for every method. The server does
+// Requests on one connection run one at a time in arrival order. The server does
 // no authentication. Listen on loopback, or put a check on the caller's
 // address in front of it. It refuses a browser handshake, one with an Origin
 // header, whose Host is not an IP address or localhost.
@@ -297,7 +296,7 @@ func (s *Server) Clients() []*Client {
 }
 
 // SessionEvent sends a session_event to the clients that get the session's
-// events (docs/rex-api.md 2.5): those attached to it, and those attached to
+// events: those attached to it, and those attached to
 // every session, which get block_event only with event_scope "all".
 func (s *Server) SessionEvent(sid, typ string, payload any) {
 	for _, c := range s.Clients() {
@@ -315,8 +314,8 @@ func (c *Client) SessionEvent(sid, typ string, payload any) {
 	}
 }
 
-// Emit sends a top-level event to the clients that get it (docs/rex-api.md
-// 2.5): session_destroyed to those attached to the session or to every
+// Emit sends a top-level event to its subscribers.
+// It sends session_destroyed to those attached to the session or to every
 // session; keymap_changed and hosts_changed to everyone; client_joined,
 // client_changed and client_left to event_scope "all"; anything else, such as session_created
 // and session_moved, to clients attached to every session.

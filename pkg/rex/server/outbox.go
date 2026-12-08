@@ -12,7 +12,7 @@ import (
 
 const (
 	// maxBacklog is how many bytes may wait for a client before the server
-	// closes it, as the real server does (docs/rex-api.md 2.6).
+	// closes it.
 	maxBacklog   = 8 << 20
 	writeTimeout = 5 * time.Second
 )

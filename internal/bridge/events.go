@@ -9,7 +9,7 @@ import (
 // workspace. The order follows the real Rex server: block_created, then the
 // window and label events and block_closed, then session_view_changed. Blocks
 // of a closed window are the exception: their block_closed comes after
-// session_view_changed (docs/rex-api.md 2.6), unless their program exited,
+// session_view_changed, unless their program exited,
 // which closes the block first and then its window. A new block is followed
 // by its first process_changed and, when a client created it, by
 // block_owner_changed, as on the real server.

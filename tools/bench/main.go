@@ -1,6 +1,6 @@
 // Command bench measures the same operations on a Rex server, on herdrex in
 // front of Herdr, and on Herdr itself, so that the three paths can be
-// compared (docs/TESTING.md). It creates one session or workspace on each
+// compared. It creates one session or workspace on each
 // target and closes it at the end; point it only at servers started for it.
 package main
 

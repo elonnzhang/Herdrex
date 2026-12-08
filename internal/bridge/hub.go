@@ -20,7 +20,7 @@ import (
 )
 
 // A hub holds the one direct terminal connection to a Herdr pane and fans
-// its frames out to every Rex data stream of that pane (docs/PROTOCOL.md §5.1).
+// its frames out to every Rex data stream of that pane.
 
 const (
 	hubQueue      = 256 // frames buffered per stream before it is dropped

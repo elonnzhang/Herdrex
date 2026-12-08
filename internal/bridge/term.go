@@ -235,7 +235,7 @@ func hBlockEvent(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, er
 var handlers map[string]handler
 
 // since is the API revision that added a method, as the real server's
-// revision_too_low names it (docs/PROTOCOL.md 7.3). Missing means older
+// revision_too_low names it. Missing means older
 // than the bridge's lowest revision.
 var since = map[string]int{
 	"session.set_layer_state": 9,
