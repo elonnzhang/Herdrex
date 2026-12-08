@@ -7,7 +7,8 @@ Herdrex serves a Herdr server as a Rex host: Rex.app and the `rex` CLI connect t
 - `pkg/rex`: Rex protocol types, server framework (`pkg/rex/server`), client and terminal stream. Knows nothing of Herdr.
 - `pkg/herdr`: Herdr clients, one subpackage per protocol. Knows nothing of Rex.
 - `pkg/util`: helpers with no Herdr or Rex logic: shell quoting, the SSH tunnels (forward, one-session mux, stdio proxy), a lock directory, LAN/Tailscale address selection and the `--allow` list, QR codes.
-- `internal/bridge`, `internal/model`: the mapping between the two. `cmd/herdrex`: the binary.
+- `internal/bridge`, `internal/model`: the mapping between the two. `internal/registry`: the records of the bridges running on this machine. `cmd/herdrex`: the binary.
+- `plugin`: the Rex Lua plugin (`plugin/init.lua`) that `herdrex rex install` writes into Rex's config. It runs in Rex's own server, so it reaches herdrex only through its commands (`ls --json`, `stop`, `--daemon`, `ssh`); check it with `luajit -bl plugin/init.lua`, and test it against an isolated Rex server started with `--config`, never by installing into `~/.config/rex`.
 
 Rules every Rex server needs go in `pkg/rex/server`; the bridge only answers how a Rex method maps onto Herdr. Before changing a package, read its AGENTS.md.
 

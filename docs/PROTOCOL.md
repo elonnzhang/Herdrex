@@ -43,6 +43,8 @@ Herdr server
 | `pkg/rex/termstream` | 终端流编码与解码:HELLO/WELCOME/REJECT、APC 消息(`resize` `theme` `child_exited`)、空屏快照模板、跨帧拆分 Rex 消息的 `Decoder` | `rex-api.md` 第 5 节 |
 | `internal/bridge` | 只做映射,用 `pkg/rex/server` 注册方法,用 `pkg/herdr/jsonapi` 和 `pkg/herdr/term` 调 Herdr。所有者、尺寸请求和终端鼠标模式在桥接内处理。`history.go` 从 Herdr 读历史行,随全帧送入 Rex 数据流 | 本文 |
 | `pkg/util` | 与 Herdr、Rex 无关的工具:shell 引用与远端命令、SSH 三种传输(`Forward`、`Mux`、`Stdio`)、`LockDir`、局域网/Tailscale 地址选择、`--allow` 名单、Unix socket 监听(`ListenUnix`)、二维码。桥接不用它 | 本文 |
+| `internal/registry` | 本机正在运行的桥接的记录:每个桥接在 `$XDG_STATE_HOME/herdrex/bridges/<pid>.json` 写一条(地址、Herdr socket、ssh 目标),退出时删掉;`herdrex ls`、`herdrex stop` 和 Rex 插件读它。进程已不在、或该 pid 已不是 herdrex 的记录跳过并删除 | 本文 |
+| `plugin` | Rex 的 Lua 插件(`plugin/init.lua`),嵌入二进制,`herdrex rex install` 写到 Rex 配置的 `plugins/herdrex/init.lua`,在 `init.lua` 里加一段 `-- >>> herdrex >>>` 到 `-- <<< herdrex <<<` 的加载代码 | README |
 | `cmd/herdrex` | 入口 | |
 
 `pkg/rex/server` 协商 revision 7–31(`rex.APIRevision`、`rex.APIMinRevision`),整条连接用 31 的形状:7 到 31 之间的变化只是新增的可选字段和方法(7.3 节逐 revision 对照),旧 revision 的客户端忽略不认识的字段,缺的方法回 `revision_too_low`。`pkg/rex/server` 提供 `GET /api/help` 与控制连接上的 `help.all`。桥接使用 `tools/apidoc/gen.py --bridge-help` 从 Rex 的 `/api/help` 生成发现目录,仅列出已注册的方法。`session.bootstrap` 可为返回的视图批量签发数据票据。
@@ -608,3 +610,4 @@ WELCOME → 快照模板 → `resize` APC(布局尺寸)→ 每 100ms `pane.read 
 - 2026-12-08:用 lcu 在 Rex.app 1.0.0 上实测桥接(7.3):Rex.app 以 revision 24 连接,输入和二十多个窗口、pane、浮动层动作都正确。terminal 的 `ports` 改回 `status:"unsupported"`,`block_creator.list` 加上 `ports`。`HERDREX_TRACE` 下记录每个连接协商到的 revision。
 - 2026-12-08:焦点历史和 `swap_blocks` 的焦点检查改从缓存的 snapshot 读焦点,不再现读 snapshot 和 `layout.export`;120 个 pane 时 `focus_block` 从 9.27ms 回到 3.1ms,`swap_blocks` 从 10.41ms 到 2.96ms。性能对比见 7.3。
 - 2026-12-08:新增 `scripts/bump-tap.sh TAP_DIR TAG`:把 `elonnzhang/homebrew-tap` 的 `Formula/herdrex.rb` 指向新标签的源码包,只改 `url` 和 `sha256`。每次发布后按 AGENTS.md 的 Releasing 一节手动运行,不在发布工作流里自动做(那要给 tap 配写权限的 deploy key)。脚本先校验下载的是 gzip tar 包:curl 8.14 带 `--retry` 时 404 也返回 0,不校验会把空文件的 sha256 写进 formula。在 tap 的副本上测过来回切换版本、不存在的标签和非 `v` 标签。
+- 2026-12-08:新增 Rex 插件(`plugin/init.lua`)和 `herdrex rex install`/`uninstall`、`herdrex ls`、`herdrex stop`。插件在 Rex 命令面板加四个动作:启动桥接(本机 Herdr、新 Herdr、经 SSH)、列出、停止、在浮动 pane 里开 Herdr TUI(只在本机会话里;在 herdrex host 的会话里那是 Herdr pane,实测 Herdr 报 `nested herdr is disabled by default`)。桥接在 `internal/registry` 记下自己,第 1 节包表和 BRIDGE.md 随之更新。在隔离的 Rex 1.0.1 server(自己的 config 和 `XDG_STATE_HOME`)上用 `rex do` 跑通启动、浮动 TUI(连到桥接的 Herdr,画面是 Herdr 的欢迎界面)、停止和 SSH 失败;带提示的流程用 LuaJIT 里的桩 `rex` 表驱动,命令是真的。Rex.app 里未验证。

@@ -326,6 +326,7 @@ func runSSH(ctx context.Context, o sshOptionsArgs) error {
 		notify:    o.notify,
 		addHost:   o.addHost,
 		uploads:   sshUploads{ssh: sshPath, base: base, host: host}, // files go where the pane's programs run
+		sshHost:   host,
 	})
 	cancelBridge()
 	ended := false

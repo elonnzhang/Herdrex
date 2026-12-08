@@ -105,6 +105,7 @@ type options struct {
 	socket    string             // --listen unix:///PATH: serve on this socket alone
 	listeners []net.Listener     // sockets already bound by a subcommand; nil binds addr and the --lan, --ts ones
 	uploads   bridge.UploadStore // where uploaded files go; nil for this machine's temporary directory
+	sshHost   string             // herdrex ssh: the destination, for the registry record
 }
 
 // Defaults of herdrex test.
@@ -194,6 +195,9 @@ func command() *cobra.Command {
 	f.StringVar(&o.logFile, "log", "", "log file of --daemon (default <user cache dir>/herdrex/herdrex-PORT.log)")
 	cmd.AddCommand(testCommand())
 	cmd.AddCommand(updateCommand())
+	cmd.AddCommand(lsCommand())
+	cmd.AddCommand(stopCommand())
+	cmd.AddCommand(rexCommand())
 	return cmd
 }
 
@@ -532,6 +536,11 @@ func run(ctx context.Context, o options) (err error) {
 	if o.cleanup {
 		log.Printf("try `HERDR_SOCKET_PATH=%s herdr` in another terminal to watch the same Herdr in its own TUI", o.sock)
 		log.Printf("try `rex -S %s ls`; Ctrl+C undoes it all, except a host added in Rex.app", o.addHost)
+	}
+	if unregister, err := register(o, urls, url); err != nil {
+		log.Printf("herdrex: not listed by herdrex ls: %v", err)
+	} else {
+		defer unregister()
 	}
 	if ready != nil {
 		ready.WriteString(readyMsg)

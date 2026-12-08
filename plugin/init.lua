@@ -1,0 +1,339 @@
+-- herdrex for Rex: serve a Herdr as a Rex host, list and stop the bridges
+-- running on this Mac, and open Herdr's own TUI in a floating pane.
+--
+-- `herdrex rex install` writes this file (plugin/init.lua in the herdrex repo) and loads it from Rex's config:
+--
+--   dofile("/path/to/plugins/herdrex/init.lua").setup({ bin = "/path/to/herdrex" })
+--
+-- Rex runs these actions on this machine, from the bundled server's config,
+-- even when the focused session is on a remote host. So every herdrex command
+-- here runs on this Mac, and `herdrex ls` here lists this Mac's bridges. The
+-- floating Herdr TUI is a pane of the focused session, so it opens only in a
+-- session on this Mac: in a session of a herdrex host the pane would be a
+-- Herdr pane itself, and Herdr refuses to nest.
+
+local M = {}
+
+local SHELL = "com.superlogical.terminal.shell"
+local CATEGORY = "herdrex"
+-- The first port herdrex serves on, and how many to try after it.
+local FIRST_PORT, PORTS = 7388, 12
+-- How long a bridge started over SSH may take to show up in herdrex ls.
+local SSH_WAIT = 30
+
+-- A non-interactive server has a short PATH. herdrex looks up herdr, ssh and
+-- rex on it, so the usual install directories go first.
+local function default_path()
+  local home = os.getenv("HOME") or ""
+  return table.concat({
+    home .. "/.local/bin",
+    home .. "/go/bin",
+    home .. "/.cargo/bin",
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+    "/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS",
+    os.getenv("PATH") or "/usr/bin:/bin:/usr/sbin:/sbin",
+  }, ":")
+end
+
+-- fail ends an action with a message Rex shows to the person.
+local function fail(msg)
+  error(msg, 0)
+end
+
+-- trim drops the trailing newline of command output.
+local function trim(s)
+  return (tostring(s or ""):gsub("%s+$", ""))
+end
+
+-- tail is the last n lines of s.
+local function tail(s, n)
+  local lines = {}
+  for line in tostring(s or ""):gmatch("[^\n]+") do lines[#lines + 1] = line end
+  local from = math.max(1, #lines - n + 1)
+  return table.concat(lines, "\n", from)
+end
+
+function M.setup(opts)
+  opts = opts or {}
+  local bin = opts.bin or "herdrex"
+  local herdr = opts.herdr or "herdr"
+  local env = { PATH = opts.path or default_path() }
+
+  -- herdrex runs bin with args and returns its result, or fails the action
+  -- with what it printed.
+  local function herdrex(args, timeout)
+    local argv = { bin }
+    for _, a in ipairs(args) do argv[#argv + 1] = a end
+    local r, err = rex.exec(argv, { env = env, timeout = timeout or 60 })
+    if r == nil then
+      fail("herdrex: cannot run " .. bin .. ": " .. tostring(err) .. ". Run `herdrex rex install` again.")
+    end
+    return r
+  end
+
+  -- bridges are the bridges running on this Mac, oldest first.
+  local function bridges()
+    local r = herdrex({ "ls", "--json" }, 10)
+    if not r.ok then fail("herdrex ls: " .. trim(r.stderr)) end
+    local list, err = rex.json.decode(r.stdout)
+    if type(list) ~= "table" then fail("herdrex ls: " .. tostring(err)) end
+    return list
+  end
+
+  local function url_of(b) return (b.urls and b.urls[1]) or "?" end
+
+  local function what(b)
+    if b.ssh_host and b.ssh_host ~= "" then return b.ssh_host .. " over SSH" end
+    if b.temporary then return "a new Herdr" end
+    return b.herdr_socket
+  end
+
+  local function item(b)
+    return {
+      id = tostring(b.pid),
+      title = url_of(b),
+      subtitle = what(b),
+      detail = "pid " .. b.pid,
+      icon = "server",
+    }
+  end
+
+  -- pick_bridge asks which running bridge, or takes the only one.
+  local function pick_bridge(list, title)
+    if #list == 1 then return list[1] end
+    local items = {}
+    for _, b in ipairs(list) do items[#items + 1] = item(b) end
+    local id, why = rex.ui.pick({ title = title, items = items })
+    if id == nil then
+      if why == "cancelled" then return nil end
+      fail("herdrex: no answer (" .. tostring(why) .. ")")
+    end
+    for _, b in ipairs(list) do
+      if tostring(b.pid) == id then return b end
+    end
+  end
+
+  -- served tells the person where a new bridge is, and offers Rex.app's
+  -- Add Remote Host dialog, since Rex.app keeps its own host list.
+  local function served(b)
+    local choice = rex.ui.pick({
+      title = "herdrex serves " .. what(b) .. " at " .. url_of(b),
+      items = {
+        { id = "add", title = "Add it as a remote host…", subtitle = "Name it as you like; the address is " .. url_of(b), icon = "plus" },
+        { id = "done", title = "Done", icon = "star" },
+      },
+    })
+    if choice == "add" then rex.client.queue("client.host.add") end
+    return { pid = b.pid, url = url_of(b) }
+  end
+
+  -- start_daemon runs herdrex --daemon with args on the first free port.
+  local function start_daemon(args)
+    local last
+    for port = FIRST_PORT, FIRST_PORT + PORTS - 1 do
+      local argv = { "--daemon", "--port", tostring(port) }
+      for _, a in ipairs(args) do argv[#argv + 1] = a end
+      local r = herdrex(argv, 60)
+      if r.ok then
+        for _, b in ipairs(bridges()) do
+          if b.urls and b.urls[1] == "http://127.0.0.1:" .. port then return b end
+        end
+        fail("herdrex started on port " .. port .. " but herdrex ls does not list it")
+      end
+      last = trim(r.stderr .. "\n" .. r.stdout)
+      if not last:find("address already in use", 1, true) then break end
+    end
+    fail("herdrex did not start:\n" .. tail(last, 6))
+  end
+
+  -- start_ssh runs herdrex ssh HOST in the background, logging to a file,
+  -- and waits until it serves. herdrex ssh picks its own port.
+  local function start_ssh(host)
+    if not host:match("^[%w%._@%-]+$") then fail("herdrex: " .. host .. " is not an SSH destination") end
+    for _, b in ipairs(bridges()) do
+      if b.ssh_host == host then return b end
+    end
+    local log = (os.getenv("HOME") or "/tmp") .. "/Library/Logs/herdrex/ssh-" .. host:gsub("[^%w%.%-]", "_") .. ".log"
+    local h, err = rex.exec.start({ "sh", "-c",
+      'mkdir -p "$(dirname "$2")" && exec "$0" ssh "$1" >>"$2" 2>&1 </dev/null', bin, host, log },
+      { env = env, detach = true, stdout = false, stderr = false })
+    if h == nil then fail("herdrex ssh: " .. tostring(err)) end
+    for _ = 1, SSH_WAIT * 2 do
+      for _, b in ipairs(bridges()) do
+        if b.ssh_host == host then return b end
+      end
+      local r = h:wait(0.5)
+      if r ~= nil then
+        local f = io.open(log, "r")
+        local text = f and f:read("*a") or ""
+        if f then f:close() end
+        fail("herdrex ssh " .. host .. " stopped:\n" .. tail(text, 6))
+      end
+    end
+    h:kill()
+    fail("herdrex ssh " .. host .. " did not serve within " .. SSH_WAIT .. "s; its log is " .. log)
+  end
+
+  local function start(ctx, args)
+    local source = args and args.source
+    if source == nil then
+      local why
+      source, why = rex.ui.pick({
+        title = "Serve which Herdr?",
+        items = {
+          { id = "default", title = "This Host's Herdr", subtitle = "The Herdr that herdr itself finds", icon = "terminal" },
+          { id = "new", title = "A new Herdr", subtitle = "Under /tmp, removed when the bridge stops", icon = "plus" },
+          { id = "ssh", title = "A Herdr over SSH…", subtitle = "herdrex ssh HOST", icon = "globe" },
+        },
+      })
+      if source == nil then
+        if why == "cancelled" then return nil end
+        fail("herdrex: no answer (" .. tostring(why) .. ")")
+      end
+    end
+    if source == "default" then return served(start_daemon({})) end
+    if source == "new" then return served(start_daemon({ "--new" })) end
+    if source ~= "ssh" then fail("herdrex: source must be default, new or ssh") end
+    local host = args and args.host
+    if host == nil then
+      local why
+      host, why = rex.ui.input({ title = "SSH destination", placeholder = "user@host, or a Host from ~/.ssh/config" })
+      if host == nil then
+        if why == "cancelled" then return nil end
+        fail("herdrex: no answer (" .. tostring(why) .. ")")
+      end
+    end
+    host = trim(host)
+    if host == "" then return nil end
+    return served(start_ssh(host))
+  end
+
+  local function stop(ctx, args)
+    args = args or {}
+    local list = bridges()
+    if #list == 0 then fail("herdrex: no bridge is running") end
+    local argv = { "stop" }
+    if args.all then
+      argv[#argv + 1] = "--all"
+    else
+      local pid = args.pid
+      if pid == nil then
+        local items = {}
+        for _, b in ipairs(list) do items[#items + 1] = item(b) end
+        if #list > 1 then items[#items + 1] = { id = "all", title = "All of them", icon = "gear" } end
+        local id, why = rex.ui.pick({ title = "Stop which bridge?", items = items })
+        if id == nil then
+          if why == "cancelled" then return nil end
+          fail("herdrex: no answer (" .. tostring(why) .. ")")
+        end
+        if id == "all" then argv[#argv + 1] = "--all" else pid = tonumber(id) end
+      end
+      if pid ~= nil then argv[#argv + 1] = tostring(pid) end
+    end
+    local r = herdrex(argv, 90)
+    if not r.ok then fail("herdrex stop: " .. trim(r.stderr)) end
+    return { stopped = trim(r.stdout) }
+  end
+
+  local function tui(ctx, args)
+    if ctx.server ~= nil then
+      fail("herdrex: open the Herdr TUI from a session on this Mac. In this session the pane would run on "
+        .. tostring(ctx.server) .. ", and in a herdrex host's session it would be a Herdr pane, where Herdr refuses to nest.")
+    end
+    local list = bridges()
+    local socket
+    if args and args.pid then
+      for _, b in ipairs(list) do
+        if b.pid == args.pid then socket = b.herdr_socket end
+      end
+      if socket == nil then fail("herdrex: no bridge runs as pid " .. args.pid) end
+    elseif #list > 0 then
+      local b = pick_bridge(list, "Open the TUI of which Herdr?")
+      if b == nil then return nil end
+      socket = b.herdr_socket
+    end
+    -- Without a bridge, herdr finds this Mac's own Herdr as it always does.
+    local options = {
+      command = { herdr },
+      env = { HERDR_SOCKET_PATH = socket or false, HERDR_ENV = false },
+      exit = { on_completion = true },
+    }
+    local r, err = rex.session.new_layer({
+      session_id = ctx.session_id,
+      bounds = { 0.06, 0.06, 0.88, 0.88 },
+      layout = rex.layout.block({ flavor = SHELL, options = options }),
+      focus = true,
+    })
+    if r == nil then fail("herdrex: cannot open a floating pane: " .. tostring(err)) end
+    return { layer_id = r.layer_id, herdr_socket = socket }
+  end
+
+  local function list(ctx)
+    local list = bridges()
+    if #list == 0 then
+      local choice = rex.ui.pick({ title = "No herdrex bridge is running", items = {
+        { id = "start", title = "Serve Herdr in Rex…", icon = "plus" },
+      } })
+      if choice == "start" then return start(ctx, {}) end
+      return nil
+    end
+    local b = pick_bridge(list, "herdrex bridges on this Mac")
+    if b == nil then return nil end
+    local choice = rex.ui.pick({
+      title = url_of(b) .. " serves " .. what(b),
+      items = {
+        { id = "tui", title = "Open Herdr TUI in a floating pane", icon = "terminal" },
+        { id = "add", title = "Add it as a remote host…", subtitle = "The address is " .. url_of(b), icon = "plus" },
+        { id = "stop", title = "Stop it", subtitle = "pid " .. b.pid, icon = "gear" },
+      },
+    })
+    if choice == "tui" then return tui(ctx, { pid = b.pid }) end
+    if choice == "add" then rex.client.queue("client.host.add") end
+    if choice == "stop" then return stop(ctx, { pid = b.pid }) end
+    return nil
+  end
+
+  rex.action({
+    name = "herdrex_start",
+    title = "herdrex: Serve Herdr in Rex…",
+    description = "Start a herdrex bridge on this Mac for this Mac's Herdr, a new Herdr, or a Herdr on another machine over SSH.",
+    category = CATEGORY,
+    keywords = "herdr bridge host serve start ssh",
+    args = { source = "string?", host = "string?" },
+    run = function(ctx, args) return start(ctx, args) end,
+  })
+  rex.action({
+    name = "herdrex_list",
+    title = "herdrex: Running Bridges",
+    description = "List the herdrex bridges running on this Mac, and add, stop or open one.",
+    category = CATEGORY,
+    keywords = "herdr bridge host list status",
+    run = function(ctx, args) return list(ctx, args) end,
+  })
+  rex.action({
+    name = "herdrex_stop",
+    title = "herdrex: Stop a Bridge…",
+    description = "Stop a herdrex bridge running on this Mac. A Herdr it started goes with it.",
+    category = CATEGORY,
+    keywords = "herdr bridge host stop kill",
+    args = { pid = "integer?", all = "boolean?" },
+    run = function(ctx, args) return stop(ctx, args) end,
+  })
+  rex.action({
+    name = "herdrex_herdr_tui",
+    title = "herdrex: Open Herdr TUI in a Floating Pane",
+    description = "Run Herdr's own TUI in a floating pane, attached to the Herdr a bridge serves, or to this Mac's Herdr when none runs.",
+    category = CATEGORY,
+    keywords = "herdr tui float floating pane",
+    args = { pid = "integer?" },
+    run = function(ctx, args) return tui(ctx, args) end,
+  })
+
+
+
+
+  if opts.key then rex.bind(opts.key, "herdrex_list") end
+end
+
+return M

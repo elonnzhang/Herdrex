@@ -130,6 +130,27 @@ herdrex --ts --lan --port 1234 --allow 192.168.1.0/24 --add-host
 herdrex --lan 192 --lan 10 --port 1234
 ```
 
+## Rex plugin
+
+```sh
+herdrex rex install                  # add the herdrex actions to Rex's command palette
+herdrex rex install --key alt+cmd+h  # and bind Running Bridges to a key
+herdrex rex uninstall
+```
+
+`herdrex rex install` writes the plugin (`plugin/init.lua`) to `plugins/herdrex/init.lua` beside the `init.lua` the Rex server reads, adds a block between `-- >>> herdrex >>>` and `-- <<< herdrex <<<` to that `init.lua` to load it, and runs `rex config reload`. Running it again replaces both; `uninstall` removes both. The command palette then has, in the herdrex category:
+
+| Action | What it does |
+|---|---|
+| herdrex: Serve Herdr in Rex… | Starts a bridge for this Mac's Herdr or a new one (`herdrex --daemon`, on the first free port from 7388), or for a Herdr over SSH (`herdrex ssh HOST` in the background, logging to `~/Library/Logs/herdrex/`), then offers Rex.app's Add Remote Host dialog with the address |
+| herdrex: Running Bridges | Lists the bridges on this Mac; for one, opens its Herdr TUI, adds it as a host, or stops it |
+| herdrex: Stop a Bridge… | Stops one or all of them; a Herdr a bridge started goes with it |
+| herdrex: Open Herdr TUI in a Floating Pane | Runs Herdr's own TUI in a floating pane, attached to a bridge's Herdr (also one over SSH, through the forwarded socket), or to this Mac's Herdr when no bridge runs |
+
+Rex.app runs the actions on this Mac whatever session is focused, so they start and list this Mac's bridges. The floating TUI opens only in a session on this Mac: in a session on another host the pane runs there, and in a herdrex host's session it is a Herdr pane, inside which Herdr refuses to run.
+
+The actions use two commands that work on their own too: `herdrex ls [--json]` lists the bridges running on this machine (each records itself under `$XDG_STATE_HOME/herdrex/bridges`), and `herdrex stop PID... | --all` stops them as Ctrl+C would.
+
 ## Notifications
 
 When an agent in a pane is blocked or done, the bridge sends Rex.app a `desktop_notification`, which Rex.app shows as a system notification. `--notify=false` turns this off.
@@ -154,6 +175,8 @@ One Go module, `github.com/elonnzhang/herdrex`. The packages under `pkg/` can be
 | `pkg/herdr/endpoint` | Client for Herdr's endpoint protocol (`herdr-client.sock`) |
 | `pkg/herdr/cli` | Wrapper for the `herdr` command: version, status, sessions, schema, and an isolated `herdr server` |
 | `internal/bridge` | The mapping from Rex methods to Herdr calls and from Herdr events to Rex events |
+| `internal/registry` | The records of the bridges running on this machine, for `herdrex ls` and `herdrex stop` |
+| `plugin` | The Rex Lua plugin that `herdrex rex install` writes |
 
 ## Development
 

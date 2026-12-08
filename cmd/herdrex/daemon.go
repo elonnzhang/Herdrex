@@ -21,6 +21,10 @@ const readyEnv = "HERDREX_READY_FD"
 
 const daemonLANSelectionEnv = "HERDREX_DAEMON_LAN_SELECTION"
 
+// daemonLogEnv names, for a --daemon child, the log file its parent chose,
+// for the child's registry record.
+const daemonLogEnv = "HERDREX_DAEMON_LOG"
+
 // readyMsg is what a --daemon child writes once it serves.
 const readyMsg = "ready\n"
 
@@ -51,7 +55,7 @@ func daemonize(logFile string, lanIPs []netip.Addr) error {
 	}
 	defer r.Close()
 	cmd := exec.Command(exe, os.Args[1:]...)
-	cmd.Env = append(os.Environ(), readyEnv+"=3")
+	cmd.Env = append(os.Environ(), readyEnv+"=3", daemonLogEnv+"="+logFile)
 	if len(lanIPs) > 0 {
 		ips := make([]string, len(lanIPs))
 		for i, ip := range lanIPs {
