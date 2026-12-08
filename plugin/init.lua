@@ -47,6 +47,18 @@ local function trim(s)
 end
 
 -- tail is the last n lines of s.
+-- short shows a path with the home directory as ~.
+local function short(path)
+  local home = os.getenv("HOME")
+  if type(path) ~= "string" or home == nil or home == "" then return path end
+  if path:sub(1, #home) == home then return "~" .. path:sub(#home + 1) end
+  return path
+end
+
+-- TUI_LABEL names the floating pane the TUI action opens, so a second run
+-- finds it and brings it back instead of opening another on top of it.
+local TUI_LABEL = "Herdr TUI"
+
 local function tail(s, n)
   local lines = {}
   for line in tostring(s or ""):gmatch("[^\n]+") do lines[#lines + 1] = line end
@@ -86,7 +98,7 @@ function M.setup(opts)
   local function what(b)
     if b.ssh_host and b.ssh_host ~= "" then return b.ssh_host .. " over SSH" end
     if b.temporary then return "a new Herdr" end
-    return b.herdr_socket
+    return short(b.herdr_socket)
   end
 
   local function item(b)
@@ -253,6 +265,20 @@ function M.setup(opts)
       if b == nil then return nil end
       socket = b.herdr_socket
     end
+    -- A TUI pane this action opened is still in the session: bring it back.
+    local view = rex.session.view({ session_id = ctx.session_id })
+    for _, w in ipairs(view and view.windows or {}) do
+      for _, l in ipairs(w.layers or {}) do
+        local blk = l.blocks and l.blocks[1]
+        if l.kind == "floating" and blk and blk.label == TUI_LABEL then
+          rex.session.focus_window({ session_id = ctx.session_id, window_id = w.window_id })
+          local _, err = rex.session.set_layer_state({ session_id = ctx.session_id, layer_id = l.layer_id,
+            state = "normal", focus = true })
+          if err then fail("herdrex: cannot bring back the Herdr TUI: " .. tostring(err)) end
+          return { layer_id = l.layer_id, reused = true }
+        end
+      end
+    end
     -- Without a bridge, herdr finds this Mac's own Herdr as it always does.
     local options = {
       command = { herdr },
@@ -262,7 +288,7 @@ function M.setup(opts)
     local r, err = rex.session.new_layer({
       session_id = ctx.session_id,
       bounds = { 0.06, 0.06, 0.88, 0.88 },
-      layout = rex.layout.block({ flavor = SHELL, options = options }),
+      layout = { block = { flavor = SHELL, options = options, label = TUI_LABEL } },
       focus = true,
     })
     if r == nil then fail("herdrex: cannot open a floating pane: " .. tostring(err)) end
@@ -278,10 +304,22 @@ function M.setup(opts)
       if choice == "start" then return start(ctx, {}) end
       return nil
     end
-    local b = pick_bridge(list, "herdrex bridges on this Mac")
+    local items = {}
+    for _, x in ipairs(list) do items[#items + 1] = item(x) end
+    items[#items + 1] = { id = "start", title = "Serve another Herdr…", icon = "plus" }
+    local id, why = rex.ui.pick({ title = "herdrex bridges on this Mac", items = items })
+    if id == nil then
+      if why == "cancelled" then return nil end
+      fail("herdrex: no answer (" .. tostring(why) .. ")")
+    end
+    if id == "start" then return start(ctx, {}) end
+    local b
+    for _, x in ipairs(list) do
+      if tostring(x.pid) == id then b = x end
+    end
     if b == nil then return nil end
     local choice = rex.ui.pick({
-      title = url_of(b) .. " serves " .. what(b),
+      title = what(b) .. " at " .. url_of(b),
       items = {
         { id = "tui", title = "Open Herdr TUI in a floating pane", icon = "terminal" },
         { id = "add", title = "Add it as a remote host…", subtitle = "The address is " .. url_of(b), icon = "plus" },
