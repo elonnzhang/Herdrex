@@ -12,9 +12,13 @@ const (
 	// DataBytesProtocol is the data connection a client writes to, such as one
 	// that carries the bytes of a file for com.superlogical.terminal.upload_begin.
 	DataBytesProtocol = "rex.data.bytes.v1"
-	APIRevision       = 7
-	APIMinRevision    = 7
-	MaxMessageBytes   = 1 << 20 // limits.max_message_bytes, counted uncompressed
+	// APIRevision is the newest revision served: Rex 1.0.1's. Every message
+	// uses its shapes. The revisions from APIMinRevision on differ from it only
+	// by fields and methods they lack (docs/PROTOCOL.md 7.3), and methods a
+	// revision lacks are refused with revision_too_low.
+	APIRevision     = 31
+	APIMinRevision  = 7
+	MaxMessageBytes = 1 << 20 // limits.max_message_bytes, counted uncompressed
 )
 
 // The terminal block creator and its shell flavor.

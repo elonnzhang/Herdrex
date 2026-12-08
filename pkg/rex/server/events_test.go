@@ -149,22 +149,32 @@ func clientID(t *testing.T, s *rexsvr.Server, label string) string {
 	return ""
 }
 
-// An event over the message limit closes the connection with 1009 "event
-// exceeds message limit" (docs/rex-api.md 2.7); skipping it would leave a
-// gap in seq.
-func TestOversizeEventCloses(t *testing.T) {
+// An event over the message limit is replaced by event_dropped with the
+// same seq; the connection stays open and later events keep their seqs.
+func TestOversizeEventDropped(t *testing.T) {
 	s, url := newServer(t)
 	c := dial(t, url, "")
 	if err := c.Call(ctx(t), "session.attach", nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	next(t, c)
+	first := next(t, c)
 	s.SessionEvent(sid, "session_view_changed", map[string]any{"pad": strings.Repeat("a", rex.MaxMessageBytes)})
-	for range c.Events() {
+	s.SessionEvent(sid, "session_view_changed", map[string]any{"revision": 2})
+	e := next(t, c)
+	if e.Type != "event_dropped" || e.Seq != first.Seq+1 {
+		t.Fatalf("got %s seq %d, want event_dropped seq %d", e.Type, e.Seq, first.Seq+1)
 	}
-	var ce *client.CloseError
-	if err := c.Err(); !errors.As(err, &ce) || ce.Code != int(websocket.StatusMessageTooBig) || ce.Reason != "event exceeds message limit" {
-		t.Fatalf("connection ended with %v", err)
+	var d struct {
+		EventType string `json:"event_type"`
+		SessionID string `json:"session_id"`
+		Size      int    `json:"size"`
+	}
+	json.Unmarshal(e.Payload, &d)
+	if d.EventType != "session_view_changed" || d.SessionID != sid || d.Size <= rex.MaxMessageBytes {
+		t.Errorf("event_dropped %s", e.Payload)
+	}
+	if e := next(t, c); e.Type != "session_event" || e.Seq != first.Seq+2 {
+		t.Errorf("after it: %s seq %d", e.Type, e.Seq)
 	}
 }
 

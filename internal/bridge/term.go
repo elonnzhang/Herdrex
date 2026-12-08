@@ -230,6 +230,23 @@ func hBlockEvent(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, er
 
 var handlers map[string]handler
 
+// since is the API revision that added a method, as the real server's
+// revision_too_low names it (docs/PROTOCOL.md 7.3). Missing means older
+// than the bridge's lowest revision.
+var since = map[string]int{
+	"session.set_layer_state": 9,
+	"focus_history.reverse":   19,
+	"client.undo_close":       20,
+	"session.transfer_window": 22,
+}
+
+// idempotent methods take idempotency_key: a repeated key returns the
+// earlier result without creating anything.
+var idempotent = map[string]bool{
+	"session.create": true, "session.new_window": true, "session.new_split": true,
+	"session.new_layer": true, "session.new_block": true,
+}
+
 func init() {
 	handlers = map[string]handler{
 		"server.status":                 hStatus,
@@ -260,6 +277,10 @@ func init() {
 		"session.raise_layer":           restack(true),
 		"session.lower_layer":           restack(false),
 		"session.close_layer":           hCloseLayer,
+		"session.set_layer_state":       hSetLayerState,
+		"focus_history.reverse":         hFocusHistory,
+		"client.undo_close":             hUndoClose,
+		"session.transfer_window":       hTransferWindow,
 		"session.new_layer":             hNewLayer,
 		"session.move_block":            hMoveBlock,
 		"block.method":                  hBlockMethod,
@@ -280,6 +301,11 @@ func init() {
 		"session.move":                  hMove,
 		"session.move_window":           hMoveWindow,
 		"session.list_clients":          hListClients,
+	}
+	for name, h := range handlers {
+		if focusMoving[name] {
+			handlers[name] = trackFocus(h)
+		}
 	}
 	for _, m := range terminalMethods { // top-level form: com.superlogical.terminal.<m>
 		handlers[rex.TerminalCreator+"."+m] = terminalMethod(m)

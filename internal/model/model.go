@@ -97,9 +97,10 @@ func (i *IDs) Block(p jsonapi.Pane) rex.Block {
 // panes: the pane stays in its tab's Herdr layout, and the Rex view leaves
 // it out of the tiled layout and shows it in front, at Bounds.
 type Float struct {
-	LayerID string
-	PaneID  string
-	Bounds  [4]float64
+	LayerID   string
+	PaneID    string
+	Bounds    [4]float64
+	Minimized bool // session.set_layer_state; the layer stays in the view
 }
 
 // hidden reports whether every pane of the subtree floats.
@@ -190,6 +191,7 @@ func (i *IDs) Window(t jsonapi.Tab, panes []jsonapi.Pane, l *jsonapi.LayoutNode,
 			Bounds:  f.Bounds,
 			Layout:  &rex.Node{Rect: f.Bounds, BlockID: blk.BlockID},
 			Blocks:  []rex.Block{blk},
+			State:   map[bool]string{true: "minimized"}[f.Minimized],
 		})
 	}
 	if l.Focused != "" {

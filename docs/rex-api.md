@@ -6,7 +6,7 @@
 
 2026-11-23 更新:已用 Rex `0.1.0-preview.21` 核对 revision 18 的 `/api/help` 和 `/llms.txt`。`ref/rex-methods.md` 按 revision 18 生成。本文其余内容保留 revision 7 基线,Herdrex 已跟进的项目见 `PROTOCOL.md` 第 9 节。
 
-2026-12-08 更新:`ref/rex-methods.md` 按 Rex 1.0.1(revision 31)重新生成。server 会把消息换成客户端协商到的 revision 的形状,所以本文的 revision 7 规则仍然成立。
+2026-12-08 更新:`ref/rex-methods.md` 按 Rex 1.0.1(revision 31)重新生成。server 会把消息换成客户端协商到的 revision 的形状。Herdrex 现在协商 7–31,7 到 31 之间的形状变化见 `PROTOCOL.md` 7.3。
 
 标记:**[实测]** 在隔离的 Rex server 或 Rex.app 上验证过;**[文档]** 来自 `/llms.txt`;**[待定]** 未确认。
 
@@ -119,7 +119,7 @@ block 方法(包括 `write`)不在其中,可以和这些并发。要保证两次
 
 ### 2.7 消息大小、保活、重连、关闭 [文档]
 
-- 消息上限是 welcome 里的 `limits.max_message_bytes`(本版 1 MiB,任何 server 不低于 64 KiB),按解压后计算。结果超限返回 `too_large`;请求超限以 1009 关闭;事件超限也以 1009 关闭(跳过会造成 seq 断号)。
+- 消息上限是 welcome 里的 `limits.max_message_bytes`(本版 1 MiB,任何 server 不低于 64 KiB),按解压后计算。结果超限返回 `too_large`;请求超限以 1009 关闭。事件超限:revision 7 的这版以 1009 关闭;Rex 1.0.1 换成同 seq 的 `event_dropped`,连接不断(见 `PROTOCOL.md` 7.3)。
 - server 每 120 秒 ping 一次,每次最多等 60 秒,连续 3 次无回应以 1001 `keepalive timeout` 关闭。
 - 连接无关闭帧地断开时,server 为该客户端保留 60 秒(附着关系、ID、脚本都保留)。新连接在 hello 里带 `reconnect_token` 继续,welcome 里 `resumed:true` 并给新 token。断线期间的事件丢失,`seq` 从 1 重新开始,客户端要重新读状态。
 - 以关闭帧结束的客户端立即消失。未附着、未 `attach_all`、无脚本的客户端断开也立即消失。

@@ -48,8 +48,8 @@ func (o *outbox) send(b []byte) {
 }
 
 // event queues an event with the connection's next seq and returns the seq.
-// An event over the message limit closes the connection, because skipping it
-// would leave a gap in seq (docs/rex-api.md 2.7).
+// An event over the message limit is replaced by event_dropped with the same
+// seq, so there is no gap and the connection stays open, as on Rex 1.0.
 func (o *outbox) event(payload any) uint64 {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -58,15 +58,35 @@ func (o *outbox) event(payload any) uint64 {
 	}
 	o.seq++
 	b, err := marshal(map[string]any{"type": "event", "seq": o.seq, "payload": payload})
-	switch {
-	case err != nil:
-		o.closeLocked(websocket.StatusInternalError, "event not encodable")
-	case len(b) > rex.MaxMessageBytes:
-		o.closeLocked(websocket.StatusMessageTooBig, "event exceeds message limit")
-	default:
-		o.queueLocked(b)
+	if err == nil && len(b) > rex.MaxMessageBytes {
+		b, err = marshal(map[string]any{"type": "event", "seq": o.seq, "payload": dropped(payload, len(b))})
 	}
+	if err != nil {
+		o.closeLocked(websocket.StatusInternalError, "event not encodable")
+		return o.seq
+	}
+	o.queueLocked(b)
 	return o.seq
+}
+
+// dropped is the event_dropped event that stands for payload, an event of
+// size bytes. It names the session and, for a block_event, the block.
+func dropped(payload any, size int) map[string]any {
+	d := map[string]any{"size": size}
+	ev, _ := payload.(map[string]any)
+	d["event_type"] = ev["type"]
+	if ev["type"] == "session_event" {
+		body, _ := ev["payload"].(map[string]any)
+		d["session_id"] = body["session_id"]
+		inner, _ := body["event"].(map[string]any)
+		d["event_type"] = inner["type"]
+		if be, ok := inner["payload"].(map[string]any); ok && inner["type"] == "block_event" {
+			d["block_id"], d["creator_name"], d["block_event_name"] = be["block_id"], be["creator_name"], be["name"]
+		}
+	} else if body, ok := ev["payload"].(map[string]any); ok && body["session_id"] != nil {
+		d["session_id"] = body["session_id"]
+	}
+	return map[string]any{"type": "event_dropped", "payload": d}
 }
 
 func (o *outbox) queueLocked(b []byte) {

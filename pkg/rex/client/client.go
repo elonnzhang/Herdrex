@@ -27,6 +27,8 @@ type Options struct {
 	Name    string // defaults to "rex-go"
 	Version string
 	Label   string
+	// APIRevision is the newest revision to offer; 0 offers rex.APIRevision.
+	APIRevision int
 }
 
 // Event is an event message. Seq counts the connection's events from 1.
@@ -128,7 +130,11 @@ func (c *Conn) hello(ctx context.Context, opts *Options) error {
 	if opts.Label != "" {
 		info["label"] = opts.Label
 	}
-	b, _ := json.Marshal(rex.Hello{Type: "hello", APIRevision: rex.APIRevision, Client: info})
+	rev := opts.APIRevision
+	if rev == 0 {
+		rev = rex.APIRevision
+	}
+	b, _ := json.Marshal(rex.Hello{Type: "hello", APIRevision: rev, Client: info})
 	if err := c.ws.Write(ctx, websocket.MessageText, b); err != nil {
 		return err
 	}

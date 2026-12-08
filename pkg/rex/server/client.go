@@ -21,6 +21,7 @@ type Client struct {
 	principal   map[string]any
 	connectedAt time.Time
 	out         *outbox
+	revision    int // the API revision agreed in the welcome
 
 	mu        sync.Mutex
 	info      map[string]any       // the hello's client object; replaced, never changed in place
@@ -38,6 +39,10 @@ func (c *Client) Info() map[string]any {
 }
 
 func (c *Client) Principal() map[string]any { return c.principal }
+
+// Revision is the API revision the connection agreed on. Every message on
+// it takes that revision's shapes.
+func (c *Client) Revision() int { return c.revision }
 
 // Attached reports whether the client attached to the session itself, by
 // session.attach or session.bootstrap. Attaching to every session does not
@@ -228,7 +233,6 @@ func setLabel(ctx context.Context, c *Client, payload json.RawMessage) (any, err
 		return nil, err
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	info := map[string]any{}
 	for k, v := range c.info {
 		info[k] = v
@@ -239,6 +243,8 @@ func setLabel(ctx context.Context, c *Client, payload json.RawMessage) (any, err
 		delete(info, "label")
 	}
 	c.info = info
+	c.mu.Unlock()
+	c.s.Emit("client_changed", map[string]any{"client": c.Describe("")})
 	return map[string]any{}, nil
 }
 

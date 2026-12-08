@@ -25,6 +25,7 @@ type Layer struct {
 	Bounds  [4]float64 `json:"bounds"`
 	Layout  *Node      `json:"layout"`
 	Blocks  []Block    `json:"blocks"`
+	State   string     `json:"state,omitempty"` // "minimized", or "" for a normal layer (revision 9)
 }
 
 // Node is a layout node: a block or a split.

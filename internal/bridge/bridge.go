@@ -132,7 +132,12 @@ func New(socket string) *Bridge {
 		b.dropUploads(c.ID)
 	}
 	for name, h := range handlers {
-		b.srv.Handle(name, b.method(h))
+		switch {
+		case idempotent[name]:
+			b.srv.HandleIdempotent(name, since[name], b.method(h))
+		default:
+			b.srv.HandleSince(name, since[name], b.method(h))
+		}
 	}
 	if err := b.srv.SetHelp(rexHelp); err != nil {
 		panic(err)

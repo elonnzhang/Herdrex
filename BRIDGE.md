@@ -11,7 +11,7 @@ herdrex 在 Rex 客户端和 Herdr server 之间做什么、两边的对象怎�
                     ▼
   herdrex  127.0.0.1:7388                                    无鉴权:回环和 --ts 的 tailnet 默认可用,--lan 的局域网要 --allow 才放开
            或 unix:///PATH                                   只有这个 socket,0600 只放本用户;另一台机器经 ssh://USER@HOST/PATH(ssh -L)连入
-  ├─ pkg/rex/server     协商 revision、seq、attach 范围、方法发现、终端/上传 ticket 与握手
+  ├─ pkg/rex/server     协商 revision 7–31(按方法门槛回 revision_too_low)、seq、attach 范围、方法发现、终端/上传 ticket 与握手
   ├─ internal/bridge    Rex 方法 → Herdr 调用;Herdr 状态变化 → Rex 事件
   ├─ pkg/herdr/jsonapi ──▶ herdr.sock         JSON API:本地或 SSH 转发的 socket,调用、session.snapshot、events.subscribe
   └─ pkg/herdr/term    ──▶ herdr-client.sock  直连终端协议:本地或 SSH 转发的 socket,画面帧、resize、鼠标、粘贴、收图
@@ -53,5 +53,5 @@ herdrex 在 Rex 客户端和 Herdr server 之间做什么、两边的对象怎�
   事件    Herdr events.subscribe        ──▶ 重读 session.snapshot,与上一份比较
                                         ──▶ block_created、window_closed ... session_view_changed
           订阅在线时                    ──▶ session.view / list 读这份 snapshot,不再现读
-          每个控制连接一个写出队列      ──▶ 发事件不等客户端;积压超过 8 MiB 以 1008 关闭,单条事件超过 1 MiB 以 1009 关闭
+          每个控制连接一个写出队列      ──▶ 发事件不等客户端;积压超过 8 MiB 以 1008 关闭,单条事件超过 1 MiB 换成 event_dropped
 ```

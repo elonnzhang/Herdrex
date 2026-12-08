@@ -137,12 +137,14 @@ func TestWelcomeNegotiatesRevision(t *testing.T) {
 	for _, test := range []struct {
 		name   string
 		hello  string
-		accept bool
+		accept int // the revision agreed, or 0 for a refusal
 	}{
-		{"current Rex", `{"type":"hello","api_revision":18,"api_min_revision":0}`, true},
-		{"limited future client", `{"type":"hello","api_revision":18,"api_min_revision":8}`, false},
-		{"older client", `{"type":"hello","api_revision":6}`, false},
-		{"missing revisions", `{"type":"hello"}`, false},
+		{"Rex 1.0.1", `{"type":"hello","api_revision":31}`, 31},
+		{"newer client", `{"type":"hello","api_revision":40,"api_min_revision":0}`, 31},
+		{"preview client", `{"type":"hello","api_revision":18,"api_min_revision":0}`, 18},
+		{"client newer than the server can go", `{"type":"hello","api_revision":40,"api_min_revision":32}`, 0},
+		{"older client", `{"type":"hello","api_revision":6}`, 0},
+		{"missing revisions", `{"type":"hello"}`, 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			conn, _, err := websocket.Dial(ctx(t), url+"/api/control", &websocket.DialOptions{Subprotocols: []string{rex.ControlProtocol}})
@@ -154,7 +156,7 @@ func TestWelcomeNegotiatesRevision(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, message, err := conn.Read(ctx(t))
-			if !test.accept {
+			if test.accept == 0 {
 				if closeErr, ok := errors.AsType[websocket.CloseError](err); !ok || closeErr.Code != websocket.StatusPolicyViolation || !strings.HasPrefix(closeErr.Reason, "no common API revision:") {
 					t.Fatalf("read error = %v", err)
 				}
@@ -164,10 +166,34 @@ func TestWelcomeNegotiatesRevision(t *testing.T) {
 				t.Fatal(err)
 			}
 			var welcome rex.Welcome
-			if err := json.Unmarshal(message, &welcome); err != nil || welcome.Type != "welcome" || welcome.APIRevision != 7 || welcome.APIServerRevision != 7 {
+			if err := json.Unmarshal(message, &welcome); err != nil || welcome.Type != "welcome" || welcome.APIRevision != test.accept || welcome.APIServerRevision != rex.APIRevision {
 				t.Fatalf("welcome type = %s, revision = %d, server revision = %d, decode error = %v", welcome.Type, welcome.APIRevision, welcome.APIServerRevision, err)
 			}
 		})
+	}
+}
+
+// A method a revision lacks fails with revision_too_low on a connection at
+// that revision, in the real server's words, and works from its revision on.
+func TestRevisionTooLow(t *testing.T) {
+	s, url := newServer(t)
+	s.HandleSince("x.new", 20, func(ctx context.Context, c *rexsvr.Client, _ json.RawMessage) (any, error) {
+		return map[string]any{"revision": c.Revision()}, nil
+	})
+	old, err := client.Dial(ctx(t), url, &client.Options{APIRevision: 19})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	var re *rex.Error
+	err = old.Call(ctx(t), "x.new", nil, nil)
+	want := `method "x.new" needs API revision 20, but this connection uses revision 19 (the server supports 7 to 31)`
+	if !errors.As(err, &re) || re.Code != rex.CodeRevisionTooLow || re.Message != want || re.Status != 400 {
+		t.Fatalf("at 19: %v", err)
+	}
+	var r struct{ Revision int }
+	if err := dial(t, url, "").Call(ctx(t), "x.new", nil, &r); err != nil || r.Revision != rex.APIRevision {
+		t.Fatalf("at %d: %v %+v", rex.APIRevision, err, r)
 	}
 }
 

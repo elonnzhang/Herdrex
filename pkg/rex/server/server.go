@@ -18,6 +18,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"log"
 	"maps"
 	"net"
@@ -55,16 +56,19 @@ type Server struct {
 
 	mu          sync.Mutex
 	handlers    map[string]Handler
+	since       map[string]int // the first API revision that has a method
 	clients     map[*Client]struct{}
 	tickets     map[string]ticket
 	ticketSweep time.Time
 	help        helpCatalog
+	idem        idempotency
+	focus       focusHistory
 }
 
 // New returns a server with the built-in methods: server.whoami,
 // client.set_label, client.list, session.detach and data.connect.
 func New() *Server {
-	s := &Server{handlers: map[string]Handler{}, clients: map[*Client]struct{}{}, tickets: map[string]ticket{}}
+	s := &Server{handlers: map[string]Handler{}, since: map[string]int{}, clients: map[*Client]struct{}{}, tickets: map[string]ticket{}}
 	s.Handle("server.whoami", whoami)
 	s.Handle("client.set_label", setLabel)
 	s.Handle("client.list", s.clientList)
@@ -76,9 +80,16 @@ func New() *Server {
 
 // Handle registers a method, replacing any handler it had.
 func (s *Server) Handle(method string, h Handler) {
+	s.HandleSince(method, 0, h)
+}
+
+// HandleSince registers a method that API revision rev added. A connection
+// at an older revision gets revision_too_low, as from the real server.
+func (s *Server) HandleSince(method string, rev int, h Handler) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.handlers[method] = h
+	s.since[method] = rev
 }
 
 // ServeHTTP serves /api/control, /api/data and /api/help.
@@ -136,6 +147,7 @@ func (s *Server) serveControl(w http.ResponseWriter, r *http.Request) {
 		conn.Close(websocket.StatusPolicyViolation, "no common API revision: update the "+side)
 		return
 	}
+	c.revision = revision
 	go c.out.run(conn)
 	defer c.out.close(websocket.StatusNormalClosure, "")
 	tok := make([]byte, 16)
@@ -190,11 +202,20 @@ func (s *Server) dispatch(ctx context.Context, c *Client, req rex.Request) {
 	out := map[string]any{"type": "response", "id": req.ID}
 	s.mu.Lock()
 	h, ok := s.handlers[req.Method]
+	since := s.since[req.Method]
 	s.mu.Unlock()
 	if !ok {
 		log.Printf("unknown method %q with a %d-byte payload", req.Method, len(req.Payload))
 		out["seq"] = c.out.lastSeq()
 		out["error"] = rex.NewError(rex.CodeMethodNotFound, "unknown method "+req.Method, 404)
+		c.write(out)
+		return
+	}
+	if c.revision < since {
+		out["seq"] = c.out.lastSeq()
+		out["error"] = rex.NewError(rex.CodeRevisionTooLow, fmt.Sprintf(
+			"method %q needs API revision %d, but this connection uses revision %d (the server supports %d to %d)",
+			req.Method, since, c.revision, rex.APIMinRevision, rex.APIRevision), 400)
 		c.write(out)
 		return
 	}
@@ -293,8 +314,8 @@ func (c *Client) SessionEvent(sid, typ string, payload any) {
 
 // Emit sends a top-level event to the clients that get it (docs/rex-api.md
 // 2.5): session_destroyed to those attached to the session or to every
-// session; keymap_changed and hosts_changed to everyone; client_joined and
-// client_left to event_scope "all"; anything else, such as session_created
+// session; keymap_changed and hosts_changed to everyone; client_joined,
+// client_changed and client_left to event_scope "all"; anything else, such as session_created
 // and session_moved, to clients attached to every session.
 func (s *Server) Emit(typ string, payload map[string]any) {
 	msg := map[string]any{"type": typ, "payload": payload}
@@ -306,7 +327,7 @@ func (s *Server) Emit(typ string, payload map[string]any) {
 			ok = c.wants(sid)
 		case "keymap_changed", "hosts_changed":
 			ok = true
-		case "client_joined", "client_left":
+		case "client_joined", "client_left", "client_changed":
 			ok = c.wantsAll()
 		default:
 			ok = c.isAttachAll()

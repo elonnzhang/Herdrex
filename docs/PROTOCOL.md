@@ -39,13 +39,13 @@ Herdr server
 | `pkg/herdr/cli` | `herdr` 命令的封装:`--version`、`status`、`session`、`api schema`、隔离的 `herdr server`。桥接没用它 | `cli-reference.mdx` |
 | `pkg/rex` | Rex 协议类型和名字:hello、welcome、请求、响应、事件信封、错误码、关闭码、session view | `rex-api.md` |
 | `pkg/rex/client` | Rex 客户端:`Dial`(`unix://`、`http://`、`https://`)、`Call`/`Do`(响应带 `seq`)、按序的事件流、`Terminal` 开数据连接并把流拆成输出和 Rex 消息 | `rex-api.md` |
-| `pkg/rex/server` | Rex server 框架:`/api/control` `/api/data`、hello/welcome、每连接 seq、响应 seq 在处理前取、同一连接的请求按到达顺序逐个执行、`Attach`/`AttachAll`/`Detach` 与按 attach 范围发事件(`SessionEvent`、`Emit`)、每个连接一个写出队列(积压超过 8 MiB 以 1008 关闭,单条事件超限以 1009 关闭)、client 事件、内置 `server.whoami` `client.set_label` `client.list` `session.detach` `data.connect`、数据连接 ticket 与握手 | `rex-api.md` |
+| `pkg/rex/server` | Rex server 框架:`/api/control` `/api/data`、hello/welcome、每连接 seq、响应 seq 在处理前取、同一连接的请求按到达顺序逐个执行、`Attach`/`AttachAll`/`Detach` 与按 attach 范围发事件(`SessionEvent`、`Emit`)、每个连接一个写出队列(积压超过 8 MiB 以 1008 关闭,单条事件超限换成同 seq 的 `event_dropped`)、client 事件(含 `client_changed`)、按方法的最低 revision(`HandleSince`,不够时回 `revision_too_low`)、`idempotency_key`(`HandleIdempotent`)、焦点历史(`RecordFocus`、`ReverseFocus`)、内置 `server.whoami` `client.set_label` `client.list` `session.detach` `data.connect`、数据连接 ticket 与握手 | `rex-api.md` |
 | `pkg/rex/termstream` | 终端流编码与解码:HELLO/WELCOME/REJECT、APC 消息(`resize` `theme` `child_exited`)、空屏快照模板、跨帧拆分 Rex 消息的 `Decoder` | `rex-api.md` 第 5 节 |
 | `internal/bridge` | 只做映射,用 `pkg/rex/server` 注册方法,用 `pkg/herdr/jsonapi` 和 `pkg/herdr/term` 调 Herdr。所有者、尺寸请求和终端鼠标模式在桥接内处理。`history.go` 从 Herdr 读历史行,随全帧送入 Rex 数据流 | 本文 |
 | `pkg/util` | 与 Herdr、Rex 无关的工具:shell 引用与远端命令、SSH 三种传输(`Forward`、`Mux`、`Stdio`)、`LockDir`、局域网/Tailscale 地址选择、`--allow` 名单、Unix socket 监听(`ListenUnix`)、二维码。桥接不用它 | 本文 |
 | `cmd/herdrex` | 入口 | |
 
-`pkg/rex/server` 提供 `GET /api/help` 与控制连接上的 `help.all`。桥接使用 `tools/apidoc/gen.py --bridge-help` 从 Rex 的 `/api/help` 生成发现目录,仅列出已注册的方法。`session.bootstrap` 可为返回的视图批量签发数据票据。
+`pkg/rex/server` 协商 revision 7–31(`rex.APIRevision`、`rex.APIMinRevision`),整条连接用 31 的形状:7 到 31 之间的变化只是新增的可选字段和方法(7.3 节逐 revision 对照),旧 revision 的客户端忽略不认识的字段,缺的方法回 `revision_too_low`。`pkg/rex/server` 提供 `GET /api/help` 与控制连接上的 `help.all`。桥接使用 `tools/apidoc/gen.py --bridge-help` 从 Rex 的 `/api/help` 生成发现目录,仅列出已注册的方法。`session.bootstrap` 可为返回的视图批量签发数据票据。
 
 分层原则:`pkg/rex/server` 里实现 Rex 侧的通用规则(seq、事件范围、client、数据握手),桥接只回答"这个 Rex 方法在 Herdr 上怎么做"。`pkg/rex/client` 用来写对比测试:同一组调用分别打到真实 Rex server 和桥接,比较结果形状。
 
@@ -75,7 +75,7 @@ ID 规则 **[实测]**:Rex ID 为 `kind:uuid5(host_id, kind + "/" + herdr_id)`�
 
 | Rex 方法 | 桥接做法 | 状态 |
 |---|---|---|
-| `server.status` | 本地合成;`host_id` 来自 socket 路径,`instance_id` 每次启动新生成(第 2 节),`started_at` 为桥接启动时刻 | ◐ |
+| `server.status` | 本地合成;`host_id` 来自 socket 路径,`instance_id` 每次启动新生成(第 2 节),`started_at` 为桥接启动时刻,`api_revision` 31、`api_min_revision` 7。revision 12 的 `listeners` 和 30 的 `pairing` 是可选字段,不发 | ◐ |
 | `server.version` | 本地合成:`rex_version` 为 `herdrex/0.1`,`platform` 来自 Go 运行时,`commit` `built_at` `dirty` 来自构建信息。缺少 VCS 记录时省略 commit 和时间,不发 `built_at:""`(preview.23 的 `whoami` 不能把空串解为时间戳) | ✓ |
 | `server.whoami` | `{principal}`,principal 为 `{kind:"anonymous", transport:"tcp", display, remote_addr}`;Unix socket 上为 `{kind:"anonymous", transport:"unix", display:"unix socket"}`,没有 `remote_addr`(桥接不做鉴权) | ✓ |
 | `hosts.list` | 空列表 `{hosts:[], hash:"", diagnostics:[]}` | ✓ |
@@ -85,7 +85,8 @@ ID 规则 **[实测]**:Rex ID 为 `kind:uuid5(host_id, kind + "/" + herdr_id)`�
 | `help.all` / `GET /api/help` | 用上游 schema 描述已注册方法。HTTP 结果额外带 `http` 端点信息 | ◐ |
 | `session.help` | 未实现 | ○ |
 | `hosts.put` `hosts.remove` `server.stop` `server.config_reload` `server.tailscale.enable` `server.tailscale.disable` `server.tailscale.login` `server.tailscale.logout` `server.tailscale.rename` `server.apple.grant_file_access` `server.apple.privacy_status` `server.pairing.open` `server.pairing.close` `server.pairing.confirm` `server.pairing.reject` `server.pairing.remove` | 无对应 | ✗ |
-| `client.undo_close` `focus_history.reverse` | revision 19–31 之间新增(同时还有 `block.close` `session.close_window` `session.destroy` 的 `undoable`,和 `session.create` `new_*` 的 `idempotency_key`)。桥接只说 revision 7,协商到 7 的客户端不该调用它们;未实现 | ○ |
+| `focus_history.reverse` | revision 19。`pkg/rex/server` 按 principal 记焦点历史,全 server 一个计数器做 cursor;桥接在每个会移动焦点的调用(focus 系列、`new_split` `new_window` `new_layer`、`swap_blocks`、`move_block`、`set_layer_state`)前后记下会话的焦点。不带 cursor 时回到最近一个不是当前位置的地方,去的地方成为最新一条,所以连调两次来回切换;带 cursor 继续往前。支持 `session_id` `not_session_id` `window_id` `not_window_id`,已关的 block 跳过。经 `tab.focus` + `pane.focus` 移动焦点。只记经桥接的焦点变化,在 Herdr 里切换的不算 | ◐ |
+| `client.undo_close` | revision 20。Herdr 的关闭不能撤销,桥接不保留任何关闭,`undoable` 照常立即关闭;总是回 `not_found` `nothing to undo`(真实 server 无可撤销时同样的回答),带 `client_id` 回 `bad_request` | ◐ |
 | `client.list` | 桥接本地记录:`connected_at` 为连接时刻,attach 过会话时带 `session_ids`;支持 `session_id`、`kinds` 过滤 | ✓ |
 | `client.set_label` | 改本连接 `info.label`,空串删除 | ✓ |
 | `client.action` `client.inspect` `client.perform` `client.reply` `client.set_script` | 客户端之间的动作与脚本,桥接不提供 | ✗ |
@@ -109,7 +110,8 @@ ID 规则 **[实测]**:Rex ID 为 `kind:uuid5(host_id, kind + "/" + herdr_id)`�
 | `session.move_window` | `tab.move`(`before_window_id` 换算成 `insert_index`),结果 `{revision}` | ✓ |
 | `session.focus_next_window` `session.focus_previous_window` | 按 tab 顺序算出目标后 `tab.focus`;`wrap` 为假时到头不动、revision 不变。没有窗口时 `conflict` | ✓ |
 | `session.list_clients` | 桥接本地记录,`connected_at` 为 attach 时刻,不带 `session_ids` | ✓ |
-| `session.transfer_window` | revision 19–31 之间新增。Herdr 有 `pane.move` 到别的 workspace,但没有整 tab 跨 workspace 移动;未实现 | ○ |
+| `session.transfer_window` | revision 22。Herdr 有 `pane.move` 到别的 workspace,但没有整 tab 跨 workspace 移动;回 `not_supported`,目标与来源相同时回 `bad_request` | ✗ |
+| `session.create` `session.new_window` `session.new_split` `session.new_layer` 的 `idempotency_key` | `pkg/rex/server` 按 principal、方法和 key 记住成功的结果 5 分钟,重复的 key 不再调用 Herdr,原样返回;失败的调用不记;超过 128 字节回 `bad_request`,文案与真实 server 一致 | ◐ |
 
 ### 3.3 block 与布局
 
@@ -133,7 +135,7 @@ ID 规则 **[实测]**:Rex ID 为 `kind:uuid5(host_id, kind + "/" + herdr_id)`�
 | `session.float_block` | 桥接本地记录(`internal/bridge/layers.go`)。Herdr 没有浮动 pane,pane 留在 Herdr 布局里原处;Rex view 把它从平铺层拿掉(含它的分割让给兄弟,其余 `split_id` 不变),放进一个新的浮动层。`bounds` 收数组和对象两种写法,校验和报错文案与真实 server 一致;已浮动回 `bad_request`;原来缩放的窗口先 `pane.zoom off`。每层只放一个 block。结果 `{layer_id, revision}` | ✓ |
 | `session.resize_layer` `session.raise_layer` `session.lower_layer` | 只改桥接的记录,改了才升 revision,没变化时 revision 不变;对平铺层回 `bad_request`(`cannot resize tiled layer …`、`cannot raise or lower tiled layer …`),`relative_layer_id` 是自己或在别的窗口时 `bad_request` | ✓ |
 | `session.close_layer` | `pane.close` 层里的 pane;对平铺层回 `bad_request` | ✓ |
-| `session.set_layer_state` | revision 18 可最小化或恢复浮动层。桥接尚未实现 | ○ |
+| `session.set_layer_state` | revision 9。只改桥接的浮动层记录:最小化的层留在 view 里并带 `state:"minimized"`,pane 仍在 Herdr 里运行;最小化有焦点的层时 `pane.focus` 到第一个可见的平铺 pane;`normal` + `focus` 时把层提到最前、`tab.focus` 再 `pane.focus` 它的 pane。平铺层最小化、错误的 `state`、`minimized` 带 `focus` 的报错文案与真实 server 一致;窗口最后的可见 pane 不能最小化 | ◐ |
 | `session.new_layer` | 在 Herdr 里新开一个 pane 再浮动,与 `float_block` 相同(`internal/bridge/layers.go`):从该 tab 的平铺 pane 里 `pane.split direction:right ratio:0.5`(焦点 pane 是平铺的就用它,否则用第一个平铺 pane),起始目录取 block 的 `options.cwd`,没有时取焦点 pane 的目录;新 pane 进一个新的浮动层。它是普通 Herdr pane,所以在 Herdr 所在的机器上运行(`herdrex ssh` 时在远端),拆分、改名、缩放、交换、停靠等 pane 方法照常可用。`layout` 只能是一个 `block` 节点,split 回 `bad_request`;`bounds` 和 `layout` 的校验与报错文案与真实 server 一致。不给 `window_id` 时用活动窗口,没有窗口时 `conflict` `session has no windows`;`window_id` 不在该会话时回 `not_found`。原来缩放的窗口先 `pane.zoom off`;`focus:true` 时 `tab.focus` 再 `pane.focus`;`label` 经 `pane.rename`。调用者成为所有者。结果 `{layer_id, block_ids, revision}` | ◐ |
 | `session.detach_block` | Herdr 没有 detached pane | ✗ |
 
@@ -302,7 +304,7 @@ WELCOME → 快照模板 → `resize` APC(布局尺寸)→ 每 100ms `pane.read 
 | T7 | 全屏程序 | `vim`、`top` 可用 | ✓ 2026-10-28(见 7.3) |
 | T8 | 尺寸 | Rex.app 不再记 `sizeRejected`;`size` 形状与真实 server 一致 | ✓ 2026-10-28 |
 | T9 | Rex.app 输入走哪条路径 | 记录 `client.key` 或 `block.event key` 的确切 payload | ✓ 2026-10-28(`client.key`,见 7.3) |
-| C3 | Rex 1.0.1(revision 31)客户端兼容性 | CLI 的 hello 为 `api_revision:31`、不带 `api_min_revision`,与桥接协商到 7;`internal/e2e` 全部通过;同一组 `rex` 命令在隔离的真实 Rex 1.0.1 和桥接上结果一致 | 2026-12-08:`rex` 1.0.1 通过(见 7.3);Rex.app 1.0.0 待测 |
+| C3 | Rex 1.0.1(revision 31)客户端兼容性 | `rex` 1.0.1 与桥接协商到 31;`internal/e2e` 全部通过;同一组 `rex` 命令(含 `set_layer_state`、`focus_history.reverse`、`idempotency_key`、`undo_close`)在隔离的真实 Rex 1.0.1 和桥接上结果一致 | 2026-12-08:`rex` 1.0.1 通过(见 7.3);Rex.app 1.0.0 待测 |
 | C2 | Rex revision 18 客户端兼容性 | 协商 7,无交集时关闭 1008,发现接口仅列已实现方法,两种终端参数可用,启动票据可兑换 | 2026-11-23:Go 线级测试和 Rex CLI `api list --json` 在测试桥接通过,Rex.app 待测 |
 | L1 | 分割线拖拽 | Rex.app 拖动后保持,Herdr 比例一致 | ✓ 2026-10-28 |
 | L2 | 新建/关闭/重命名/切换 tab | 两侧一致 | ✓ 2026-10-29 |
@@ -500,6 +502,8 @@ WELCOME → 快照模板 → `resize` APC(布局尺寸)→ 每 100ms `pane.read 
 - `server status`:桥接的 `started` 每次调用都是当前时间,改为启动时刻。单元测试 `TestStatusStartedAt`。
 仍有差异、未改:`title`、`pwd` 的结果没有 `owner`(schema 允许在不知道时省略);新 split 的事件里桥接多发 `block_created` 和 `process_changed`(与 E1 记录的 `new_window` 一致);revision 19 以后的方法 `rex` 在本地就拒绝(`needs API revision 20, but the server uses revision 7`),不会发到桥接。
 
+**revision 7 到 31 的逐个对照(2026-12-08)**:`tools/revprobe` 以给定的 `api_revision` 连一个 server,依次调 60 多个方法(server 信息、建会话、view、bootstrap、拆分、焦点、缩放、交换、改名、终端方法、`client.key`、`data.connect`、target、浮动层、窗口、关闭、detach、destroy),把每个结果和事件的形状(字段和类型,ID 只留类别)按顺序记下。对隔离的真实 Rex 1.0.1 跑 7 到 31 各一次,比较相邻两个 revision。形状只在这几处变了,全是新增:8 起 `session.bootstrap` 的结果带 `data_tickets`;9 起 view 的层有 `state`,有 `session.set_layer_state`;12 起 `server.status` 有 `listeners`;30 起有 `pairing`。另一个探针单独核对:`client.set_label` 在 7 和 31 都发 `client_changed`;超过 1 MiB 的事件(1.1 MB 的 OSC 52 剪贴板)在 7 和 31 都不断开连接。按方法逐个调用得到的 `revision_too_low` 门槛:`set_layer_state` 9、`focus_history.reverse` 19、`client.undo_close` 20、`session.transfer_window` 22、`server.pairing.*` 30。依据这些,`pkg/rex/server` 改为协商 7–31,整条连接用 31 的形状,按方法的门槛回 `revision_too_low`(文案与真实 server 相同,只有支持范围写 7 到 31);超限事件改为发同 seq 的 `event_dropped`;`client.set_label` 发 `client_changed`。桥接加了 `set_layer_state`、`focus_history.reverse`、`idempotency_key`,`client.undo_close` 总回 `nothing to undo`,`transfer_window` 回 `not_supported`。在真实 server 和桥接上用 `rex` 跑同一组调用,错误码、文案、结果和焦点结果一致(只有 `transfer_window` 的参数校验顺序不同)。单元测试 `pkg/rex/server` 的 `TestRevisionTooLow`、`TestIdempotencyKey`、`TestFocusHistory`、`TestOversizeEventDropped`,`internal/bridge` 的 `TestSetLayerState`。
+
 ## 8. 工程
 
 - Go,单个二进制。WebSocket 用 `github.com/coder/websocket`。Rex 的 Go SDK 不公开,类型按 `rex-api.md` 和 `/api/help` 手写。
@@ -569,3 +573,4 @@ WELCOME → 快照模板 → `resize` APC(布局尺寸)→ 每 100ms `pane.read 
 - 2026-11-25:修正普通 shell 拖选的松开终点和拖选中途滚动的行号换算。原生 Rex 的双客户端对照见 7.3 节。
 - 2026-12-08:按 Rex 1.0.1(commit `fd6318a2`,revision 31,支持 0–31)重新生成 `ref/rex-methods.md`。新增的 `client.undo_close` `focus_history.reverse` `session.transfer_window` `server.pairing.*`、`undoable` `idempotency_key` 参数、`event_dropped` 事件和 terminal 的 `program_resume_records` 都在 revision 7 之后,桥接仍只说 7,行为不变,3.1、3.2、3.4 节记下这些方法的状态。`rex` 1.0.1 的 hello 实测为 `api_revision:31` 且不带 `api_min_revision`(即 0),所以协商到 7。`internal/e2e` 给隔离 Herdr 设 `SHELL=/bin/sh`,用户 shell 的 dotfile 提示(如 mise 询问是否信任配置)不再吞掉测试输入。验证见 7.2 的 C3。
 - 2026-12-08:用 `rex` 1.0.1 对照隔离的真实 Rex server 验证(7.3):`session.swap_blocks` 的焦点跟着原来有焦点的 block,workspace 关掉时先发各 pane 的 `block_closed` 再发 `session_destroyed`,`server.status` 的 `started_at` 为桥接启动时刻。第 4 节 `workspace_closed` 一行随之更新。
+- 2026-12-08:桥接从只说 revision 7 升到 7–31,整条连接用 Rex 1.0.1(revision 31)的形状。依据是 `tools/revprobe` 对真实 server 7 到 31 每个 revision 的逐个对照(7.3):其间只增加了可选字段和方法。新增 `session.set_layer_state`(9)、`focus_history.reverse`(19)、`idempotency_key`;`client.undo_close`(20)总回 `nothing to undo`,`session.transfer_window`(22)回 `not_supported`;连接在比方法门槛低的 revision 上回 `revision_too_low`。超过 1 MiB 的事件改为发 `event_dropped`,不再以 1009 关闭;`client.set_label` 发 `client_changed`。`rex-help.json` 按 revision 31 重新生成。第 1 节、3.1–3.3 节和 BRIDGE.md 随之更新。

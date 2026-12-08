@@ -606,3 +606,150 @@ func hCloseLayer(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, er
 	}
 	return map[string]any{"revision": b.settle(ctx, ws)}, nil
 }
+
+// hSetLayerState minimizes a floating layer or returns it to normal, with
+// the real server's checks and messages. A minimized layer keeps its bounds
+// and place in the stack. Minimizing the focused layer moves Herdr's focus to
+// the first visible tiled pane; focus raises the layer and focuses its pane.
+func hSetLayerState(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, error) {
+	state, focus := p.str("state"), p["focus"] == true
+	if state != "normal" && state != "minimized" {
+		return nil, rex.NewError("bad_request", "input: validating: state must be 'normal' or 'minimized'", 400)
+	}
+	if focus && state != "normal" {
+		return nil, rex.NewError("bad_request", "input: validating: focus needs state to be 'normal'", 400)
+	}
+	id := p.str("layer_id")
+	ws, tab, err := b.layerArg(p, "layer_id", "change")
+	if re, ok := err.(*rex.Error); ok && re.Code == "bad_request" { // the tiled layer
+		if state == "minimized" {
+			return nil, rex.NewError("bad_request", "cannot change tiled layer state "+id, 400)
+		}
+		if !focus {
+			return map[string]any{"revision": b.currentRev(ws)}, nil
+		}
+		return b.focusLayer(ctx, ws, tab, "")
+	}
+	if err != nil {
+		return nil, err
+	}
+	f, _ := b.layerByID(tab, id)
+	if state == "minimized" {
+		if f.Minimized {
+			return map[string]any{"revision": b.currentRev(ws)}, nil
+		}
+		l, err := b.H.Layout(ctx, tab)
+		if err != nil {
+			return nil, err
+		}
+		rest := b.visiblePanes(l, tab, f.PaneID)
+		if len(rest) == 0 {
+			return nil, rex.NewError("bad_request", "cannot minimize layer "+id+": it holds the window's last visible panes", 400)
+		}
+		b.setMinimized(tab, id, true)
+		if l.Focused == f.PaneID {
+			if err := b.call(ctx, "pane.focus", map[string]any{"pane_id": rest[0]}, nil); err != nil {
+				return nil, err
+			}
+			return map[string]any{"revision": b.settle(ctx, ws)}, nil
+		}
+		return map[string]any{"revision": b.bump(ws)}, nil
+	}
+	changed := f.Minimized
+	b.setMinimized(tab, id, false)
+	if focus {
+		b.raise(tab, id)
+		return b.focusLayer(ctx, ws, tab, f.PaneID)
+	}
+	if !changed {
+		return map[string]any{"revision": b.currentRev(ws)}, nil
+	}
+	return map[string]any{"revision": b.bump(ws)}, nil
+}
+
+// focusLayer makes tab active and focuses pane, or the tab's first tiled
+// pane when pane is "".
+func (b *Bridge) focusLayer(ctx context.Context, ws, tab, pane string) (any, error) {
+	if pane == "" {
+		l, err := b.H.Layout(ctx, tab)
+		if err != nil {
+			return nil, err
+		}
+		if v := b.visiblePanes(l, tab, ""); len(v) > 0 {
+			pane = v[0]
+		}
+	}
+	if err := b.call(ctx, "tab.focus", map[string]any{"tab_id": tab}, nil); err != nil {
+		return nil, err
+	}
+	if pane != "" {
+		if err := b.call(ctx, "pane.focus", map[string]any{"pane_id": pane}, nil); err != nil {
+			return nil, err
+		}
+	}
+	return map[string]any{"revision": b.settle(ctx, ws)}, nil
+}
+
+// visiblePanes lists the tab's panes in layout order that a person can see,
+// other than except: tiled ones first, then normal floating ones.
+func (b *Bridge) visiblePanes(l *jsonapi.LayoutNode, tab, except string) []string {
+	floats := b.tabFloats(tab)
+	floating := map[string]bool{}
+	for _, f := range floats {
+		floating[f.PaneID] = true
+	}
+	var out []string
+	var walk func(n *jsonapi.LayoutNode)
+	walk = func(n *jsonapi.LayoutNode) {
+		if n == nil {
+			return
+		}
+		if n.Type == "pane" {
+			if !floating[n.PaneID] && n.PaneID != except {
+				out = append(out, n.PaneID)
+			}
+			return
+		}
+		walk(n.First)
+		walk(n.Second)
+	}
+	walk(l)
+	for _, f := range floats {
+		if !f.Minimized && f.PaneID != except {
+			out = append(out, f.PaneID)
+		}
+	}
+	return out
+}
+
+func (b *Bridge) layerByID(tab, id string) (model.Float, bool) {
+	for _, f := range b.tabFloats(tab) {
+		if f.LayerID == id {
+			return f, true
+		}
+	}
+	return model.Float{}, false
+}
+
+func (b *Bridge) setMinimized(tab, id string, on bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for i, f := range b.floats[tab] {
+		if f.LayerID == id {
+			b.floats[tab][i].Minimized = on
+		}
+	}
+}
+
+// raise moves a floating layer to the front.
+func (b *Bridge) raise(tab, id string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	fs := b.floats[tab]
+	for i, f := range fs {
+		if f.LayerID == id {
+			b.floats[tab] = append(append(append([]model.Float{}, fs[:i]...), fs[i+1:]...), f)
+			return
+		}
+	}
+}
