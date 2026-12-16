@@ -23,8 +23,7 @@ const (
 )
 
 // pluginBlock is the part of init.lua that loads the plugin at path with
-// herdrex at bin. A failure in the plugin is logged, so the rest of init.lua
-// still loads.
+// herdrex at bin.
 func pluginBlock(path, bin, key string) string {
 	setup := fmt.Sprintf("{ bin = %s", luaString(bin))
 	if key != "" {
@@ -33,12 +32,7 @@ func pluginBlock(path, bin, key string) string {
 	setup += " }"
 	return pluginBegin + "\n" +
 		"-- Managed by `herdrex rex install`; `herdrex rex uninstall` removes it.\n" +
-		"do\n" +
-		"  local ok, err = pcall(function()\n" +
-		fmt.Sprintf("    dofile(%s).setup(%s)\n", luaString(path), setup) +
-		"  end)\n" +
-		"  if not ok then rex.log(\"warn\", \"herdrex: \" .. tostring(err)) end\n" +
-		"end\n" +
+		fmt.Sprintf("dofile(%s).setup(%s)\n", luaString(path), setup) +
 		pluginEnd + "\n"
 }
 
@@ -98,13 +92,33 @@ func withBlock(config, block string) (string, error) {
 	return out, nil
 }
 
+// localRexEnv drops the REX_ target variables a Rex terminal sets, so rex
+// talks to this machine's own server instead of the session's remote host.
+func localRexEnv() []string {
+	var out []string
+	for _, kv := range os.Environ() {
+		switch {
+		case strings.HasPrefix(kv, "REX_SERVER="),
+			strings.HasPrefix(kv, "REX_CLIENT="),
+			strings.HasPrefix(kv, "REX_SESSION="),
+			strings.HasPrefix(kv, "REX_BLOCK="):
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
+}
+
 // rexConfigFile is the init.lua the Rex server reads: the path its keymap
-// reports, else $XDG_CONFIG_HOME/rex/init.lua or ~/.config/rex/init.lua.
+// reports, else REX_CONFIG, else $XDG_CONFIG_HOME/rex/init.lua or
+// ~/.config/rex/init.lua.
 func rexConfigFile(ctx context.Context) (string, error) {
 	if rex, err := rexBin(); err == nil {
 		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		out, err := exec.CommandContext(ctx, rex, "keymap", "--json").Output()
+		c := exec.CommandContext(ctx, rex, "--autostart=false", "keymap", "--json")
+		c.Env = localRexEnv()
+		out, err := c.Output()
 		var km struct {
 			Config struct {
 				Path string `json:"path"`
@@ -113,6 +127,9 @@ func rexConfigFile(ctx context.Context) (string, error) {
 		if err == nil && json.Unmarshal(out, &km) == nil && filepath.IsAbs(km.Config.Path) {
 			return km.Config.Path, nil
 		}
+	}
+	if cfg := os.Getenv("REX_CONFIG"); cfg != "" {
+		return filepath.Abs(cfg)
 	}
 	dir := os.Getenv("XDG_CONFIG_HOME")
 	if dir == "" {
@@ -175,8 +192,9 @@ func writeFile(path string, data []byte) error {
 }
 
 // reloadRex asks the Rex server to read its config again. It reports what
-// went wrong instead of failing: the files are already in place.
-func reloadRex(ctx context.Context, cmd *cobra.Command) {
+// went wrong instead of failing: the files are already in place. When no local
+// Rex server runs, it checks file offline instead of starting one.
+func reloadRex(ctx context.Context, cmd *cobra.Command, file string) {
 	rex, err := rexBin()
 	if err != nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "herdrex: %v; run `rex config reload` yourself\n", err)
@@ -184,12 +202,25 @@ func reloadRex(ctx context.Context, cmd *cobra.Command) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, rex, "config", "reload").CombinedOutput()
-	if err != nil {
-		fmt.Fprintf(cmd.ErrOrStderr(), "herdrex: rex config reload: %v\n%s", err, out)
+	env := localRexEnv()
+	c := exec.CommandContext(ctx, rex, "--autostart=false", "config", "reload")
+	c.Env = env
+	out, err := c.CombinedOutput()
+	if err == nil {
+		fmt.Fprintf(cmd.OutOrStdout(), "reloaded the Rex config\n%s", out)
 		return
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "reloaded the Rex config\n%s", out)
+	if bytes.Contains(out, []byte("no Rex server is running")) {
+		chk := exec.CommandContext(ctx, rex, "--autostart=false", "config", "check", file)
+		chk.Env = env
+		if cout, cerr := chk.CombinedOutput(); cerr != nil {
+			fmt.Fprintf(cmd.ErrOrStderr(), "herdrex: rex config check: %v\n%s", cerr, cout)
+			return
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "checked %s (no local Rex server is running)\n", file)
+		return
+	}
+	fmt.Fprintf(cmd.ErrOrStderr(), "herdrex: rex config reload: %v\n%s", err, out)
 }
 
 func rexCommand() *cobra.Command {
@@ -246,7 +277,7 @@ The actions run herdrex ls, herdrex stop and herdrex --daemon on this Mac.`,
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "wrote %s\nloaded from %s with %s\n", plugin, file, bin)
 			if !noReload {
-				reloadRex(ctx, cmd)
+				reloadRex(ctx, cmd, file)
 			}
 			return nil
 		},
@@ -290,7 +321,7 @@ The actions run herdrex ls, herdrex stop and herdrex --daemon on this Mac.`,
 				return err
 			}
 			if !noReload {
-				reloadRex(ctx, cmd)
+				reloadRex(ctx, cmd, file)
 			}
 			return nil
 		},

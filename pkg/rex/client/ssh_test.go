@@ -210,6 +210,15 @@ func TestSSHTunnel(t *testing.T) {
 			if err := os.Mkdir(home, 0o700); err != nil {
 				t.Fatal(err)
 			}
+			// Rex 1.0.1 resolves ssh via the login shell's PATH; on macOS
+			// /etc/zprofile runs path_helper ahead of $HOME's profile, moving
+			// /usr/bin in front of PATH unless the user's profile prepends bin.
+			profile := "export PATH=" + shellQuote(filepath.Join(e.dir, "bin")) + ":\"$PATH\"\n"
+			for _, name := range []string{".zprofile", ".bash_profile", ".profile"} {
+				if err := os.WriteFile(filepath.Join(home, name), []byte(profile), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			cmd := exec.Command(e.rex, "__internal", "ssh-tunnel", "--no-prompt", tc.host+tc.path)
 			cmd.Env = sshEnviron(home, filepath.Join(e.dir, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
 			errf, err := os.Create(filepath.Join(home, "ssh-tunnel.err"))
@@ -245,7 +254,7 @@ func TestSSHTunnel(t *testing.T) {
 			}
 			nextLine(t, lines, &ready, stderr)
 			if ready.Type != "ready" || ready.Mode != tc.mode || ready.Network != "unix" {
-				t.Fatalf("first line %+v, want a ready line in mode %s on a Unix socket", ready, tc.mode)
+				t.Fatalf("first line %+v, want a ready line in mode %s on a Unix socket\n%s", ready, tc.mode, stderr())
 			}
 			if tc.path != "" && ready.RemoteSocket != tc.path {
 				t.Errorf("remote_socket %q, want the endpoint's path %q", ready.RemoteSocket, tc.path)
@@ -455,7 +464,7 @@ func sshEnviron(home, path string) []string {
 	var out []string
 	for _, kv := range os.Environ() {
 		if strings.HasPrefix(kv, "REX_") || strings.HasPrefix(kv, "XDG_") || strings.HasPrefix(kv, "HOME=") ||
-			strings.HasPrefix(kv, "REXSSH_HELPER=") || (path != "" && strings.HasPrefix(kv, "PATH=")) {
+			strings.HasPrefix(kv, "ZDOTDIR=") || strings.HasPrefix(kv, "REXSSH_HELPER=") || (path != "" && strings.HasPrefix(kv, "PATH=")) {
 			continue
 		}
 		out = append(out, kv)

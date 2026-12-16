@@ -133,6 +133,27 @@ herdrex --lan 192 --lan 10 --port 1234
 herdrex --lan 192 --lan 10 --port 1234 --allow all
 ```
 
+## Rex 插件
+
+```sh
+herdrex rex install                  # 把 herdrex 动作加进 Rex 命令面板
+herdrex rex install --key alt+cmd+h  # 同时为 Running Bridges 绑定快捷键
+herdrex rex uninstall
+```
+
+`herdrex rex install` 把插件（`plugin/init.lua`）写到 Rex server 读取的 `init.lua` 旁边的 `plugins/herdrex/init.lua`，在 `init.lua` 里用 `-- >>> herdrex >>>` 和 `-- <<< herdrex <<<` 包裹一段加载代码，并执行 `rex config reload`。再次运行会覆盖这两处；`uninstall` 会一并移除。命令面板的 `herdrex` 分类下会多出四个动作:
+
+| 动作 | 作用 |
+|---|---|
+| herdrex: Serve Herdr in Rex… | 为本机的 Herdr 或新起的 Herdr 启动桥接（`herdrex --daemon`，从 7388 起找第一个空闲端口），或在后台启动经 SSH 的桥接（`herdrex ssh HOST`，日志写到 `~/Library/Logs/herdrex/`），随后提示打开 Rex.app 的 Add Remote Host 对话框 |
+| herdrex: Running Bridges | 列出本机正在运行的桥接；选中一个后可打开对应的 Herdr TUI、添加为 host 或停止它 |
+| herdrex: Stop a Bridge… | 停止一个或全部桥接；由桥接启动的 Herdr 会随之停止 |
+| herdrex: Open Herdr TUI in a Floating Pane | 在浮动 pane 里运行 Herdr 自己的 TUI，连到某个桥接的 Herdr（包括经 SSH 转发的 socket），没有桥接时连本机的 Herdr |
+
+无论当前焦点在哪个 session，Rex.app 都在本机执行这些动作，因此启动和列出的都是本机的桥接。浮动 TUI 只能在本机的 session 中打开:在其他 host 的 session 里 pane 会跑在远端，而在 herdrex host 的 session 里它本身就是一个 Herdr pane，Herdr 不允许嵌套运行。
+
+这些动作调用的两个命令也可以单独使用:`herdrex ls [--json]` 列出本机正在运行的桥接（每个桥接记录在 `$XDG_STATE_HOME/herdrex/bridges` 下），`herdrex stop PID... | --all` 像 Ctrl+C 一样停止它们。
+
 ## 通知
 
 pane 里的 agent 需要处理(blocked)或完成(done)时,桥接给 Rex.app 发 `desktop_notification`,由 Rex.app 弹系统通知。`--notify=false` 关闭。
