@@ -156,6 +156,10 @@ herdrex --lan 192 --lan 10 --port 1234 --allow all
 ## Rex 插件
 
 ```sh
+# 一行安装发布二进制并注册 Rex 插件
+curl -fsSL https://raw.githubusercontent.com/elonnzhang/Herdrex/main/install.sh | sh && PATH="$HOME/.local/bin:$PATH" herdrex rex install
+
+# 或在已安装 herdrex 后运行:
 herdrex rex install                  # 把 herdrex 动作加进 Rex 命令面板
 herdrex rex install --key alt+cmd+h  # 同时为 Running Bridges 绑定快捷键
 herdrex rex uninstall
@@ -165,10 +169,12 @@ herdrex rex uninstall
 
 | 动作 | 作用 |
 |---|---|
-| herdrex: Serve Herdr in Rex… | 为本机的 Herdr 或新起的 Herdr 启动桥接（`herdrex --daemon`，从 7388 起找第一个空闲端口），或在后台启动经 SSH 的桥接（`herdrex ssh HOST`，日志写到 `~/Library/Logs/herdrex/`），随后提示打开 Rex.app 的 Add Remote Host 对话框 |
-| herdrex: Running Bridges | 列出本机正在运行的桥接；选中一个后可打开对应的 Herdr TUI、添加为 host 或停止它 |
-| herdrex: Stop a Bridge… | 停止一个或全部桥接；由桥接启动的 Herdr 会随之停止 |
-| herdrex: Open Herdr TUI in a Floating Pane | 在浮动 pane 里运行 Herdr 自己的 TUI，连到某个桥接的 Herdr（包括经 SSH 转发的 socket），没有桥接时连本机的 Herdr |
+| herdrex: Serve Herdr in Rex… | 为本机的 Herdr 或新起的 Herdr 启动桥接（`herdrex --daemon`，从 7388 起找第一个空闲端口），或为 `herdr-core` 启动桥接（`herdrex hc --daemon` 或 `--new`），或在后台启动经 SSH 的桥接（`herdrex ssh HOST`，日志写到 `~/Library/Logs/herdrex/`），随后提示打开 Rex.app 的 Add Remote Host 对话框 |
+| herdrex: Running Bridges | 列出本机正在运行的桥接；选中一个后可打开对应的 Herdr 或 `hc` TUI、添加为 host 或停止它 |
+| herdrex: Stop a Bridge… | 停止一个或全部桥接；由桥接启动的 Herdr 或 `hc` 会随之停止 |
+| herdrex: Open Herdr TUI in a Floating Pane | 在浮动 pane 里运行 Herdr 或 `hc` 的 TUI，连到某个桥接的 Herdr/`hc`（包括经 SSH 转发的 socket），没有桥接时连本机的 Herdr |
+
+如果直接在 `init.lua` 中通过 `require("plugins.herdrex").setup(opts)` 加载 `plugins/herdrex/init.lua`，无参调用 `setup()` 即可工作。可选字段：`bin`（默认 `"herdrex"`）、`herdr`（默认 `"herdr"`）、`hc`（默认 `"hc"`）、`path`（默认 `PATH`，前置 `~/.local/bin`、`~/go/bin`、`~/.cargo/bin`、`/opt/homebrew/bin`、`/usr/local/bin` 与 Rex.app server 目录）以及 `key`（默认不绑定快捷键；传入后绑定到 `herdrex_list`）。
 
 无论当前焦点在哪个 session，Rex.app 都在本机执行这些动作，因此启动和列出的都是本机的桥接。浮动 TUI 只能在本机的 session 中打开:在其他 host 的 session 里 pane 会跑在远端，而在 herdrex host 的 session 里它本身就是一个 Herdr pane，Herdr 不允许嵌套运行。
 
@@ -191,3 +197,7 @@ pane 里的 agent 需要处理(blocked)或完成(done)时,桥接给 Rex.app 发 
 
 - [使用说明](docs/USAGE.md)介绍本地与远端用法、监听方式和常见问题。
 - [Herdr 方法表](docs/ref/herdr-methods.md)和 [Rex 方法表](docs/ref/rex-methods.md)列出 API 字段。
+
+## 许可证
+
+[MIT](LICENSE)

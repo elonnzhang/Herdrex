@@ -123,16 +123,56 @@ local function default_hc_socket()
   return primary
 end
 
+local function hc_target(socket)
+  if type(socket) == "string" then
+    local tmp_id = socket:match("^/tmp/herdrex%-hc%-([%w]+)/hc%.sock$")
+    if tmp_id then return "new " .. tmp_id:sub(1, 6), "a new herdr-core (hc)" end
+    if socket:sub(1, 8) == "connect:" then
+      local sess = socket:sub(9)
+      return sess, "herdr-core (" .. sess .. ")"
+    end
+    local dir, base = socket:match("/herdr%-core/([^/]+)/([^/]+)%.sock$")
+    if dir and dir == base then return dir, "herdr-core (" .. dir .. ")" end
+  end
+  local s = short(socket or default_hc_socket())
+  return s, "hc: " .. s
+end
+
+local function herdr_target(b, socket)
+  local sock = socket or default_socket()
+  if b and b.ssh_host and b.ssh_host ~= "" then
+    local lbl = b.ssh_host
+    local ssh_id = type(socket) == "string" and socket:match("/herdrex%-([%w]+)/herdr%.sock$")
+    if ssh_id then
+      lbl = b.ssh_host .. " · " .. ssh_id:sub(1, 6)
+    elseif socket and socket ~= default_socket() then
+      lbl = b.ssh_host .. " " .. short(socket)
+    end
+    return lbl, b.ssh_host .. " over SSH"
+  end
+  if type(sock) == "string" then
+    local tmp_id = sock:match("^/tmp/herdrex%-([%w]+)/herdr%.sock$")
+    if tmp_id then return "new " .. tmp_id:sub(1, 6), "a new Herdr" end
+    local sess = sock:match("/herdr/sessions/([^/]+)/herdr%.sock$")
+    if sess then return sess, "Herdr (" .. sess .. ")" end
+  end
+  if b and b.temporary then
+    return short(sock), "a new Herdr"
+  end
+  if socket == nil or sock == default_socket() then
+    return "default", "Herdr (default)"
+  end
+  local s = short(sock)
+  return s, s
+end
+
 local function tui_label(b, socket)
   if b and b.backend == "hc" then
-    local target = short(socket or default_hc_socket())
-    return "hc TUI (" .. target .. ")"
+    local lbl = hc_target(socket or default_hc_socket())
+    return "hc TUI (" .. lbl .. ")"
   end
-  local target = short(socket or default_socket())
-  if b and b.ssh_host and b.ssh_host ~= "" then
-    return TUI_LABEL .. " (" .. b.ssh_host .. " " .. target .. ")"
-  end
-  return TUI_LABEL .. " (" .. target .. ")"
+  local lbl = herdr_target(b, socket)
+  return TUI_LABEL .. " (" .. lbl .. ")"
 end
 
 local function tail(s, n)
@@ -185,11 +225,11 @@ function M.setup(opts)
   local function what(b)
     if b.backend == "hc" then
       if b.temporary then return "a new herdr-core (hc)" end
-      return "hc: " .. short(b.herdr_socket)
+      local _, desc = hc_target(b.herdr_socket)
+      return desc
     end
-    if b.ssh_host and b.ssh_host ~= "" then return b.ssh_host .. " over SSH" end
-    if b.temporary then return "a new Herdr" end
-    return short(b.herdr_socket)
+    local _, desc = herdr_target(b, b.herdr_socket)
+    return desc
   end
 
   local function item(b)
@@ -222,9 +262,9 @@ function M.setup(opts)
   local function served(ctx, b, ask)
     if ask or ctx.origin == "key" or ctx.origin == "palette" then
       local choice = rex.ui.pick({
-        title = "herdrex serves " .. what(b) .. " at " .. url_of(b),
+        title = "Serving " .. url_of(b),
         items = {
-          { id = "add", title = "Add it as a remote host…", subtitle = "Name it as you like; the address is " .. url_of(b), icon = "plus" },
+          { id = "add", title = "Add as remote host…", subtitle = what(b) .. " · " .. url_of(b), icon = "plus" },
           { id = "done", title = "Done", icon = "star" },
         },
       })
@@ -332,7 +372,7 @@ function M.setup(opts)
     local host = args and args.host
     if host == nil then
       local why
-      host, why = rex.ui.input({ title = "SSH destination", placeholder = "user@host, or a Host from ~/.ssh/config" })
+      host, why = rex.ui.input({ title = "SSH host", placeholder = "user@host or ~/.ssh/config Host" })
       if host == nil then
         if why == "cancelled" then return nil end
         fail("herdrex: no answer (" .. tostring(why) .. ")")
@@ -388,7 +428,7 @@ function M.setup(opts)
       end
       if socket == nil then fail("herdrex: no bridge runs as pid " .. args.pid) end
     elseif #list > 0 then
-      picked = pick_bridge(list, "Open the TUI of which Herdr?")
+      picked = pick_bridge(list, "Open which TUI?")
       if picked == nil then return nil end
       socket = picked.herdr_socket
     end
@@ -454,7 +494,7 @@ function M.setup(opts)
   local function list(ctx)
     local list = bridges()
     if #list == 0 then
-      local choice = rex.ui.pick({ title = "No herdrex bridge is running", items = {
+      local choice = rex.ui.pick({ title = "No bridge running", items = {
         { id = "start", title = "Serve Herdr in Rex…", icon = "plus" },
       } })
       if choice == "start" then return start(ctx, {}) end
@@ -463,7 +503,7 @@ function M.setup(opts)
     local items = {}
     for _, x in ipairs(list) do items[#items + 1] = item(x) end
     items[#items + 1] = { id = "start", title = "Serve another Herdr…", icon = "plus" }
-    local id, why = rex.ui.pick({ title = "herdrex bridges on this Mac", items = items })
+    local id, why = rex.ui.pick({ title = "Running bridges", items = items })
     if id == nil then
       if why == "cancelled" then return nil end
       fail("herdrex: no answer (" .. tostring(why) .. ")")
@@ -479,11 +519,11 @@ function M.setup(opts)
       tui_title = "Open hc TUI in a floating pane"
     end
     local choice = rex.ui.pick({
-      title = what(b) .. " at " .. url_of(b),
+      title = url_of(b),
       items = {
-        { id = "tui", title = tui_title, icon = "terminal" },
-        { id = "add", title = "Add it as a remote host…", subtitle = "The address is " .. url_of(b), icon = "plus" },
-        { id = "stop", title = "Stop it", subtitle = "pid " .. b.pid, icon = "gear" },
+        { id = "tui", title = tui_title, subtitle = what(b), icon = "terminal" },
+        { id = "add", title = "Add as remote host…", subtitle = url_of(b), icon = "plus" },
+        { id = "stop", title = "Stop bridge", subtitle = "pid " .. b.pid, icon = "gear" },
       },
     })
     if choice == "tui" then return tui(ctx, { pid = b.pid }) end
@@ -495,35 +535,35 @@ function M.setup(opts)
   rex.action({
     name = "herdrex_start",
     title = "herdrex: Serve Herdr in Rex…",
-    description = "Start a herdrex bridge on this Mac for this Mac's Herdr, a new Herdr, or a Herdr on another machine over SSH.",
+    description = "Start a herdrex bridge on this host for Herdr, herdr-core (hc), a temporary instance, or Herdr over SSH.",
     category = CATEGORY,
-    keywords = "herdr bridge host serve start ssh",
+    keywords = "herdr hc herdr-core bridge host serve start ssh",
     args = { source = "string?", host = "string?" },
     run = function(ctx, args) return start(ctx, args) end,
   })
   rex.action({
     name = "herdrex_list",
     title = "herdrex: Running Bridges",
-    description = "List the herdrex bridges running on this Mac, and add, stop or open one.",
+    description = "List the herdrex bridges running on this host, and open their TUI, add as a host, or stop one.",
     category = CATEGORY,
-    keywords = "herdr bridge host list status",
+    keywords = "herdr hc herdr-core bridge host list status",
     run = function(ctx, args) return list(ctx, args) end,
   })
   rex.action({
     name = "herdrex_stop",
     title = "herdrex: Stop a Bridge…",
-    description = "Stop a herdrex bridge running on this Mac. A Herdr it started goes with it.",
+    description = "Stop one or all herdrex bridges running on this host. Any temporary Herdr or hc it started stops with it.",
     category = CATEGORY,
-    keywords = "herdr bridge host stop kill",
+    keywords = "herdr hc herdr-core bridge host stop kill",
     args = { pid = "integer?", all = "boolean?" },
     run = function(ctx, args) return stop(ctx, args) end,
   })
   rex.action({
     name = "herdrex_herdr_tui",
     title = "herdrex: Open Herdr TUI in a Floating Pane",
-    description = "Run Herdr's own TUI in a floating pane, attached to the Herdr a bridge serves, or to this Mac's Herdr when none runs.",
+    description = "Run Herdr's or hc's TUI in a floating pane, attached to a bridge's target or to this host's default Herdr.",
     category = CATEGORY,
-    keywords = "herdr tui float floating pane",
+    keywords = "herdr hc herdr-core tui float floating pane",
     args = { pid = "integer?" },
     run = function(ctx, args) return tui(ctx, args) end,
   })

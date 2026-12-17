@@ -153,6 +153,10 @@ herdrex --lan 192 --lan 10 --port 1234
 ## Rex plugin
 
 ```sh
+# install the release binary and register the Rex plugin in one line
+curl -fsSL https://raw.githubusercontent.com/elonnzhang/Herdrex/main/install.sh | sh && PATH="$HOME/.local/bin:$PATH" herdrex rex install
+
+# or, once herdrex is installed:
 herdrex rex install                  # add the herdrex actions to Rex's command palette
 herdrex rex install --key alt+cmd+h  # and bind Running Bridges to a key
 herdrex rex uninstall
@@ -162,10 +166,12 @@ herdrex rex uninstall
 
 | Action | What it does |
 |---|---|
-| herdrex: Serve Herdr in Rex… | Starts a bridge for this Mac's Herdr or a new one (`herdrex --daemon`, on the first free port from 7388), or for a Herdr over SSH (`herdrex ssh HOST` in the background, logging to `~/Library/Logs/herdrex/`), then offers Rex.app's Add Remote Host dialog with the address |
-| herdrex: Running Bridges | Lists the bridges on this Mac; for one, opens its Herdr TUI, adds it as a host, or stops it |
-| herdrex: Stop a Bridge… | Stops one or all of them; a Herdr a bridge started goes with it |
-| herdrex: Open Herdr TUI in a Floating Pane | Runs Herdr's own TUI in a floating pane, attached to a bridge's Herdr (also one over SSH, through the forwarded socket), or to this Mac's Herdr when no bridge runs |
+| herdrex: Serve Herdr in Rex… | Starts a bridge for this host's Herdr or a new one (`herdrex --daemon`, on the first free port from 7388), for `herdr-core` (`herdrex hc --daemon` or `--new`), or for a Herdr over SSH (`herdrex ssh HOST` in the background, logging to `~/Library/Logs/herdrex/`), then offers Rex.app's Add Remote Host dialog with the address |
+| herdrex: Running Bridges | Lists the bridges on this Mac; for one, opens its Herdr or `hc` TUI, adds it as a host, or stops it |
+| herdrex: Stop a Bridge… | Stops one or all of them; a Herdr or `hc` a bridge started goes with it |
+| herdrex: Open Herdr TUI in a Floating Pane | Runs Herdr's or `hc`'s TUI in a floating pane, attached to a bridge's Herdr/`hc` (also one over SSH, through the forwarded socket), or to this Mac's Herdr when no bridge runs |
+
+If you load `plugins/herdrex/init.lua` directly with `require("plugins.herdrex").setup(opts)`, `setup()` works with no arguments. Optional fields: `bin` (default `"herdrex"`), `herdr` (default `"herdr"`), `hc` (default `"hc"`), `path` (default `PATH` prepending `~/.local/bin`, `~/go/bin`, `~/.cargo/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, and Rex.app's server helper dir), and `key` (unbound by default; binds `herdrex_list` when set).
 
 Rex.app runs the actions on this Mac whatever session is focused, so they start and list this Mac's bridges. The floating TUI opens only in a session on this Mac: in a session on another host the pane runs there, and in a herdrex host's session it is a Herdr pane, inside which Herdr refuses to run.
 
@@ -190,3 +196,7 @@ The docs are in Chinese.
 
 - [Usage guide](docs/USAGE.md) covers local and remote setups, listeners, and troubleshooting.
 - [Herdr method reference](docs/ref/herdr-methods.md) and [Rex method reference](docs/ref/rex-methods.md) list API fields.
+
+## License
+
+[MIT](LICENSE)
