@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"slices"
@@ -315,12 +316,8 @@ func (b *Bridge) snapshotLayoutDocLocked() (layoutDoc, uint64, uint64, bool) {
 	for k, ws := range b.wins {
 		doc.Windows[k] = ws.clone()
 	}
-	for k, v := range b.active {
-		doc.Active[k] = v
-	}
-	for k, v := range b.customLabels {
-		doc.CustomLabels[k] = v
-	}
+	maps.Copy(doc.Active, b.active)
+	maps.Copy(doc.CustomLabels, b.customLabels)
 	return doc, b.docVer, b.docGen, true
 }
 

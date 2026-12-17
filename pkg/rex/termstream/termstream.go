@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strconv"
 )
 
@@ -128,15 +129,13 @@ func ChildExited(nonce uint64, code int) []byte {
 // the set_theme arguments.
 func Theme(nonce uint64, body map[string]any) []byte {
 	m := map[string]any{"type": "theme"}
-	for k, v := range body {
-		m[k] = v
-	}
+	maps.Copy(m, body)
 	return apc(nonce, m)
 }
 
 func apc(nonce uint64, m map[string]any) []byte {
 	j, _ := json.Marshal(m)
-	return []byte(fmt.Sprintf("\x1b_rex1;%d;%s\x1b\\", nonce, j))
+	return fmt.Appendf(nil, "\x1b_rex1;%d;%s\x1b\\", nonce, j)
 }
 
 // Part is a piece of a terminal stream: program output, or a Rex message

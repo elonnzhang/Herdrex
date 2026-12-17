@@ -13,8 +13,6 @@ import (
 // tests (search encoded_sha256). Each value is built the way the Rust test
 // builds it.
 
-func ptr[T any](v T) *T { return &v }
-
 func digest(e wire.Enc) string {
 	sum := sha256.Sum256(e)
 	return hex.EncodeToString(sum[:])
@@ -56,11 +54,11 @@ func TestDigestClientShellPaneInput(t *testing.T) { // wire.rs:2116
 	got := digest(encInput(cPaneInput, "w1:p2", []Input{
 		Key{
 			Code: KeyChar, Char: 'l', Mods: ModShift, Kind: KeyRelease, RepeatCount: 1,
-			ShiftedCodepoint: ptr(uint32('L')), TracksRelease: true,
+			ShiftedCodepoint: new(uint32('L')), TracksRelease: true,
 		},
 		Key{
 			Code: KeyChar, Char: '7', Mods: ModCtrl, Kind: KeyPress, RepeatCount: 1,
-			TracksRelease: true, PhysicalKeyID: ptr(uint32(0x08)), WindowsRecord: rec,
+			TracksRelease: true, PhysicalKeyID: new(uint32(0x08)), WindowsRecord: rec,
 		},
 	}))
 	want := "f558384bb53dfd2baf1fa72e1709d88be6891da79e51f88513905afc085065e6"
@@ -112,7 +110,7 @@ func TestDigestServerMessages(t *testing.T) {
 					{Symbol: "i", FG: colGreen, BG: colReset, Modifier: modItalic},
 					{
 						Symbol: "!", FG: 0x02FF8000, BG: 0x010000DC, Modifier: modBold | modUnderlined,
-						Hyperlink: ptr(uint32(0)),
+						Hyperlink: new(uint32(0)),
 					},
 					{Symbol: " ", FG: colReset, BG: colReset, Skip: true},
 					{Symbol: "→", FG: colCyan, BG: colBlue, Modifier: modReversed},

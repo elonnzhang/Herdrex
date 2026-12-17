@@ -383,7 +383,7 @@ func hDisownBlock(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, e
 	return map[string]any{"blocks": out}, nil
 }
 
-func termResize(ctx context.Context, b *Bridge, c *rexsvr.Client, sid, block, addr string, args P) (any, error) {
+func termResize(_ context.Context, b *Bridge, c *rexsvr.Client, sid, block, addr string, args P) (any, error) {
 	cols, okc := args["columns"].(float64)
 	rows, okr := args["rows"].(float64)
 	if !okc || !okr || cols < 1 || rows < 1 || cols > 65535 || rows > 65535 {
@@ -406,7 +406,7 @@ func termResize(ctx context.Context, b *Bridge, c *rexsvr.Client, sid, block, ad
 	return map[string]any{}, nil
 }
 
-func termSizeQuery(ctx context.Context, b *Bridge, block, addr string) (any, error) {
+func termSizeQuery(_ context.Context, b *Bridge, block, addr string) (any, error) {
 	s := termSize{Cols: defaultCols, Rows: defaultRows, CellWidthPx: defaultCellW, CellHeightPx: defaultCellH}
 	if h := b.hub(addr); h != nil {
 		s = h.currentSize()

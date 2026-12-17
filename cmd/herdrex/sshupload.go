@@ -171,7 +171,7 @@ func (s sshUploads) ListDir(ctx context.Context, dir, prefix string, limit int, 
 	}
 	var raw []bridge.DirEntry
 	lowerPrefix := strings.ToLower(prefix)
-	for _, rec := range bytes.Split(body, []byte{0}) {
+	for rec := range bytes.SplitSeq(body, []byte{0}) {
 		if len(rec) == 0 {
 			continue
 		}

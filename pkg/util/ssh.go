@@ -54,7 +54,7 @@ var ErrLocked = errors.New("directory is locked by another process")
 // ErrLocked, and removes a stale socket left at each of sockets (names in the
 // directory), refusing to replace anything that is not a socket.
 func LockDir(prefix, seed string, sockets ...string) (string, func(), error) {
-	digest := sha256.Sum256([]byte(fmt.Sprintf("%d\x00%s", os.Getuid(), seed)))
+	digest := sha256.Sum256(fmt.Appendf(nil, "%d\x00%s", os.Getuid(), seed))
 	dir := filepath.Join("/tmp", prefix+hex.EncodeToString(digest[:8]))
 	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 		return "", nil, fmt.Errorf("create %s: %w", dir, err)

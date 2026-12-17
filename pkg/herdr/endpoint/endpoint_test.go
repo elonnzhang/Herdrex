@@ -991,7 +991,7 @@ func TestSurfaceRoundTrip(t *testing.T) {
 	s := &Surface{
 		BootID: "b", ProjectionRevision: 1 << 33, SurfaceRevision: 300,
 		Frame: FrameData{
-			Cells: []CellData{{Symbol: "x", FG: 0x02010203, Hyperlink: ptr(uint32(1))}},
+			Cells: []CellData{{Symbol: "x", FG: 0x02010203, Hyperlink: new(uint32(1))}},
 			Width: 1, Height: 1, Hyperlinks: []string{"a", "b"},
 		},
 		Panes: []SurfacePane{{

@@ -102,24 +102,24 @@ func TestRexDataHandshakeFrameOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	tainted := map[*ast.FuncDecl]map[*ast.Object]bool{}
-	mark := func(fn *ast.FuncDecl, obj *ast.Object) bool {
-		if obj == nil {
+	tainted := map[*ast.FuncDecl]map[string]bool{}
+	mark := func(fn *ast.FuncDecl, name string) bool {
+		if name == "" || name == "_" {
 			return false
 		}
 		if tainted[fn] == nil {
-			tainted[fn] = map[*ast.Object]bool{}
+			tainted[fn] = map[string]bool{}
 		}
-		if tainted[fn][obj] {
+		if tainted[fn][name] {
 			return false
 		}
-		tainted[fn][obj] = true
+		tainted[fn][name] = true
 		return true
 	}
 
-	paramObj := func(fn *ast.FuncDecl, idx int) *ast.Object {
+	paramName := func(fn *ast.FuncDecl, idx int) string {
 		if fn.Type == nil || fn.Type.Params == nil {
-			return nil
+			return ""
 		}
 		pos := 0
 		for _, field := range fn.Type.Params.List {
@@ -129,12 +129,12 @@ func TestRexDataHandshakeFrameOwnership(t *testing.T) {
 			}
 			for _, name := range field.Names {
 				if pos == idx {
-					return name.Obj
+					return name.Name
 				}
 				pos++
 			}
 		}
-		return nil
+		return ""
 	}
 
 	unwrapIdent := func(expr ast.Expr) *ast.Ident {
@@ -178,8 +178,8 @@ func TestRexDataHandshakeFrameOwnership(t *testing.T) {
 			}
 			method, ok := call.Fun.(*ast.SelectorExpr)
 			message, named := assign.Lhs[1].(*ast.Ident)
-			if ok && named && method.Sel.Name == "Read" && message.Obj != nil {
-				mark(fn, message.Obj)
+			if ok && named && method.Sel.Name == "Read" && message.Name != "_" {
+				mark(fn, message.Name)
 				if fn.Name.Name == "serveData" {
 					foundServeDataFrame = true
 				}
@@ -207,8 +207,8 @@ func TestRexDataHandshakeFrameOwnership(t *testing.T) {
 				case *ast.AssignStmt:
 					if len(stmt.Lhs) == len(stmt.Rhs) {
 						for i, rhs := range stmt.Rhs {
-							if src := unwrapIdent(rhs); src != nil && fnTaint[src.Obj] {
-								if dst, ok := stmt.Lhs[i].(*ast.Ident); ok && mark(fn, dst.Obj) {
+							if src := unwrapIdent(rhs); src != nil && fnTaint[src.Name] {
+								if dst, ok := stmt.Lhs[i].(*ast.Ident); ok && mark(fn, dst.Name) {
 									changed = true
 								}
 							}
@@ -217,8 +217,8 @@ func TestRexDataHandshakeFrameOwnership(t *testing.T) {
 				case *ast.ValueSpec:
 					if len(stmt.Names) == len(stmt.Values) {
 						for i, val := range stmt.Values {
-							if src := unwrapIdent(val); src != nil && fnTaint[src.Obj] {
-								if mark(fn, stmt.Names[i].Obj) {
+							if src := unwrapIdent(val); src != nil && fnTaint[src.Name] {
+								if mark(fn, stmt.Names[i].Name) {
 									changed = true
 								}
 							}
@@ -230,7 +230,7 @@ func TestRexDataHandshakeFrameOwnership(t *testing.T) {
 					case *ast.Ident:
 						calleeName = fun.Name
 					case *ast.SelectorExpr:
-						if x, ok := fun.X.(*ast.Ident); ok && x.Obj == nil && pf.imports[x.Name] {
+						if x, ok := fun.X.(*ast.Ident); ok && !fnTaint[x.Name] && pf.imports[x.Name] {
 							continue
 						}
 						calleeName = fun.Sel.Name
@@ -240,11 +240,11 @@ func TestRexDataHandshakeFrameOwnership(t *testing.T) {
 					}
 					for i, arg := range stmt.Args {
 						src := unwrapIdent(arg)
-						if src == nil || !fnTaint[src.Obj] {
+						if src == nil || !fnTaint[src.Name] {
 							continue
 						}
 						for _, callee := range funcsByName[calleeName] {
-							if mark(callee, paramObj(callee, i)) {
+							if mark(callee, paramName(callee, i)) {
 								changed = true
 							}
 						}
@@ -263,11 +263,11 @@ func TestRexDataHandshakeFrameOwnership(t *testing.T) {
 		for node := range ast.Preorder(fn.Body) {
 			switch expression := node.(type) {
 			case *ast.IndexExpr:
-				if value, ok := expression.X.(*ast.Ident); ok && fnTaint[value.Obj] {
+				if value, ok := expression.X.(*ast.Ident); ok && fnTaint[value.Name] {
 					t.Errorf("%s (%s) decodes a Rex handshake byte directly; parse the frame in pkg/rex/termstream", positions.Position(expression.Pos()), fn.Name.Name)
 				}
 			case *ast.SliceExpr:
-				if value, ok := expression.X.(*ast.Ident); ok && fnTaint[value.Obj] {
+				if value, ok := expression.X.(*ast.Ident); ok && fnTaint[value.Name] {
 					t.Errorf("%s (%s) slices a Rex handshake frame directly; parse the frame in pkg/rex/termstream", positions.Position(expression.Pos()), fn.Name.Name)
 				}
 			}

@@ -1903,10 +1903,7 @@ func hFocusPaneCycle(delta int) handler {
 		wk := cmp.Or(b.active[sk], s.Windows[0].Key)
 		ws := b.ensureWindowStateLocked(wk)
 		order := ws.visibleOrder(w.ByWin[wk])
-		cur := slices.Index(order, ws.Focused)
-		if cur < 0 {
-			cur = 0
-		}
+		cur := max(slices.Index(order, ws.Focused), 0)
 		wrap, _ := p["wrap"].(bool)
 		next := stepIdx(cur, delta, len(order), wrap)
 		changed := false

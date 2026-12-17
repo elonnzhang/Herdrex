@@ -219,7 +219,7 @@ func (b *Bridge) wrapTarget(s *jsonapi.Snapshot, tab, pane, dir string) string {
 
 // insertIndex is where Herdr's move must insert id so it ends up just
 // before before, or last when before is empty.
-func insertIndex(order []string, id, before string) (int, bool) {
+func insertIndex(order []string, _, before string) (int, bool) {
 	if before == "" {
 		return len(order), true
 	}

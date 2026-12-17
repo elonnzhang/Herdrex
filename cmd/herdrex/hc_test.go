@@ -145,10 +145,8 @@ func TestRunHCAndMultiHostOffline(t *testing.T) {
 	defer cancel()
 
 	o := hcOptions{
-		options: options{
-			socket: primarySock,
-			notify: true,
-		},
+		socket:    primarySock,
+		notify:    true,
 		hcSocket:  fs.Socket(),
 		multiHost: true,
 	}
@@ -214,9 +212,7 @@ func TestRunHCAndMultiHostOffline(t *testing.T) {
 	supClient := hc.NewSocketClient(fs.Socket())
 	defer supClient.Close()
 	sup := newMultiHostSupervisor(hcOptions{
-		options: options{
-			addr: supAddr,
-		},
+		addr: supAddr,
 	}, supClient, fs.CoreID(), []netip.AddrPort{supAddr}, util.AllowList{})
 	sup.sync(ctx)
 	supURLs := sup.allURLs()

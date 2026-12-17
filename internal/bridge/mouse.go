@@ -52,7 +52,7 @@ func jsonKind(v any) string {
 
 func mouseMods(s string) uint8 {
 	var m uint8
-	for _, x := range strings.Split(s, "+") {
+	for x := range strings.SplitSeq(s, "+") {
 		switch x {
 		case "shift":
 			m |= term.ModShift

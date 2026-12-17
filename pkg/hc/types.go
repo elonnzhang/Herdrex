@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 )
 
@@ -32,12 +33,7 @@ type HelloResult struct {
 
 // HasFeature reports whether feature is advertised by the core.
 func (h HelloResult) HasFeature(feature string) bool {
-	for _, f := range h.Features {
-		if f == feature {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(h.Features, feature)
 }
 
 // Labels holds terminal key-value labels and unmarshals from either a JSON
@@ -414,8 +410,7 @@ func (e *RPCError) Error() string {
 
 // IsNotFound reports whether err indicates a missing terminal or resource.
 func IsNotFound(err error) bool {
-	var re *RPCError
-	if errors.As(err, &re) {
+	if re, ok := errors.AsType[*RPCError](err); ok {
 		if re.Kind == "not_found" || re.Code == -32003 {
 			return true
 		}

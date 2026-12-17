@@ -26,7 +26,9 @@ func newFakeSSHUploads(t *testing.T, banner string) sshUploads {
 	b.WriteString("#!/bin/sh\n")
 	b.WriteString("for a; do last=$a; done\n")
 	if banner != "" {
-		b.WriteString("printf '%s' " + util.ShellQuote(banner) + "\n")
+		b.WriteString("printf '%s' ")
+		b.WriteString(util.ShellQuote(banner))
+		b.WriteByte('\n')
 	}
 	b.WriteString("exec /bin/sh -c \"$last\"\n")
 	if err := os.WriteFile(fake, []byte(b.String()), 0o755); err != nil {

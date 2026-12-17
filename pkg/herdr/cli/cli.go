@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 )
@@ -75,14 +76,14 @@ func (e *Error) Error() string {
 func newError(exitCode int, stderr string) *Error {
 	e := &Error{ExitCode: exitCode, Stderr: stderr}
 	lines := strings.Split(strings.TrimSpace(stderr), "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
+	for _, line := range slices.Backward(lines) {
 		var v struct {
 			Error *struct {
 				Code    string `json:"code"`
 				Message string `json:"message"`
 			} `json:"error"`
 		}
-		if json.Unmarshal([]byte(lines[i]), &v) == nil && v.Error != nil && v.Error.Code != "" {
+		if json.Unmarshal([]byte(line), &v) == nil && v.Error != nil && v.Error.Code != "" {
 			e.Code, e.Message = v.Error.Code, v.Error.Message
 			break
 		}
@@ -91,7 +92,7 @@ func newError(exitCode int, stderr string) *Error {
 }
 
 func firstLine(s string) string {
-	for _, line := range strings.Split(s, "\n") {
+	for line := range strings.SplitSeq(s, "\n") {
 		if line = strings.TrimSpace(line); line != "" {
 			return line
 		}
@@ -158,8 +159,7 @@ func (c *CLI) exec(ctx context.Context, env, args []string) ([]byte, error) {
 		if ctx.Err() != nil {
 			return out.Bytes(), fmt.Errorf("herdr %s: %w", strings.Join(cmd.Args[1:], " "), ctx.Err())
 		}
-		var exit *exec.ExitError
-		if errors.As(err, &exit) {
+		if exit, ok := errors.AsType[*exec.ExitError](err); ok {
 			return out.Bytes(), newError(exit.ExitCode(), stderr.String())
 		}
 		return nil, err
@@ -226,8 +226,8 @@ func (c *CLI) bin() string {
 // lookupEnv returns the value env gives key; the last entry wins, as in
 // os/exec.
 func lookupEnv(env []string, key string) (string, bool) {
-	for i := len(env) - 1; i >= 0; i-- {
-		if k, v, ok := strings.Cut(env[i], "="); ok && k == key {
+	for _, kv := range slices.Backward(env) {
+		if k, v, ok := strings.Cut(kv, "="); ok && k == key {
 			return v, true
 		}
 	}

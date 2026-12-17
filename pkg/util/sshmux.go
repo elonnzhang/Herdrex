@@ -134,12 +134,15 @@ func Mux(ctx context.Context, sshPath string, base []string, host string, eps []
 	// One line: some SSH relays (relay-cli) drop a remote command that holds
 	// a newline. The script has no comments, so joining its lines is safe.
 	script := strings.ReplaceAll(muxScript, "\n", " ")
-	remote := "exec perl -e " + ShellQuote(script)
+	var remote strings.Builder
+	remote.WriteString("exec perl -e ")
+	remote.WriteString(ShellQuote(script))
 	for _, ep := range eps {
-		remote += " " + ShellQuote(ep.Remote)
+		remote.WriteByte(' ')
+		remote.WriteString(ShellQuote(ep.Remote))
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	cmd := exec.CommandContext(ctx, sshPath, append(append([]string{}, base...), "-T", host, remote)...)
+	cmd := exec.CommandContext(ctx, sshPath, append(append([]string{}, base...), "-T", host, remote.String())...)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	stdin, err := cmd.StdinPipe()

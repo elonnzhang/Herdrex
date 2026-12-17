@@ -474,9 +474,6 @@ func (c *Conn) readLoop() {
 	}
 	c.mu.Lock()
 	c.closed = true
-	if readErr == nil {
-		readErr = io.EOF
-	}
 	c.err = readErr
 	pending := c.pending
 	c.pending = map[uint64]chan rpcResponse{}
@@ -938,8 +935,7 @@ func (c *Client) withConnRetry(ctx context.Context, fn func(*Conn) error) error 
 	}
 	err = fn(conn)
 	if err != nil && conn.Closed() && ctx.Err() == nil {
-		var re *RPCError
-		if !errors.As(err, &re) {
+		if _, ok := errors.AsType[*RPCError](err); !ok {
 			conn2, derr := c.ensureConn(ctx)
 			if derr == nil {
 				return fn(conn2)

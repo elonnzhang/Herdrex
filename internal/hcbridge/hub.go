@@ -385,13 +385,6 @@ func (h *termHub) reportsBracketedPaste() bool {
 	return h.mouse.pasteEnabled()
 }
 
-func (h *termHub) resetModes() {
-	h.mu.Lock()
-	h.mouse.reset()
-	h.osc52.reset()
-	h.mu.Unlock()
-}
-
 func (b *Bridge) hub(addr string) *termHub {
 	b.hubMu.Lock()
 	defer b.hubMu.Unlock()

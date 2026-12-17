@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -106,12 +107,7 @@ func next(t *testing.T, c *client.Conn, skip ...string) client.Event {
 }
 
 func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(list, s)
 }
 
 // eventName is the type of an event, or of the session event inside it.
@@ -354,8 +350,7 @@ func TestTerminal(t *testing.T) {
 	var output []byte
 	for {
 		parts, err := st.Read(ctx(t))
-		var ce *client.CloseError
-		if errors.As(err, &ce) {
+		if ce, ok := errors.AsType[*client.CloseError](err); ok {
 			if ce.Code != rex.CloseBlockClosed {
 				t.Fatalf("closed with %v", ce)
 			}

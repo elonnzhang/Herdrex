@@ -62,11 +62,6 @@ func encodePasteFor(text string, bracketed bool) []byte {
 	return []byte(safe)
 }
 
-// encodePaste wraps sanitized text in bracketed paste markers.
-func encodePaste(text string) []byte {
-	return encodePasteFor(text, true)
-}
-
 // encodeRexKey converts a Rex key event object into raw VT/xterm bytes to send
 // immediately via hc KindData frames (0 ms latency, bypassing terminal.keys).
 func encodeRexKey(k P) []byte {
@@ -74,7 +69,7 @@ func encodeRexKey(k P) []byte {
 		return nil
 	}
 	mods := map[string]bool{}
-	for _, m := range strings.Split(k.str("mods"), "+") {
+	for m := range strings.SplitSeq(k.str("mods"), "+") {
 		if m != "" {
 			mods[m] = true
 		}
@@ -82,7 +77,7 @@ func encodeRexKey(k P) []byte {
 	if mods["super"] {
 		return nil
 	}
-	for _, m := range strings.Split(k.str("consumed_mods"), "+") {
+	for m := range strings.SplitSeq(k.str("consumed_mods"), "+") {
 		if m == "ctrl" || m == "alt" {
 			delete(mods, m)
 		}
@@ -105,19 +100,19 @@ func encodeRexKey(k P) []byte {
 
 	csiLetter := func(final byte) []byte {
 		if modParam > 1 {
-			return []byte(fmt.Sprintf("\x1b[1;%d%c", modParam, final))
+			return fmt.Appendf(nil, "\x1b[1;%d%c", modParam, final)
 		}
 		return []byte{'\x1b', '[', final}
 	}
 	csiTilde := func(num int) []byte {
 		if modParam > 1 {
-			return []byte(fmt.Sprintf("\x1b[%d;%d~", num, modParam))
+			return fmt.Appendf(nil, "\x1b[%d;%d~", num, modParam)
 		}
-		return []byte(fmt.Sprintf("\x1b[%d~", num))
+		return fmt.Appendf(nil, "\x1b[%d~", num)
 	}
 	ss3OrCSI := func(final byte) []byte {
 		if modParam > 1 {
-			return []byte(fmt.Sprintf("\x1b[1;%d%c", modParam, final))
+			return fmt.Appendf(nil, "\x1b[1;%d%c", modParam, final)
 		}
 		return []byte{'\x1b', 'O', final}
 	}
@@ -448,24 +443,24 @@ func encodeMouseEvent(p P) []byte {
 		if btn < 0 {
 			return nil
 		}
-		return []byte(fmt.Sprintf("\x1b[<%d;%d;%dM", btn|modBits, col, row))
+		return fmt.Appendf(nil, "\x1b[<%d;%d;%dM", btn|modBits, col, row)
 	case "up", "release":
 		if btn < 0 || isWheel {
 			return nil
 		}
-		return []byte(fmt.Sprintf("\x1b[<%d;%d;%dm", btn|modBits, col, row))
+		return fmt.Appendf(nil, "\x1b[<%d;%d;%dm", btn|modBits, col, row)
 	case "drag":
 		if btn < 0 || isWheel {
 			return nil
 		}
-		return []byte(fmt.Sprintf("\x1b[<%d;%d;%dM", btn|32|modBits, col, row))
+		return fmt.Appendf(nil, "\x1b[<%d;%d;%dM", btn|32|modBits, col, row)
 	case "motion":
 		if dragBtn, held := motionDragButton(p); held {
-			return []byte(fmt.Sprintf("\x1b[<%d;%d;%dM", dragBtn|32|modBits, col, row))
+			return fmt.Appendf(nil, "\x1b[<%d;%d;%dM", dragBtn|32|modBits, col, row)
 		}
-		return []byte(fmt.Sprintf("\x1b[<%d;%d;%dM", 35|modBits, col, row))
+		return fmt.Appendf(nil, "\x1b[<%d;%d;%dM", 35|modBits, col, row)
 	case "move", "moved":
-		return []byte(fmt.Sprintf("\x1b[<%d;%d;%dM", 35|modBits, col, row))
+		return fmt.Appendf(nil, "\x1b[<%d;%d;%dM", 35|modBits, col, row)
 	default:
 		return nil
 	}
@@ -496,7 +491,7 @@ func encodeWheelEvent(p P) ([]byte, error) {
 		btn = 67 // wheel right
 	}
 	btn |= mouseModBits(p.str("mods"))
-	return []byte(fmt.Sprintf("\x1b[<%d;%d;%dM", btn, col, row)), nil
+	return fmt.Appendf(nil, "\x1b[<%d;%d;%dM", btn, col, row), nil
 }
 
 // mouseModeTracker watches DECSET/DECRST sequences in terminal output to
@@ -514,11 +509,6 @@ func (m *mouseModeTracker) enabled() bool {
 
 func (m *mouseModeTracker) pasteEnabled() bool {
 	return m.modes[2004]
-}
-
-func (m *mouseModeTracker) reset() {
-	m.tail = nil
-	clear(m.modes)
 }
 
 func (m *mouseModeTracker) feed(data []byte) (changed bool, enabled bool) {
@@ -578,7 +568,7 @@ func (m *mouseModeTracker) feed(data []byte) (changed bool, enabled bool) {
 				}
 				if buf[j] == 'h' || buf[j] == 'l' {
 					on := buf[j] == 'h'
-					for _, part := range strings.Split(string(buf[start+3:j]), ";") {
+					for part := range strings.SplitSeq(string(buf[start+3:j]), ";") {
 						if code, err := strconv.Atoi(part); err == nil {
 							if code == 1000 || code == 1002 || code == 1003 || code == 2004 {
 								m.modes[code] = on

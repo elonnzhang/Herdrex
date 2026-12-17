@@ -182,8 +182,7 @@ func (s *Server) ReverseFocus(c *Client, current Place, f PlaceFilter, cursor in
 			es = h.entries[pk]
 		}
 	}
-	for i := len(es) - 1; i >= 0; i-- {
-		e := es[i]
+	for _, e := range slices.Backward(es) {
 		if cursor > 0 && e.n >= cursor {
 			continue
 		}

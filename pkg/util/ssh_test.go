@@ -127,7 +127,7 @@ func TestMuxStreamQueueIsBounded(t *testing.T) {
 	s := &muxStream{}
 	s.cond = sync.NewCond(&s.mu)
 	chunk := make([]byte, 1<<20)
-	for i := 0; i < muxMaxQueue>>20; i++ {
+	for i := range muxMaxQueue >> 20 {
 		if !s.push(chunk) {
 			t.Fatalf("push %d refused before the queue was full", i)
 		}

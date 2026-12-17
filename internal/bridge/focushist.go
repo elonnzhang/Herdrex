@@ -49,7 +49,7 @@ func (b *Bridge) clearClientWS(clientID, ws string) {
 	b.mu.Unlock()
 }
 
-func (b *Bridge) recordClientAttach(ctx context.Context, c *rexsvr.Client, sid string) {
+func (b *Bridge) recordClientAttach(_ context.Context, c *rexsvr.Client, sid string) {
 	if c == nil {
 		return
 	}

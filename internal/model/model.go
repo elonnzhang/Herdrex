@@ -9,6 +9,7 @@ package model
 import (
 	_ "embed"
 	"encoding/json"
+	"strings"
 	"sync"
 
 	"github.com/google/uuid"
@@ -147,11 +148,18 @@ func (i *IDs) node(n *jsonapi.LayoutNode, r [4]float64, path string, floating ma
 // a slash, then 0 (first) or 1 (second) for each step from the root. Herdr
 // tab ids never hold a slash, so tab t1's path 1 cannot read as tab t11.
 func (i *IDs) SplitID(tab string, path []bool) string {
-	s := tab + "/"
+	var b strings.Builder
+	b.Grow(len(tab) + 1 + len(path))
+	b.WriteString(tab)
+	b.WriteByte('/')
 	for _, second := range path {
-		s += map[bool]string{false: "0", true: "1"}[second]
+		if second {
+			b.WriteByte('1')
+		} else {
+			b.WriteByte('0')
+		}
 	}
-	return i.Rex("split", s)
+	return i.Rex("split", b.String())
 }
 
 // Window builds a Rex window from a Herdr tab. floats are the tab's

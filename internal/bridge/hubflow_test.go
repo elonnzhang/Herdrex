@@ -77,8 +77,7 @@ func shows(text string) func(*termstream.Part, error) bool {
 
 func closedWith(code *int) func(*termstream.Part, error) bool {
 	return func(p *termstream.Part, err error) bool {
-		var ce *client.CloseError
-		if errors.As(err, &ce) {
+		if ce, ok := errors.AsType[*client.CloseError](err); ok {
 			*code = ce.Code
 			return true
 		}

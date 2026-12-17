@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -59,11 +60,11 @@ func (b *Bridge) sessionMoves(s *jsonapi.Snapshot) {
 		}
 	}
 	keep := longestRun(seq, pos)
-	for i := len(seq) - 1; i >= 0; i-- {
-		if keep[seq[i]] {
+	for i, id := range slices.Backward(seq) {
+		if keep[id] {
 			continue
 		}
-		p := map[string]any{"session_id": b.IDs.Rex("session", seq[i])}
+		p := map[string]any{"session_id": b.IDs.Rex("session", id)}
 		if i+1 < len(seq) {
 			p["before_session_id"] = b.IDs.Rex("session", seq[i+1])
 		}
@@ -78,7 +79,7 @@ func longestRun(seq []string, pos map[string]int) map[string]bool {
 	best := -1
 	for i := range seq {
 		length[i], prev[i] = 1, -1
-		for j := 0; j < i; j++ {
+		for j := range i {
 			if pos[seq[j]] < pos[seq[i]] && length[j]+1 > length[i] {
 				length[i], prev[i] = length[j]+1, j
 			}

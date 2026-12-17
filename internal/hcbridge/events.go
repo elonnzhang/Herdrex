@@ -383,11 +383,11 @@ func (b *Bridge) emitSessionMoves(cur *World) {
 		}
 	}
 	keep := longestRising(seq, pos)
-	for i := len(seq) - 1; i >= 0; i-- {
-		if keep[seq[i]] {
+	for i, sk := range slices.Backward(seq) {
+		if keep[sk] {
 			continue
 		}
-		p := map[string]any{"session_id": b.IDs.Rex("session", seq[i])}
+		p := map[string]any{"session_id": b.IDs.Rex("session", sk)}
 		if i+1 < len(seq) {
 			p["before_session_id"] = b.IDs.Rex("session", seq[i+1])
 		}

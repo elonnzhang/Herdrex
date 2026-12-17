@@ -148,7 +148,7 @@ func ParseLANSelection(selection string) ([]netip.Addr, error) {
 		return nil, fmt.Errorf("--lan: %w", err)
 	}
 	var selected []netip.Addr
-	for _, part := range strings.Split(selection, ",") {
+	for part := range strings.SplitSeq(selection, ",") {
 		a, err := netip.ParseAddr(part)
 		if err != nil {
 			return nil, fmt.Errorf("invalid internal LAN selection %q: %w", part, err)
@@ -362,7 +362,7 @@ var allNets = []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0"), netip.MustParse
 func ParseAllow(values []string) (AllowList, error) {
 	out := AllowList{conns: &allowedConns{m: map[net.Conn]struct{}{}}}
 	for _, v := range values {
-		for _, part := range strings.Split(v, ",") {
+		for part := range strings.SplitSeq(v, ",") {
 			part = strings.TrimSpace(part)
 			if part == "" {
 				continue

@@ -27,11 +27,11 @@ func (b *Bridge) dataSource(ctx context.Context, c *rexsvr.Client, r rexsvr.Data
 		if st.Send(ctx, termstream.BlankSnapshot) != nil {
 			return
 		}
-		b.streamTerminal(ctx, r.SessionID, r.BlockID, addr, st)
+		b.streamTerminal(ctx, r.BlockID, addr, st)
 	}, nil
 }
 
-func (b *Bridge) streamTerminal(ctx context.Context, sid, block, addr string, st *rexsvr.DataStream) {
+func (b *Bridge) streamTerminal(ctx context.Context, block, addr string, st *rexsvr.DataStream) {
 	// Ensure the controlling hub is attached first so PTY size reflects the
 	// Rex owner before the observer captures its first paint.
 	h, noticeCh, err := b.ensureHub(ctx, addr, block, true)
@@ -167,7 +167,7 @@ func (b *Bridge) streamTerminal(ctx context.Context, sid, block, addr string, st
 	}
 }
 
-func (b *Bridge) finishStream(ctx context.Context, addr string, st *rexsvr.DataStream, reason string) {
+func (b *Bridge) finishStream(_ context.Context, addr string, st *rexsvr.DataStream, reason string) {
 	qctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	t, err := b.HC.Get(qctx, addr)

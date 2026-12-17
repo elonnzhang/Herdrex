@@ -121,7 +121,7 @@ func emitBlockEvent(send func(string, string, any), sid, block, name string, pay
 	})
 }
 
-func termResize(ctx context.Context, b *Bridge, c *rexsvr.Client, sid, block, pane string, args P) (any, error) {
+func termResize(_ context.Context, b *Bridge, c *rexsvr.Client, sid, block, pane string, args P) (any, error) {
 	cols, okc := args["columns"].(float64)
 	rows, okr := args["rows"].(float64)
 	if !okc || !okr || cols < 1 || rows < 1 || cols > 65535 || rows > 65535 {

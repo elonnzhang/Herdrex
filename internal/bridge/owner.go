@@ -307,20 +307,6 @@ func (b *Bridge) blockWorkspace(block, pane string) string {
 	return b.blockWorkspaceLocked(block, pane)
 }
 
-func (b *Bridge) paneWorkspaceLocked(pane string) string {
-	if pane == "" {
-		return ""
-	}
-	return b.blockWorkspaceLocked(b.IDs.Rex("block", pane), pane)
-}
-
-// paneWorkspace finds a pane's workspace in blockWS or the last polled snapshot.
-func (b *Bridge) paneWorkspace(pane string) string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.paneWorkspaceLocked(pane)
-}
-
 // checkBlockInSession verifies that sid names a session and that pane belongs
 // to it, returning the Herdr workspace ID or 404 not_found on mismatch.
 func (b *Bridge) checkBlockInSession(ctx context.Context, sid, blockID, pane string) (string, error) {

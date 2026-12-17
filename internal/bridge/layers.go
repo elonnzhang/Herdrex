@@ -3,6 +3,7 @@ package bridge
 import (
 	"context"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -526,8 +527,8 @@ func hNewLayer(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, erro
 	var createdPanes, createdBlocks []string
 	rollback := func() {
 		b.unfloat(tab, pane)
-		for i := len(createdPanes) - 1; i >= 0; i-- {
-			_ = b.call(ctx, "pane.close", map[string]any{"pane_id": createdPanes[i]}, nil)
+		for _, p := range slices.Backward(createdPanes) {
+			_ = b.call(ctx, "pane.close", map[string]any{"pane_id": p}, nil)
 		}
 		_ = b.call(ctx, "pane.close", map[string]any{"pane_id": pane}, nil)
 		b.rollbackBlocks(createdBlocks)
@@ -933,11 +934,11 @@ func (b *Bridge) afterPaneClosed(ctx context.Context, tab, pane string, wasFloat
 	vis := b.visiblePanes(l, tab, "")
 	if len(vis) == 0 {
 		fs := b.tabFloats(tab)
-		for i := len(fs) - 1; i >= 0; i-- {
-			if fs[i].Minimized && hasPane(l, fs[i].PaneID) {
-				b.setMinimized(tab, fs[i].LayerID, false)
-				if focused != fs[i].PaneID {
-					_ = b.call(ctx, "pane.focus", map[string]any{"pane_id": fs[i].PaneID}, nil)
+		for _, f := range slices.Backward(fs) {
+			if f.Minimized && hasPane(l, f.PaneID) {
+				b.setMinimized(tab, f.LayerID, false)
+				if focused != f.PaneID {
+					_ = b.call(ctx, "pane.focus", map[string]any{"pane_id": f.PaneID}, nil)
 				}
 				break
 			}

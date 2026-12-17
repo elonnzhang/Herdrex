@@ -297,7 +297,7 @@ func (fs *FakeServer) ExitTerminal(addr string, code int, signal string) {
 	if ft.term.Parent != "" && !ft.noNotify {
 		if p := fs.terms[ft.term.Parent]; p != nil && p.term.State == "live" {
 			parentAddr = p.term.Address
-			notifyMsg = []byte(fmt.Sprintf(`<hc from="%s">exited</hc>`, addr))
+			notifyMsg = fmt.Appendf(nil, `<hc from="%s">exited</hc>`, addr)
 			p.input = append(p.input, notifyMsg...)
 		}
 	}
@@ -1077,8 +1077,7 @@ func (fs *FakeServer) handleExec(raw json.RawMessage, sendOK func(any), sendErr 
 	}
 	timedOut := errors.Is(ctx.Err(), context.DeadlineExceeded)
 	if err != nil && !timedOut {
-		var exitErr *exec.ExitError
-		if !errors.As(err, &exitErr) {
+		if _, ok := errors.AsType[*exec.ExitError](err); !ok {
 			sendErr(-32000, "spawn_failed", err.Error())
 			return
 		}

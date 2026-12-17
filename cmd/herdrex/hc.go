@@ -142,10 +142,8 @@ func hcCommand() *cobra.Command {
 
 func hcTestCommand() *cobra.Command {
 	o := hcOptions{
-		options: options{
-			temp:    true,
-			cleanup: true,
-		},
+		temp:    true,
+		cleanup: true,
 	}
 	cmd := &cobra.Command{
 		Use:   "test",

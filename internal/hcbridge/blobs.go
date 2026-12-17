@@ -129,15 +129,6 @@ func (s *blobStore) put(block, data string) (int, bool) {
 	return id, true
 }
 
-func (s *blobStore) putWithID(id int, block, data string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if id > s.nextID {
-		s.nextID = id
-	}
-	return s.appendLocked(blobEntry{id: id, block: block, data: data})
-}
-
 func (s *blobStore) deleteBlock(block string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -710,12 +701,6 @@ type osc52Parser struct {
 	state  osc52State
 	selLen int
 	buf    []byte
-}
-
-func (p *osc52Parser) reset() {
-	p.state = oscIdle
-	p.selLen = 0
-	p.resetBuf()
 }
 
 func (p *osc52Parser) resetBuf() {

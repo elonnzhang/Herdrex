@@ -5,6 +5,7 @@ import (
 	"log"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/elonnzhang/herdrex/pkg/herdr/jsonapi"
@@ -669,8 +670,8 @@ func hNewSplit(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, erro
 	createdPanes := []string{pane}
 	var createdBlocks []string
 	rollback := func() {
-		for i := len(createdPanes) - 1; i >= 0; i-- {
-			_ = b.call(ctx, "pane.close", map[string]any{"pane_id": createdPanes[i]}, nil)
+		for _, p := range slices.Backward(createdPanes) {
+			_ = b.call(ctx, "pane.close", map[string]any{"pane_id": p}, nil)
 		}
 		b.rollbackBlocks(createdBlocks)
 	}

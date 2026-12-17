@@ -255,8 +255,7 @@ func (s *Server) end(ctx context.Context) error {
 
 // exitErr reports how the exited process ended: nil for status 0.
 func (s *Server) exitErr() error {
-	var exit *exec.ExitError
-	if errors.As(s.err, &exit) {
+	if exit, ok := errors.AsType[*exec.ExitError](s.err); ok {
 		return newError(exit.ExitCode(), s.stderr.String())
 	}
 	return s.err

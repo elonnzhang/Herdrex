@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/elonnzhang/herdrex/pkg/rex"
@@ -151,9 +152,7 @@ func (s *rexSession) split(block string) map[string]any {
 // call is a call with the session in its payload.
 func (s *rexSession) call(ctx context.Context, method string, p map[string]any, out any) error {
 	q := map[string]any{"session_id": s.sid}
-	for k, v := range p {
-		q[k] = v
-	}
+	maps.Copy(q, p)
 	return s.c.Call(ctx, method, q, out)
 }
 

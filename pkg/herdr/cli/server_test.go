@@ -315,7 +315,7 @@ func pgrep(t *testing.T, s string) []int {
 		t.Fatal(err)
 	}
 	var pids []int
-	for _, f := range strings.Fields(string(out)) {
+	for f := range strings.FieldsSeq(string(out)) {
 		if pid, err := strconv.Atoi(f); err == nil && pid != os.Getpid() {
 			pids = append(pids, pid)
 		}

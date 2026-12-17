@@ -32,13 +32,13 @@ func (b *Bridge) sendKey(ctx context.Context, pane string, k P) error {
 		return nil
 	}
 	mods := map[string]bool{}
-	for _, m := range strings.Split(k.str("mods"), "+") {
+	for m := range strings.SplitSeq(k.str("mods"), "+") {
 		mods[m] = true
 	}
 	if mods["super"] {
 		return nil
 	}
-	for _, m := range strings.Split(k.str("consumed_mods"), "+") {
+	for m := range strings.SplitSeq(k.str("consumed_mods"), "+") {
 		if m == "ctrl" || m == "alt" {
 			delete(mods, m)
 		}
@@ -60,10 +60,10 @@ func (b *Bridge) sendKey(ctx context.Context, pane string, k P) error {
 	if base == "" {
 		if cp := int(k.num("unshifted_codepoint")); cp > 0 {
 			base = string(rune(cp))
-		} else if strings.HasPrefix(name, "key_") {
-			base = strings.TrimPrefix(name, "key_")
-		} else if strings.HasPrefix(name, "digit_") {
-			base = strings.TrimPrefix(name, "digit_")
+		} else if after, ok := strings.CutPrefix(name, "key_"); ok {
+			base = after
+		} else if after, ok := strings.CutPrefix(name, "digit_"); ok {
+			base = after
 		}
 	}
 	if base == "" {

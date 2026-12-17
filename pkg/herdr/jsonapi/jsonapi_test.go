@@ -104,18 +104,14 @@ func newFake(t *testing.T, handle func(c *conn)) *fake {
 	var wg sync.WaitGroup
 	t.Cleanup(wg.Wait)
 	t.Cleanup(func() { ln.Close() })
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for {
 			nc, err := ln.Accept()
 			if err != nil {
 				return
 			}
 			f.accepted.Add(1)
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				defer nc.Close()
 				c := &conn{Conn: nc, r: bufio.NewReader(nc)}
 				line, err := c.r.ReadString('\n')
@@ -130,9 +126,9 @@ func newFake(t *testing.T, handle func(c *conn)) *fake {
 				f.reqs = append(f.reqs, c.req)
 				f.mu.Unlock()
 				handle(c)
-			}()
+			})
 		}
-	}()
+	})
 	return f
 }
 

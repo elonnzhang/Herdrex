@@ -318,8 +318,7 @@ func (c *Conn) pump() {
 }
 
 func closeErr(err error) error {
-	var ce websocket.CloseError
-	if errors.As(err, &ce) {
+	if ce, ok := errors.AsType[websocket.CloseError](err); ok {
 		return &CloseError{Code: int(ce.Code), Reason: ce.Reason}
 	}
 	return err

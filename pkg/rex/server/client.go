@@ -303,9 +303,7 @@ func setLabel(ctx context.Context, c *Client, payload json.RawMessage) (any, err
 	}
 	c.mu.Lock()
 	info := map[string]any{}
-	for k, v := range c.info {
-		info[k] = v
-	}
+	maps.Copy(info, c.info)
 	if p.Label != "" {
 		info["label"] = p.Label
 	} else {
