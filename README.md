@@ -1,5 +1,7 @@
 # Herdrex
 
+<img src="web/assets/herdrex.svg" width="64" height="64" alt="Herdrex logo">
+
 Bridge of Herdr and Rex. [中文](README.zh-CN.md)
 
 Herdrex serves a Herdr server as a Rex host. Rex.app and the `rex` CLI connect to it like any other host and see Herdr's workspaces as sessions, its tabs as windows and its panes as blocks. Typing, pasting, mouse and wheel input go to the Herdr pane, and the pane's screen streams back through Herdr's direct terminal protocol.
