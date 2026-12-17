@@ -35,14 +35,18 @@ rex config reload
 
 ## 提供的能力
 
-插件会在 Rex 命令面板的 `herdrex` 分类下注册 4 个自定义动作。所有动作既支持在 Rex.app 命令面板中通过交互式列表/输入框操作，也支持通过 `rex do` 传参调用并返回 JSON。
+插件会在 Rex 命令面板的 `herdrex` 分类下注册 8 个自定义动作，默认使用简短的 `hix:`（*Herdr in Rex*）标题前缀（命令面板支持输入 `hix`、`hx`、`hrx` 或 `herdrex` 快捷搜索）。所有动作既支持在 Rex.app 命令面板中通过交互式列表/输入框操作，也支持通过 `rex do` 传参调用并返回 JSON。
 
 | 动作名（`name`） | 命令面板标题 | 作用 |
 | --- | --- | --- |
-| `herdrex_start` | `herdrex: Serve Herdr in Rex…` | 为本机或 SSH 上的 Herdr / `herdr-core`（`hc`）启动桥接，自动复用已存在的匹配桥接，随后提示打开 Rex.app 的 **Add Remote Host** 对话框。 |
-| `herdrex_list` | `herdrex: Running Bridges` | 列出本机正在运行的所有桥接，可直接打开对应 TUI、添加为远端 Host、停止桥接或启动新的桥接。 |
-| `herdrex_stop` | `herdrex: Stop a Bridge…` | 停止指定的单个桥接或全部桥接；由桥接临时启动的 Herdr / `hc` 会一并停止并清理。 |
-| `herdrex_herdr_tui` | `herdrex: Open Herdr TUI in a Floating Pane` | 在居中浮动层中打开对应桥接（或本机默认 Herdr）的 `herdr` / `hc` TUI，并自动复用同一目标已打开的浮动 pane。 |
+| `herdrex_start` | `hix: Serve Herdr in Rex…` | 为本机或 SSH 上的 Herdr / `herdr-core`（`hc`）启动桥接，自动复用已存在的匹配桥接，随后提示打开 Rex.app 的 **Add Remote Host** 对话框。 |
+| `herdrex_list` | `hix: Running Bridges` | 列出本机正在运行的所有桥接，可直接打开对应 TUI、调用 `hc` 终端快捷操作（`hc ls` / `hc ls --all` / `hc rm` / `hc prune`）、添加为远端 Host、停止桥接或启动新的桥接。 |
+| `herdrex_stop` | `hix: Stop a Bridge…` | 停止指定的单个桥接或全部桥接；由桥接临时启动的 Herdr / `hc` 会一并停止并清理。 |
+| `herdrex_herdr_tui` | `hix: Open Herdr TUI in a Floating Pane` | 在居中浮动层中打开对应桥接（或本机默认 Herdr）的 `herdr` / `hc` TUI，并自动复用同一目标已打开的浮动 pane。 |
+| `herdrex_hc_ls` | `hix: hc ls` | 列出运行中 `herdrex hc` 桥接上的活跃终端（传入 `all=true` 可包含已退出终端）。 |
+| `herdrex_hc_ls_all` | `hix: hc ls --all` | 列出运行中 `herdrex hc` 桥接上的全部终端（含已退出），并可直接删除单个或全部已退出终端。 |
+| `herdrex_hc_rm` | `hix: hc rm…` | 删除运行中 `herdrex hc` 桥接上指定的已退出终端（或一键清理全部已退出终端）。 |
+| `herdrex_hc_prune` | `hix: hc prune` | 一次性删除运行中 `herdrex hc` 桥接上所有已退出（finished）终端。 |
 
 ### `herdrex_start` — 启动 Herdr / `hc` 桥接
 
@@ -69,6 +73,7 @@ rex config reload
 - 调用 `herdrex ls --json` 列出本机所有桥接的地址、目标来源（socket 路径、`hc`、临时实例或 SSH 主机）和 PID。
 - 选中任意桥接后，可直接选择：
   - 在浮动 pane 中打开它的 Herdr 或 `hc` TUI（`herdrex_herdr_tui`）；
+  - 对于 `hc` 桥接，运行终端快捷操作（`hc ls`、`hc ls --all`、`hc rm…`、`hc prune`）；
   - 打开 Rex.app 的 Add Remote Host 对话框（`client.host.add`）；
   - 停止该桥接（`herdrex_stop`）。
 - 当前没有任何运行中的桥接时，会直接提供快捷入口调用 **Serve Herdr in Rex…**（`herdrex_start`）。
@@ -99,6 +104,27 @@ rex config reload
   ```
   返回 `{ "layer_id": "...", "herdr_socket": "...", "reused": true }`（仅在复用已有浮动层时包含 `reused`）。
 
+### `herdrex_hc_ls` / `herdrex_hc_ls_all` / `herdrex_hc_rm` / `herdrex_hc_prune` — `hc` 终端快捷动作
+
+- 底层调用 `herdrex rex hc ls [--all]`、`herdrex rex hc focus <terminal>`、`herdrex rex hc rm <terminal>...` 与 `herdrex rex hc prune`。
+- 要求本机已有正在运行的 `herdrex hc` 桥接；若未启动会直接报错并提示先启动 `herdrex hc`。存在多个 `hc` 桥接且未指定 `pid` 时会弹窗选择。
+- 在 Rex.app 命令面板（或 **Running Bridges** 选中 `hc` 桥接的菜单）中触发 `herdrex_hc_ls` / `herdrex_hc_ls_all` 时，会在交互列表中展示终端状态：选中活跃终端按回车会自动聚焦对应窗格并跳转到 Rex.app 中相应的 Session 和 Tab；已退出终端支持快捷展开、单个删除或 `hc prune` 批量清理。
+- **CLI 用法**：
+  ```sh
+  rex do herdrex_hc_ls --json
+  rex do herdrex_hc_ls all=true --json
+  rex do herdrex_hc_ls_all --json
+  rex do herdrex_hc_rm terminal=t7 --json
+  rex do herdrex_hc_prune --json
+  ```
+  对应的 CLI 辅助子命令也可以直接运行：
+  ```sh
+  herdrex rex hc ls [--all] [--label K=V] [--pid PID] [--json]
+  herdrex rex hc focus [--client-label LABEL] [--pid PID] [--json] -- TERMINAL
+  herdrex rex hc rm [--pid PID] [--json] -- TERMINAL...
+  herdrex rex hc prune [--pid PID] [--json]
+  ```
+
 ## 配置项
 
 `setup(opts)` 无参即可运行，除非显式传入 `key`，否则不会占用任何快捷键：
@@ -108,6 +134,7 @@ require("plugins.herdrex").setup({
   bin = "herdrex",
   herdr = "herdr",
   hc = "hc",
+  prefix = "hix",
   path = nil,
   key = nil,
 })
@@ -118,6 +145,7 @@ require("plugins.herdrex").setup({
 | `bin` | `"herdrex"` | `herdrex` 可执行文件路径或命令名（`herdrex rex install` 会自动写入解析后的绝对路径）。 |
 | `herdr` | `"herdr"` | 打开 Herdr 浮动 TUI 时使用的 `herdr` 命令或路径。 |
 | `hc` | `"hc"` | 打开 `hc` 桥接浮动 TUI 时使用的 `hc`（`herdr-core`）命令或路径。 |
+| `prefix` | `"hix"` | 命令面板动作的标题前缀（也可通过 `herdrex rex install --prefix PREFIX` 设置；传 `""` 或 `false` 则省略前缀）。所有动作同时支持用 `hix`、`hx`、`hrx`、`herdrex` 快捷搜索。 |
 | `path` | 前置 `~/.local/bin`、`~/go/bin`、`~/.cargo/bin`、`/opt/homebrew/bin`、`/usr/local/bin`、Rex.app Server 目录 + `PATH` | 调用 `herdrex` 及查找 `herdr` / `hc` 时使用的 `PATH`。 |
 | `key` | `nil`（不绑定） | 可选快捷键，传入后绑定到 `herdrex_list`（例如 `"alt+cmd+h"`）。 |
 
@@ -135,6 +163,10 @@ require("plugins.herdrex").setup({
   - `herdrex hc --daemon --port PORT [--new]`
   - `herdrex ssh HOST`（通过 `sh -c` 后台分离启动）
   - `herdrex stop --wait 10s [PID | --all]`
+  - `herdrex rex hc --pid PID ls --json [--all]`
+  - `herdrex rex hc --pid PID focus --json [--client-label LABEL] -- TERMINAL`
+  - `herdrex rex hc --pid PID rm --json -- TERMINAL`
+  - `herdrex rex hc --pid PID prune --json`
   - `sh -c 'command -v "$1"'` 解析 `herdr` / `hc` 路径，并在 Rex 浮动 pane 中启动 `herdr` 或 `hc`
 - **读取的环境变量与文件**：
   - `HOME`、`PATH`、`TMPDIR`、`XDG_CONFIG_HOME`、`XDG_STATE_HOME`、`XDG_RUNTIME_DIR`、`HERDR_SOCKET_PATH`、`HERDR_SESSION`、`HC_SOCKET`、`HC_SESSION`

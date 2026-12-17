@@ -301,7 +301,54 @@ func normalizeLANArgs(args []string) []string {
 	if len(args) > 0 && args[0] == "ssh" {
 		return slices.Clone(args) // its own parser calls rewriteLAN
 	}
+	if len(args) >= 2 && args[0] == "rex" && args[1] == "hc" {
+		args = rewriteRexHCArgs(args)
+	}
 	return rewriteLAN(args)
+}
+
+// rewriteRexHCArgs normalizes single-dash -all and -all=<v> to --all / --all=<v>
+// for `herdrex rex hc ls` before "--", while leaving other subcommands and flag
+// value tokens untouched.
+func rewriteRexHCArgs(args []string) []string {
+	out := slices.Clone(args)
+	subcmd := ""
+	for i := 2; i < len(out); i++ {
+		arg := out[i]
+		if arg == "--" {
+			break
+		}
+		if rexHCFlagTakesValue(arg) {
+			i++
+			continue
+		}
+		if arg != "-" && strings.HasPrefix(arg, "-") {
+			continue
+		}
+		subcmd = arg
+		break
+	}
+	if subcmd != "ls" {
+		return out
+	}
+	for i := 2; i < len(out); i++ {
+		arg := out[i]
+		if arg == "--" {
+			break
+		}
+		if rexHCFlagTakesValue(arg) {
+			i++
+			continue
+		}
+		if arg == "-all" || strings.HasPrefix(arg, "-all=") {
+			out[i] = "-" + arg
+		}
+	}
+	return out
+}
+
+func rexHCFlagTakesValue(arg string) bool {
+	return arg == "--pid" || arg == "--label" || arg == "--client-label"
 }
 
 // rewriteLAN gives every --lan its value as --lan=VALUE: the selector that

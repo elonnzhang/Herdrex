@@ -284,7 +284,7 @@ func (fs *FakeServer) ExitTerminal(addr string, code int, signal string) {
 	}
 	ft.term.State = "finished"
 	if signal != "" {
-		ft.term.Signal = signal
+		ft.term.Signal = SignalString(signal)
 	} else {
 		c := code
 		ft.term.ExitCode = &c
@@ -418,7 +418,7 @@ func (fs *FakeServer) serveConn(nc net.Conn) {
 		Result: mustJSON(HelloResult{
 			Generation: 1,
 			Core:       CoreInfo{ID: fs.coreID, Name: "fake-core", Version: "0.1.23"},
-			Methods:    []string{"terminal.list", "terminal.get", "terminal.run", "terminal.kill", "terminal.label", "terminal.read", "terminal.attach", "terminal.put", "machine.list", "machine.exec", "events.subscribe", "doc.get", "doc.set"},
+			Methods:    []string{"terminal.list", "terminal.get", "terminal.run", "terminal.kill", "terminal.rm", "terminal.label", "terminal.read", "terminal.attach", "terminal.put", "machine.list", "machine.exec", "events.subscribe", "doc.get", "doc.set"},
 			Features:   []string{"attach", "events", "status", "resize_notifications", "automatic_input", "put_chunks"},
 		}),
 	})
@@ -568,13 +568,28 @@ func (fs *FakeServer) handleRPC(fc *fakeConn, payload []byte) {
 		var p ListParams
 		_ = json.Unmarshal(req.Params, &p)
 		fs.mu.Lock()
-		var terms []Terminal
+		terms := []Terminal{}
+		hiddenFinished := 0
 		for _, addr := range fs.order {
 			ft := fs.terms[addr]
 			if ft == nil {
 				continue
 			}
+			matched := true
+			for k, v := range p.Labels {
+				got, ok := ft.term.Labels[k]
+				if !ok || got != v {
+					matched = false
+					break
+				}
+			}
+			if !matched {
+				continue
+			}
 			if !p.All && ft.term.State != "live" {
+				if ft.term.State == "finished" {
+					hiddenFinished++
+				}
 				continue
 			}
 			t := ft.term
@@ -583,7 +598,7 @@ func (fs *FakeServer) handleRPC(fc *fakeConn, payload []byte) {
 		}
 		machines := fs.machinesLocked()
 		fs.mu.Unlock()
-		sendOK(ListResult{Terminals: terms, Machines: machines})
+		sendOK(ListResult{Terminals: terms, HiddenFinished: hiddenFinished, Machines: machines})
 
 	case "machine.list":
 		fs.mu.Lock()
@@ -719,6 +734,59 @@ func (fs *FakeServer) handleRPC(fc *fakeConn, payload []byte) {
 		}
 		fs.ExitTerminal(p.Terminal, 0, "SIGTERM")
 		sendOK(map[string]any{"stopped": true})
+
+	case "terminal.rm":
+		var p struct {
+			Terminal string `json:"terminal"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			sendErr(-32602, "invalid_params", err.Error())
+			return
+		}
+		if strings.TrimSpace(p.Terminal) == "" {
+			sendErr(-32602, "invalid_params", "terminal is required")
+			return
+		}
+		fs.mu.Lock()
+		addr := p.Terminal
+		ft := fs.terms[addr]
+		if ft == nil {
+			var matches []string
+			for _, candidate := range fs.order {
+				cft := fs.terms[candidate]
+				if cft == nil || cft.term.Name == "" {
+					continue
+				}
+				m := cft.term.MachineName()
+				if (m == "" && cft.term.Name == p.Terminal) || (m != "" && m+"/"+cft.term.Name == p.Terminal) {
+					matches = append(matches, candidate)
+				}
+			}
+			if len(matches) > 1 {
+				fs.mu.Unlock()
+				sendErr(-32000, "ambiguous", "ambiguous terminal name: "+p.Terminal)
+				return
+			}
+			if len(matches) == 1 {
+				addr = matches[0]
+				ft = fs.terms[addr]
+			}
+		}
+		if ft == nil {
+			fs.mu.Unlock()
+			sendErr(-32003, "not_found", "terminal not found: "+p.Terminal)
+			return
+		}
+		if ft.term.State != "finished" {
+			fs.mu.Unlock()
+			sendErr(-32000, "running", addr+" is still running")
+			return
+		}
+		delete(fs.terms, addr)
+		fs.order = slices.DeleteFunc(fs.order, func(s string) bool { return s == addr })
+		fs.mu.Unlock()
+		fs.emitEvent("terminal.removed", addr)
+		sendOK(RemoveResult{Removed: addr})
 
 	case "terminal.label":
 		var p struct {

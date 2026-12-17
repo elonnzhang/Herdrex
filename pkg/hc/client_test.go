@@ -524,3 +524,148 @@ func TestClientMachineExec(t *testing.T) {
 		t.Fatalf("big exec: truncated=%v len=%d, want true and %d", resBig.Truncated, len(resBig.Stdout), maxFakeExecStdout)
 	}
 }
+
+func TestSignalStringUnmarshal(t *testing.T) {
+	for _, tc := range []struct {
+		raw     string
+		initial SignalString
+		want    SignalString
+	}{
+		{`{"signal":15}`, "", "15"},
+		{`{"signal":"SIGTERM"}`, "", "SIGTERM"},
+		{`{"signal":null}`, "SIGTERM", ""},
+		{`{"signal":""}`, "SIGTERM", ""},
+		{`{"signal":0}`, "SIGTERM", ""},
+		{`{}`, "", ""},
+	} {
+		term := Terminal{Signal: tc.initial}
+		if err := json.Unmarshal([]byte(tc.raw), &term); err != nil {
+			t.Fatalf("unmarshal %s: %v", tc.raw, err)
+		}
+		if term.Signal != tc.want {
+			t.Errorf("unmarshal %s (initial=%q): signal = %q, want %q", tc.raw, tc.initial, term.Signal, tc.want)
+		}
+	}
+
+	for _, raw := range []string{
+		`{"signal":-1}`,
+		`{"signal":3000000000}`,
+		`{"signal":1.5}`,
+		`{"signal":true}`,
+		`{"signal":{}}`,
+	} {
+		var term Terminal
+		if err := json.Unmarshal([]byte(raw), &term); err == nil {
+			t.Errorf("unmarshal %s: expected error, got signal=%q", raw, term.Signal)
+		}
+	}
+}
+
+func TestClientListFilterHiddenFinishedAndRemove(t *testing.T) {
+	fs, err := NewFakeServer(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fs.Close()
+
+	liveAddr := fs.AddTerminal(Terminal{Name: "live-one", CWD: "/tmp/a", Labels: Labels{"env": "dev"}})
+	done1 := fs.AddTerminal(Terminal{Name: "done-one", CWD: "/tmp/b", Labels: Labels{"env": "dev"}})
+	done2 := fs.AddTerminal(Terminal{Name: "done-two", CWD: "/tmp/c", Labels: Labels{"env": "prod"}})
+	fs.ExitTerminal(done1, 0, "")
+	fs.ExitTerminal(done2, 0, "SIGTERM")
+
+	c := NewSocketClient(fs.Socket())
+	defer c.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Live list reports hidden_finished.
+	liveRes, err := c.List(ctx, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(liveRes.Terminals) != 1 || liveRes.Terminals[0].Address != liveAddr || liveRes.HiddenFinished != 2 {
+		t.Fatalf("List(false) = %+v, want 1 live (%s) and 2 hidden_finished", liveRes, liveAddr)
+	}
+
+	// Label filter with All:false reports hidden_finished matching the label filter.
+	devLive, err := c.ListWithParams(ctx, ListParams{All: false, Labels: map[string]string{"env": "dev"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(devLive.Terminals) != 1 || devLive.Terminals[0].Address != liveAddr || devLive.HiddenFinished != 1 {
+		t.Fatalf("ListWithParams(dev, all=false) = %+v, want 1 live (%s) and 1 hidden_finished", devLive, liveAddr)
+	}
+
+	// Label filter with All:true.
+	devAll, err := c.ListWithParams(ctx, ListParams{All: true, Labels: map[string]string{"env": "dev"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(devAll.Terminals) != 2 {
+		t.Fatalf("ListWithParams(dev, all) = %d terminals, want 2", len(devAll.Terminals))
+	}
+
+	// Add two finished terminals with duplicate name and no "env" label.
+	dup1 := fs.AddTerminal(Terminal{Name: "dup", CWD: "/tmp/d1"})
+	dup2 := fs.AddTerminal(Terminal{Name: "dup", CWD: "/tmp/d2"})
+	fs.ExitTerminal(dup1, 0, "")
+	fs.ExitTerminal(dup2, 0, "")
+
+	// Empty label value filter must not match missing keys and returns non-nil empty slice.
+	emptyVal, err := c.ListWithParams(ctx, ListParams{All: true, Labels: map[string]string{"env": ""}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if emptyVal.Terminals == nil || len(emptyVal.Terminals) != 0 {
+		t.Fatalf("ListWithParams(env='', all) = %#v, want non-nil empty slice", emptyVal.Terminals)
+	}
+
+	// Removing a live terminal fails with kind=running.
+	var re *RPCError
+	if _, err := c.Remove(ctx, liveAddr); !errors.As(err, &re) || re.Kind != "running" {
+		t.Fatalf("Remove live = %v, want RPCError kind=running", err)
+	}
+
+	// Removing an empty target fails with kind=invalid_params.
+	if _, err := c.Remove(ctx, ""); !errors.As(err, &re) || re.Kind != "invalid_params" {
+		t.Fatalf("Remove empty = %v, want RPCError kind=invalid_params", err)
+	}
+	if _, err := c.Remove(ctx, "   "); !errors.As(err, &re) || re.Kind != "invalid_params" {
+		t.Fatalf("Remove whitespace = %v, want RPCError kind=invalid_params", err)
+	}
+
+	// Removing a duplicate finished name fails with kind=ambiguous.
+	if _, err := c.Remove(ctx, "dup"); !errors.As(err, &re) || re.Kind != "ambiguous" {
+		t.Fatalf("Remove duplicate name = %v, want RPCError kind=ambiguous", err)
+	}
+
+	// Removing an unknown terminal fails with kind=not_found.
+	if _, err := c.Remove(ctx, "t999"); !errors.As(err, &re) || !IsNotFound(err) {
+		t.Fatalf("Remove missing = %v, want not_found", err)
+	}
+
+	// Remove finished terminals by address and by unique name.
+	removed, err := c.Remove(ctx, done1)
+	if err != nil || removed != done1 {
+		t.Fatalf("Remove(%s) = (%q, %v), want (%q, nil)", done1, removed, err, done1)
+	}
+	removed2, err := c.Remove(ctx, "done-two")
+	if err != nil || removed2 != done2 {
+		t.Fatalf("Remove(done-two) = (%q, %v), want (%q, nil)", removed2, err, done2)
+	}
+	for _, dup := range []string{dup1, dup2} {
+		if got, err := c.Remove(ctx, dup); err != nil || got != dup {
+			t.Fatalf("Remove(%s) = (%q, %v), want (%q, nil)", dup, got, err, dup)
+		}
+	}
+
+	after, err := c.List(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after.Terminals) != 1 || after.Terminals[0].Address != liveAddr {
+		t.Fatalf("after removes = %+v, want only %s", after.Terminals, liveAddr)
+	}
+}

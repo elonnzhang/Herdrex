@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,15 +24,23 @@ const (
 )
 
 // pluginBlock is the part of init.lua that loads the plugin at path with
-// herdrex at bin.
-func pluginBlock(path, bin, key string) string {
+// herdrex at bin. Including a hash of the embedded plugin source ensures
+// init.lua's SHA-256 changes whenever plugin/init.lua changes, so Rex.app
+// refreshes its cached keymap on `rex config reload` even though `dofile` is
+// not tracked by Rex's module hasher.
+func pluginBlock(path, bin, key, prefix string, hasPrefix bool) string {
 	setup := fmt.Sprintf("{ bin = %s", luaString(bin))
 	if key != "" {
 		setup += fmt.Sprintf(", key = %s", luaString(key))
 	}
+	if hasPrefix || prefix != "" {
+		setup += fmt.Sprintf(", prefix = %s", luaString(prefix))
+	}
 	setup += " }"
+	sum := sha256.Sum256(herdrexplugin.Rex)
 	return pluginBegin + "\n" +
 		"-- Managed by `herdrex rex install`; `herdrex rex uninstall` removes it.\n" +
+		fmt.Sprintf("-- plugin: %x\n", sum[:8]) +
 		fmt.Sprintf("dofile(%s).setup(%s)\n", luaString(path), setup) +
 		pluginEnd + "\n"
 }
@@ -76,14 +85,26 @@ func withBlock(config, block string) (string, error) {
 		}
 		return config + block, nil
 	}
-	rest := config[start:]
-	end := strings.Index(rest, pluginEnd)
+	marker := "\n" + pluginEnd
+	searchFrom := start + len(pluginBegin)
+	end := -1
+	for searchFrom < len(config) {
+		idx := strings.Index(config[searchFrom:], marker)
+		if idx < 0 {
+			break
+		}
+		after := searchFrom + idx + len(marker)
+		if after == len(config) || config[after] == '\n' {
+			end = after
+			if end < len(config) && config[end] == '\n' {
+				end++
+			}
+			break
+		}
+		searchFrom = searchFrom + idx + 1
+	}
 	if end < 0 {
 		return "", fmt.Errorf("init.lua has %q without %q; fix it by hand", pluginBegin, pluginEnd)
-	}
-	end += start + len(pluginEnd)
-	if end < len(config) && config[end] == '\n' {
-		end++
 	}
 	out := config[:start] + block + config[end:]
 	if block == "" { // leave no blank line where the block was
@@ -226,18 +247,24 @@ func reloadRex(ctx context.Context, cmd *cobra.Command, file string) {
 func rexCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "rex",
-		Short: "Install or remove the herdrex plugin for Rex",
-		Long: `rex installs the herdrex plugin into Rex's config. It adds these actions to Rex's command palette, in the herdrex category:
+		Short: "Install or remove the Rex plugin, or run hc helper commands for Rex",
+		Long: `rex installs the herdrex plugin into Rex's config and provides helper subcommands (such as ` + "`herdrex rex hc`" + `) used by the plugin and CLI.
 
-  herdrex: Serve Herdr in Rex…           start a bridge for this Mac's Herdr, a new Herdr, or one over SSH
-  herdrex: Running Bridges               list the bridges on this Mac; add, stop or open one
-  herdrex: Stop a Bridge…                stop one or all of them
-  herdrex: Open Herdr TUI in a Floating Pane
-                                         Herdr's own TUI, attached to a bridge's Herdr, in a session on this Mac
+Installing the plugin adds these actions to Rex's command palette, in the herdrex category (searchable by hix, hx, hrx, or herdrex):
 
-The actions run herdrex ls, herdrex stop and herdrex --daemon on this Mac.`,
+  hix: Serve Herdr in Rex…           start a bridge for this Mac's Herdr, a new Herdr, hc, or one over SSH
+  hix: Running Bridges               list the bridges on this Mac; add, stop or open one
+  hix: Stop a Bridge…                stop one or all of them
+  hix: Open Herdr TUI in a Floating Pane
+                                     Herdr's or hc's own TUI, attached to a bridge, in a session on this Mac
+  hix: hc ls                         list live terminals on a running herdrex hc bridge
+  hix: hc ls --all                   list live and finished terminals on a running herdrex hc bridge
+  hix: hc rm…                        remove a finished terminal on a running herdrex hc bridge
+  hix: hc prune                      remove all finished terminals on a running herdrex hc bridge
+
+The actions run herdrex ls, herdrex stop, herdrex --daemon and herdrex rex hc on this Mac.`,
 	}
-	var config, key string
+	var config, key, prefix string
 	var noReload bool
 	install := &cobra.Command{
 		Use:          "install",
@@ -263,7 +290,7 @@ The actions run herdrex ls, herdrex stop and herdrex --daemon on this Mac.`,
 			if err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
-			next, err := withBlock(string(current), pluginBlock(plugin, bin, key))
+			next, err := withBlock(string(current), pluginBlock(plugin, bin, key, prefix, cmd.Flags().Changed("prefix")))
 			if err != nil {
 				return err
 			}
@@ -284,6 +311,7 @@ The actions run herdrex ls, herdrex stop and herdrex --daemon on this Mac.`,
 	}
 	install.Flags().StringVar(&config, "config", "", "the init.lua to change (default: the one the Rex server reads)")
 	install.Flags().StringVar(&key, "key", "", "a key for the Running Bridges action, such as alt+cmd+h")
+	install.Flags().StringVar(&prefix, "prefix", "", `title prefix for command palette actions (default "hix")`)
 	install.Flags().BoolVar(&noReload, "no-reload", false, "do not run rex config reload")
 	uninstall := &cobra.Command{
 		Use:          "uninstall",
@@ -328,6 +356,6 @@ The actions run herdrex ls, herdrex stop and herdrex --daemon on this Mac.`,
 	}
 	uninstall.Flags().StringVar(&config, "config", "", "the init.lua to change (default: the one the Rex server reads)")
 	uninstall.Flags().BoolVar(&noReload, "no-reload", false, "do not run rex config reload")
-	cmd.AddCommand(install, uninstall)
+	cmd.AddCommand(install, uninstall, rexHCCommand())
 	return cmd
 }

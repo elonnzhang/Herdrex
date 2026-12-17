@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -112,6 +113,37 @@ func (w *StatusWord) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// SignalString unmarshals a terminal's signal field whether encoded as a JSON
+// integer (real herdr-core schema: int32 | null), a JSON string (e.g. "SIGTERM"),
+// or null.
+type SignalString string
+
+func (s *SignalString) UnmarshalJSON(data []byte) error {
+	raw := strings.TrimSpace(string(data))
+	if raw == "" || raw == "null" {
+		*s = ""
+		return nil
+	}
+	if strings.HasPrefix(raw, `"`) {
+		var str string
+		if err := json.Unmarshal(data, &str); err != nil {
+			return err
+		}
+		*s = SignalString(str)
+		return nil
+	}
+	var num int32
+	if err := json.Unmarshal(data, &num); err != nil || num < 0 {
+		return fmt.Errorf("hc: invalid signal JSON: %s", raw)
+	}
+	if num == 0 {
+		*s = ""
+		return nil
+	}
+	*s = SignalString(strconv.Itoa(int(num)))
+	return nil
+}
+
 // Foreground describes the terminal's current foreground process group leader.
 type Foreground struct {
 	PID  int    `json:"pid"`
@@ -140,9 +172,11 @@ type Terminal struct {
 	Cols       uint16      `json:"cols,omitempty"`
 	Rows       uint16      `json:"rows,omitempty"`
 	Keep       bool        `json:"keep,omitempty"`
-	ExitCode   *int        `json:"exit_code,omitempty"`
-	Signal     string      `json:"signal,omitempty"`
-	FinishedMS *int64      `json:"finished_ms,omitempty"`
+	ExitCode   *int         `json:"exit_code,omitempty"`
+	Signal     SignalString `json:"signal,omitempty"`
+	Reason     string       `json:"reason,omitempty"`
+	CreatedMS  int64        `json:"created_ms,omitempty"`
+	FinishedMS *int64       `json:"finished_ms,omitempty"`
 }
 
 // CanonicalAddress returns t.Address if set, otherwise host/id or id.
@@ -202,8 +236,14 @@ type ListParams struct {
 
 // ListResult is returned by terminal.list.
 type ListResult struct {
-	Terminals []Terminal `json:"terminals"`
-	Machines  []Machine  `json:"machines,omitempty"`
+	Terminals      []Terminal `json:"terminals"`
+	HiddenFinished int        `json:"hidden_finished"`
+	Machines       []Machine  `json:"machines,omitempty"`
+}
+
+// RemoveResult is returned by terminal.rm.
+type RemoveResult struct {
+	Removed string `json:"removed"`
 }
 
 // MachinesResult is returned by machine.list.

@@ -42,9 +42,9 @@ local function fail(msg)
   error(msg, 0)
 end
 
--- trim drops the trailing newline of command output.
+-- trim strips leading and trailing whitespace.
 local function trim(s)
-  return (tostring(s or ""):gsub("%s+$", ""))
+  return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
 -- tail is the last n lines of s.
@@ -187,6 +187,19 @@ function M.setup(opts)
   local bin = opts.bin or "herdrex"
   local herdr = opts.herdr or "herdr"
   local hc_bin = opts.hc or "hc"
+  local prefix = opts.prefix
+  if prefix == nil then
+    prefix = "hix"
+  elseif prefix == false then
+    prefix = ""
+  elseif type(prefix) ~= "string" then
+    fail("herdrex: opts.prefix must be a string or false")
+  end
+  local function action_title(text)
+    if prefix == "" then return text end
+    return prefix .. ": " .. text
+  end
+  local KW = "hix hx hrx herdrex "
   local env = { PATH = opts.path or default_path() }
 
   -- herdrex runs bin with args and returns its result, or fails the action
@@ -491,6 +504,284 @@ function M.setup(opts)
     return { layer_id = r.layer_id, herdr_socket = socket }
   end
 
+  local function pick_hc_bridge(args, title)
+    local all_list = bridges()
+    local list = {}
+    for _, b in ipairs(all_list) do
+      if b.backend == "hc" then list[#list + 1] = b end
+    end
+    if args and args.pid then
+      for _, b in ipairs(list) do
+        if b.pid == args.pid then return b end
+      end
+      for _, b in ipairs(all_list) do
+        if b.pid == args.pid then
+          fail("herdrex: bridge pid " .. args.pid .. " is not a herdrex hc bridge")
+        end
+      end
+      fail("herdrex: no herdrex hc bridge runs as pid " .. args.pid .. "; start one first with `herdrex hc`")
+    end
+    if #list == 0 then
+      fail("herdrex: no herdrex hc bridge is running; start one first with `herdrex hc`")
+    end
+    return pick_bridge(list, title)
+  end
+
+  local function run_hc_json(pid, subcmd, flags, posargs, timeout)
+    local argv = { "rex", "hc", "--pid", tostring(pid), subcmd, "--json" }
+    if flags then
+      for _, f in ipairs(flags) do argv[#argv + 1] = f end
+    end
+    if posargs and #posargs > 0 then
+      argv[#argv + 1] = "--"
+      for _, a in ipairs(posargs) do argv[#argv + 1] = a end
+    end
+    local r = herdrex(argv, timeout or 20)
+    if not r.ok then
+      local msg = trim(r.stderr)
+      if msg == "" then msg = trim(r.stdout) end
+      if msg == "" then
+        msg = "command failed" .. (r.code and (" (exit " .. tostring(r.code) .. ")") or "")
+      end
+      fail("herdrex rex hc: " .. msg)
+    end
+    local res, err = rex.json.decode(r.stdout)
+    if type(res) ~= "table" then fail("herdrex rex hc: " .. tostring(err)) end
+    return res
+  end
+
+  local function hc_term_cmd(t)
+    if type(t.foreground) == "table" and type(t.foreground.name) == "string" and t.foreground.name ~= "" then
+      return t.foreground.name
+    end
+    if type(t.template) == "string" and t.template ~= "" then
+      return t.template
+    end
+    if type(t.argv) == "table" and type(t.argv[1]) == "string" and t.argv[1] ~= "" then
+      return (t.argv[1]:gsub("^.*/", ""))
+    end
+    if type(t.title) == "string" and t.title ~= "" then
+      return t.title
+    end
+    return ""
+  end
+
+  local function hc_term_detail(t)
+    if t.state == "finished" then
+      if type(t.exit_code) == "number" then
+        return "exited " .. tostring(t.exit_code)
+      end
+      if type(t.signal) == "string" and t.signal ~= "" then
+        return "sig " .. t.signal
+      end
+      if type(t.reason) == "string" and t.reason ~= "" then
+        return t.reason
+      end
+      return "finished"
+    end
+    if type(t.status) == "string" and t.status ~= "" then
+      return t.status
+    end
+    return "live"
+  end
+
+  local function hc_term_item(t)
+    local addr = tostring(t.address or t.id or "?")
+    local title = addr
+    if type(t.name) == "string" and t.name ~= "" then
+      title = title .. " · " .. t.name
+    end
+    local cmd = hc_term_cmd(t)
+    if cmd ~= "" and cmd ~= t.name then
+      title = title .. " (" .. cmd .. ")"
+    end
+    local sub = ""
+    if type(t.cwd) == "string" and t.cwd ~= "" then
+      sub = short(t.cwd)
+    end
+    return {
+      id = addr,
+      title = title,
+      subtitle = sub,
+      detail = hc_term_detail(t),
+      icon = (t.state == "finished") and "gear" or "terminal",
+    }
+  end
+
+  local function hc_prune(ctx, args, mode)
+    local b = pick_hc_bridge(args, "Prune finished terminals on which hc bridge?")
+    if b == nil then return nil end
+    local should_prompt = (mode == "prompt")
+      or (mode ~= "confirmed" and ctx ~= nil and (ctx.origin == "key" or ctx.origin == "palette"))
+    if should_prompt then
+      local ls_res = run_hc_json(b.pid, "ls", { "--all" }, nil, 20)
+      local finished = 0
+      for _, t in ipairs(ls_res.terminals or {}) do
+        if t.state == "finished" then finished = finished + 1 end
+      end
+      if finished == 0 then fail("herdrex: no finished hc terminals to prune") end
+      local choice, why = rex.ui.pick({
+        title = "Prune " .. tostring(finished) .. " finished terminal" .. (finished == 1 and "" or "s") .. "?",
+        items = {
+          {
+            id = "prune",
+            title = "Remove all finished terminals (hc prune)",
+            subtitle = tostring(finished) .. " finished · " .. what(b),
+            icon = "gear",
+          },
+          { id = "cancel", title = "Cancel", icon = "star" },
+        },
+      })
+      if choice == nil then
+        if why == "cancelled" then return nil end
+        fail("herdrex: no answer (" .. tostring(why) .. ")")
+      end
+      if choice ~= "prune" then return nil end
+    end
+    local res = run_hc_json(b.pid, "prune", nil, nil, 25)
+    return { pid = b.pid, removed = res.removed or {}, count = res.count or 0 }
+  end
+
+  local function hc_rm(ctx, args)
+    args = args or {}
+    local b = pick_hc_bridge(args, "Remove finished terminal on which hc bridge?")
+    if b == nil then return nil end
+    local target = (type(args.terminal) == "string") and trim(args.terminal) or ""
+    if target == "" then
+      local ls_res = run_hc_json(b.pid, "ls", { "--all" }, nil, 20)
+      local finished = {}
+      for _, t in ipairs(ls_res.terminals or {}) do
+        if t.state == "finished" then finished[#finished + 1] = t end
+      end
+      if #finished == 0 then fail("herdrex: no finished hc terminals to remove") end
+      local items = {}
+      for _, t in ipairs(finished) do items[#items + 1] = hc_term_item(t) end
+      if #finished > 1 then
+        items[#items + 1] = {
+          id = ":all",
+          title = "All finished terminals (hc prune)",
+          subtitle = tostring(#finished) .. " finished",
+          icon = "gear",
+        }
+      end
+      local id, why = rex.ui.pick({ title = "Remove which finished terminal?", items = items })
+      if id == nil then
+        if why == "cancelled" then return nil end
+        fail("herdrex: no answer (" .. tostring(why) .. ")")
+      end
+      if id == ":all" then
+        return hc_prune(ctx, { pid = b.pid }, "confirmed")
+      end
+      target = id
+    end
+    local res = run_hc_json(b.pid, "rm", nil, { target }, 20)
+    return { pid = b.pid, removed = res.removed or {} }
+  end
+
+  local function hc_ls(ctx, args, interactive)
+    args = args or {}
+    local include_all = (args.all == true)
+    local b = pick_hc_bridge(args, include_all and "List all terminals on which hc bridge?" or "List live terminals on which hc bridge?")
+    if b == nil then return nil end
+    local flags = include_all and { "--all" } or nil
+    local res = run_hc_json(b.pid, "ls", flags, nil, 20)
+    local terms = res.terminals or {}
+    local hidden = tonumber(res.hidden_finished) or 0
+    local show_ui = interactive or (ctx and (ctx.origin == "key" or ctx.origin == "palette"))
+    if show_ui then
+      local items = {}
+      local finished_count = 0
+      for _, t in ipairs(terms) do
+        if t.state == "finished" then finished_count = finished_count + 1 end
+        items[#items + 1] = hc_term_item(t)
+      end
+      if not include_all and hidden > 0 then
+        items[#items + 1] = {
+          id = ":all",
+          title = "Show finished terminals (hc ls --all)…",
+          subtitle = tostring(hidden) .. " finished",
+          icon = "gear",
+        }
+      end
+      if include_all and finished_count > 0 then
+        items[#items + 1] = {
+          id = ":prune",
+          title = "Prune all finished terminals (hc prune)",
+          subtitle = tostring(finished_count) .. " finished",
+          icon = "gear",
+        }
+      end
+      if #items == 0 then
+        items[#items + 1] = {
+          id = ":none",
+          title = include_all and "No terminals" or "No live terminals",
+          subtitle = what(b),
+          icon = "terminal",
+        }
+      end
+      local title = (include_all and "hc ls --all · " or "hc ls · ") .. tostring(#terms) .. (include_all and " total" or " live")
+      local id, why = rex.ui.pick({ title = title, items = items })
+      if id == nil then
+        if why == "cancelled" then
+          return { pid = b.pid, terminals = terms, hidden_finished = hidden }
+        end
+        fail("herdrex: no answer (" .. tostring(why) .. ")")
+      end
+      if id == ":all" then
+        return hc_ls(ctx, { pid = b.pid, all = true }, true)
+      end
+      if id == ":prune" then
+        return hc_prune(ctx, { pid = b.pid }, "prompt")
+      end
+      for _, t in ipairs(terms) do
+        if t.address == id then
+          if t.state == "finished" then
+            local act = rex.ui.pick({
+              title = t.address,
+              items = {
+                { id = "rm", title = "Remove finished terminal (hc rm)", subtitle = t.address, icon = "gear" },
+                { id = "done", title = "Done", icon = "star" },
+              },
+            })
+            if act == "rm" then
+              return hc_rm(ctx, { pid = b.pid, terminal = t.address })
+            end
+          else
+            local focus_flags = {}
+            if ctx and type(ctx.client_id) == "string" and ctx.client_id ~= "" then
+              local ok, info = pcall(rex.client.inspect, { client_id = ctx.client_id })
+              local lbl = ok and type(info) == "table" and type(info.client) == "table"
+                and type(info.client.info) == "table" and info.client.info.label
+              if type(lbl) == "string" and lbl ~= "" then
+                focus_flags[#focus_flags + 1] = "--client-label"
+                focus_flags[#focus_flags + 1] = lbl
+              end
+            end
+            local loc = run_hc_json(b.pid, "focus", focus_flags, { t.address }, 20)
+            if loc.app_connected == false then
+              served(ctx, {
+                pid = b.pid,
+                urls = { loc.url or url_of(b) },
+                backend = b.backend,
+                herdr_socket = b.herdr_socket,
+                temporary = b.temporary,
+              }, true)
+            end
+            return {
+              pid = b.pid,
+              selected = t.address,
+              session_id = loc.session_id,
+              window_id = loc.window_id,
+              block_id = loc.block_id,
+              selected_in_app = loc.selected_in_app,
+            }
+          end
+        end
+      end
+    end
+    return { pid = b.pid, terminals = terms, hidden_finished = hidden }
+  end
+
   local function list(ctx)
     local list = bridges()
     if #list == 0 then
@@ -518,15 +809,26 @@ function M.setup(opts)
     if b.backend == "hc" then
       tui_title = "Open hc TUI in a floating pane"
     end
+    local bridge_items = {
+      { id = "tui", title = tui_title, subtitle = what(b), icon = "terminal" },
+    }
+    if b.backend == "hc" then
+      bridge_items[#bridge_items + 1] = { id = "hc_ls", title = "hc ls", subtitle = "List live terminals", icon = "terminal" }
+      bridge_items[#bridge_items + 1] = { id = "hc_ls_all", title = "hc ls --all", subtitle = "List live and finished terminals", icon = "terminal" }
+      bridge_items[#bridge_items + 1] = { id = "hc_rm", title = "hc rm…", subtitle = "Remove a finished terminal", icon = "gear" }
+      bridge_items[#bridge_items + 1] = { id = "hc_prune", title = "hc prune", subtitle = "Remove all finished terminals", icon = "gear" }
+    end
+    bridge_items[#bridge_items + 1] = { id = "add", title = "Add as remote host…", subtitle = url_of(b), icon = "plus" }
+    bridge_items[#bridge_items + 1] = { id = "stop", title = "Stop bridge", subtitle = "pid " .. b.pid, icon = "gear" }
     local choice = rex.ui.pick({
       title = url_of(b),
-      items = {
-        { id = "tui", title = tui_title, subtitle = what(b), icon = "terminal" },
-        { id = "add", title = "Add as remote host…", subtitle = url_of(b), icon = "plus" },
-        { id = "stop", title = "Stop bridge", subtitle = "pid " .. b.pid, icon = "gear" },
-      },
+      items = bridge_items,
     })
     if choice == "tui" then return tui(ctx, { pid = b.pid }) end
+    if choice == "hc_ls" then return hc_ls(ctx, { pid = b.pid, all = false }, true) end
+    if choice == "hc_ls_all" then return hc_ls(ctx, { pid = b.pid, all = true }, true) end
+    if choice == "hc_rm" then return hc_rm(ctx, { pid = b.pid }) end
+    if choice == "hc_prune" then return hc_prune(ctx, { pid = b.pid }, "prompt") end
     if choice == "add" then pcall(rex.client.queue, "client.host.add") end
     if choice == "stop" then return stop(ctx, { pid = b.pid }) end
     return nil
@@ -534,42 +836,82 @@ function M.setup(opts)
 
   rex.action({
     name = "herdrex_start",
-    title = "herdrex: Serve Herdr in Rex…",
+    title = action_title("Serve Herdr in Rex…"),
     description = "Start a herdrex bridge on this host for Herdr, herdr-core (hc), a temporary instance, or Herdr over SSH.",
     category = CATEGORY,
-    keywords = "herdr hc herdr-core bridge host serve start ssh",
+    keywords = KW .. "herdr hc herdr-core bridge host serve start ssh",
     args = { source = "string?", host = "string?" },
     run = function(ctx, args) return start(ctx, args) end,
   })
   rex.action({
     name = "herdrex_list",
-    title = "herdrex: Running Bridges",
-    description = "List the herdrex bridges running on this host, and open their TUI, add as a host, or stop one.",
+    title = action_title("Running Bridges"),
+    description = "List the herdrex bridges running on this host, and open their TUI, run quick hc terminal actions, add as a host, or stop one.",
     category = CATEGORY,
-    keywords = "herdr hc herdr-core bridge host list status",
+    keywords = KW .. "herdr hc herdr-core bridge host list status",
     run = function(ctx, args) return list(ctx, args) end,
   })
   rex.action({
     name = "herdrex_stop",
-    title = "herdrex: Stop a Bridge…",
+    title = action_title("Stop a Bridge…"),
     description = "Stop one or all herdrex bridges running on this host. Any temporary Herdr or hc it started stops with it.",
     category = CATEGORY,
-    keywords = "herdr hc herdr-core bridge host stop kill",
+    keywords = KW .. "herdr hc herdr-core bridge host stop kill",
     args = { pid = "integer?", all = "boolean?" },
     run = function(ctx, args) return stop(ctx, args) end,
   })
   rex.action({
     name = "herdrex_herdr_tui",
-    title = "herdrex: Open Herdr TUI in a Floating Pane",
+    title = action_title("Open Herdr TUI in a Floating Pane"),
     description = "Run Herdr's or hc's TUI in a floating pane, attached to a bridge's target or to this host's default Herdr.",
     category = CATEGORY,
-    keywords = "herdr hc herdr-core tui float floating pane",
+    keywords = KW .. "herdr hc herdr-core tui float floating pane",
     args = { pid = "integer?" },
     run = function(ctx, args) return tui(ctx, args) end,
   })
-
-
-
+  rex.action({
+    name = "herdrex_hc_ls",
+    title = action_title("hc ls"),
+    description = "List live terminals on a running herdrex hc bridge (pass all=true to include finished terminals).",
+    category = CATEGORY,
+    keywords = KW .. "hc herdr-core ls list terminals live",
+    args = { pid = "integer?", all = "boolean?" },
+    run = function(ctx, args) return hc_ls(ctx, args) end,
+  })
+  rex.action({
+    name = "herdrex_hc_ls_all",
+    title = action_title("hc ls --all"),
+    description = "List live and finished terminals on a running herdrex hc bridge.",
+    category = CATEGORY,
+    keywords = KW .. "hc herdr-core ls list all finished exited terminals",
+    args = { pid = "integer?" },
+    run = function(ctx, args)
+      local next_args = {}
+      if type(args) == "table" then
+        for k, v in pairs(args) do next_args[k] = v end
+      end
+      next_args.all = true
+      return hc_ls(ctx, next_args)
+    end,
+  })
+  rex.action({
+    name = "herdrex_hc_rm",
+    title = action_title("hc rm…"),
+    description = "Remove a finished terminal from a running herdrex hc bridge.",
+    category = CATEGORY,
+    keywords = KW .. "hc herdr-core rm remove delete finished exited terminal",
+    args = { pid = "integer?", terminal = "string?" },
+    run = function(ctx, args) return hc_rm(ctx, args) end,
+  })
+  rex.action({
+    name = "herdrex_hc_prune",
+    title = action_title("hc prune"),
+    description = "Remove all finished terminals from a running herdrex hc bridge.",
+    category = CATEGORY,
+    keywords = KW .. "hc herdr-core prune clean clear rm exited finished terminals",
+    args = { pid = "integer?" },
+    run = function(ctx, args) return hc_prune(ctx, args) end,
+  })
 
   if opts.key then rex.bind(opts.key, "herdrex_list") end
 end

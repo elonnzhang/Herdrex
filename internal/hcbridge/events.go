@@ -109,7 +109,7 @@ func childExitedPayload(t hc.Terminal) map[string]any {
 	}
 	payload := map[string]any{"exit_code": code}
 	if t.Signal != "" {
-		payload["error"] = "signal " + t.Signal
+		payload["error"] = "signal " + string(t.Signal)
 	}
 	return payload
 }

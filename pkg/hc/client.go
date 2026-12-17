@@ -977,8 +977,13 @@ func (c *Client) Call(ctx context.Context, method string, params, out any) error
 
 // List returns live terminals (or all terminals when all is true) and machines.
 func (c *Client) List(ctx context.Context, all bool) (ListResult, error) {
+	return c.ListWithParams(ctx, ListParams{All: all})
+}
+
+// ListWithParams returns terminals and machines filtered by p.
+func (c *Client) ListWithParams(ctx context.Context, p ListParams) (ListResult, error) {
 	var r ListResult
-	err := c.Call(ctx, "terminal.list", ListParams{All: all}, &r)
+	err := c.Call(ctx, "terminal.list", p, &r)
 	return r, err
 }
 
@@ -1023,6 +1028,13 @@ func (c *Client) Run(ctx context.Context, p RunParams) (RunResult, error) {
 // Kill ends a terminal's program.
 func (c *Client) Kill(ctx context.Context, terminal string) error {
 	return c.Call(ctx, "terminal.kill", map[string]any{"terminal": terminal}, nil)
+}
+
+// Remove deletes a finished terminal record from herdr-core (terminal.rm).
+func (c *Client) Remove(ctx context.Context, terminal string) (string, error) {
+	var r RemoveResult
+	err := c.Call(ctx, "terminal.rm", map[string]any{"terminal": terminal}, &r)
+	return r.Removed, err
 }
 
 // SetLabels applies key=value labels (key= removes a label).

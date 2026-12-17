@@ -21,8 +21,15 @@ import (
 // uninstall takes it out and leaves the rest of init.lua as it was.
 func TestWithBlock(t *testing.T) {
 	user := "-- mine\nrex.bind(\"cmd+k\", \"pane.close\")\n"
-	b1 := pluginBlock("/c/plugins/herdrex/init.lua", "/bin/herdrex", "")
-	b2 := pluginBlock("/c/plugins/herdrex/init.lua", "/opt/herdrex", "alt+cmd+h")
+	b1 := pluginBlock("/c/plugins/herdrex/init.lua", "/bin/herdrex", "", "", false)
+	b2 := pluginBlock("/c/plugins/herdrex/init.lua", "/opt/herdrex", "alt+cmd+h", "hx", true)
+	bEmptyPrefix := pluginBlock("/c/plugins/herdrex/init.lua", "/bin/herdrex", "", "", true)
+	if strings.Contains(b1, "prefix =") {
+		t.Fatalf("default pluginBlock unexpectedly wrote prefix:\n%s", b1)
+	}
+	if !strings.Contains(bEmptyPrefix, `prefix = ""`) {
+		t.Fatalf("empty-prefix pluginBlock missing prefix = \"\":\n%s", bEmptyPrefix)
+	}
 
 	once, err := withBlock(user, b1)
 	if err != nil || once != user+"\n"+b1 {
@@ -31,7 +38,7 @@ func TestWithBlock(t *testing.T) {
 	after := once + "require(\"annotate\").setup()\n"
 	twice, err := withBlock(after, b2)
 	if err != nil || strings.Count(twice, pluginBegin) != 1 || !strings.Contains(twice, `"/opt/herdrex"`) ||
-		!strings.Contains(twice, `key = "alt+cmd+h"`) || !strings.HasSuffix(twice, "require(\"annotate\").setup()\n") {
+		!strings.Contains(twice, `key = "alt+cmd+h"`) || !strings.Contains(twice, `prefix = "hx"`) || !strings.HasSuffix(twice, "require(\"annotate\").setup()\n") {
 		t.Fatalf("reinstall: %q %v", twice, err)
 	}
 	gone, err := withBlock(twice, "")
@@ -49,6 +56,28 @@ func TestWithBlock(t *testing.T) {
 	}
 	if _, err := withBlock(user+pluginBegin+"\nhalf\n", b1); err == nil {
 		t.Fatal("a block without its end was replaced")
+	}
+
+	// pluginEnd embedded inside --prefix or --key must not truncate init.lua on reinstall or uninstall.
+	bLiteralEnd := pluginBlock("/c/plugins/herdrex/init.lua", "/bin/herdrex", pluginEnd, pluginEnd, true)
+	withLiteralEnd, err := withBlock(user, bLiteralEnd)
+	if err != nil {
+		t.Fatalf("install with literal pluginEnd: %v", err)
+	}
+	withTrailing := withLiteralEnd + "require(\"after\").setup()\n"
+	replaced, err := withBlock(withTrailing, b1)
+	if err != nil || replaced != user+"\n"+b1+"require(\"after\").setup()\n" {
+		t.Fatalf("reinstall after literal pluginEnd:\ngot:  %q\nwant: %q\nerr:  %v", replaced, user+"\n"+b1+"require(\"after\").setup()\n", err)
+	}
+	removed, err := withBlock(withTrailing, "")
+	if err != nil || removed != user+"\nrequire(\"after\").setup()\n" {
+		t.Fatalf("uninstall after literal pluginEnd:\ngot:  %q\nwant: %q\nerr:  %v", removed, user+"\nrequire(\"after\").setup()\n", err)
+	}
+
+	// Trailing text on a pluginEnd line is not treated as the end marker; EOF without trailing newline is.
+	tricky := user + pluginBegin + "\n" + pluginEnd + " extra\n" + pluginEnd
+	if got, err := withBlock(tricky, b1); err != nil || got != user+b1 {
+		t.Fatalf("whole-line pluginEnd at EOF: got %q err %v", got, err)
 	}
 }
 
@@ -102,8 +131,60 @@ func TestLocalRexEnvAndInstallConfig(t *testing.T) {
 		t.Fatalf("read %s: %v", cfgPath, err)
 	}
 	cfgText := string(cfgBytes)
-	if !strings.Contains(cfgText, "dofile(") || strings.Contains(cfgText, "pcall") || strings.Contains(cfgText, "rex.log") {
+	if !strings.Contains(cfgText, "dofile(") || !strings.Contains(cfgText, "-- plugin: ") || strings.Contains(cfgText, "pcall") || strings.Contains(cfgText, "rex.log") {
 		t.Fatalf("unexpected init.lua block:\n%s", cfgText)
+	}
+
+	if rex, err := rexBin(); err == nil {
+		chk := exec.CommandContext(t.Context(), rex, "--autostart=false", "config", "check", cfgPath, "--json")
+		chk.Env = localRexEnv()
+		chkOut, err := chk.CombinedOutput()
+		if err != nil {
+			t.Fatalf("offline rex config check %s: %v\n%s", cfgPath, err, chkOut)
+		}
+		var check struct {
+			Actions []struct {
+				Name     string `json:"name"`
+				Title    string `json:"title"`
+				Keywords string `json:"keywords"`
+			} `json:"actions"`
+			Diagnostics []any `json:"diagnostics"`
+		}
+		if err := json.Unmarshal(chkOut, &check); err != nil {
+			t.Fatalf("decode rex config check json: %v\n%s", err, chkOut)
+		}
+		if len(check.Diagnostics) != 0 {
+			t.Fatalf("config check diagnostics: %v", check.Diagnostics)
+		}
+		byName := map[string]struct{ title, keywords string }{}
+		var names []string
+		for _, a := range check.Actions {
+			names = append(names, a.Name)
+			byName[a.Name] = struct{ title, keywords string }{a.Title, a.Keywords}
+		}
+		for _, want := range []string{
+			"herdrex_start",
+			"herdrex_list",
+			"herdrex_stop",
+			"herdrex_herdr_tui",
+			"herdrex_hc_ls",
+			"herdrex_hc_ls_all",
+			"herdrex_hc_rm",
+			"herdrex_hc_prune",
+		} {
+			if !slices.Contains(names, want) {
+				t.Fatalf("missing action %q in %v", want, names)
+			}
+			got := byName[want]
+			if !strings.HasPrefix(got.title, "hix: ") {
+				t.Errorf("action %s title = %q, want prefix %q", want, got.title, "hix: ")
+			}
+			for _, kw := range []string{"hix", "hx", "hrx", "herdrex"} {
+				if !strings.Contains(got.keywords, kw) {
+					t.Errorf("action %s keywords = %q, missing %q", want, got.keywords, kw)
+				}
+			}
+		}
 	}
 
 	out.Reset()
@@ -123,6 +204,73 @@ func TestLocalRexEnvAndInstallConfig(t *testing.T) {
 	}
 	if strings.Contains(string(cfgBytes), pluginBegin) || strings.Contains(string(cfgBytes), pluginEnd) {
 		t.Fatalf("init.lua still contains herdrex block:\n%s", cfgBytes)
+	}
+}
+
+func TestRexInstallEmptyPrefix(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "rex", "init.lua")
+
+	var out bytes.Buffer
+	cmd := command()
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetArgs([]string{"rex", "install", "--config", cfgPath, "--prefix", "", "--no-reload"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("rex install --prefix \"\": %v\n%s", err, out.String())
+	}
+
+	cfgBytes, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", cfgPath, err)
+	}
+	cfgText := string(cfgBytes)
+	if !strings.Contains(cfgText, `prefix = ""`) {
+		t.Fatalf("init.lua missing prefix = \"\":\n%s", cfgText)
+	}
+
+	if rex, err := rexBin(); err == nil {
+		chk := exec.CommandContext(t.Context(), rex, "--autostart=false", "config", "check", cfgPath, "--json")
+		chk.Env = localRexEnv()
+		chkOut, err := chk.CombinedOutput()
+		if err != nil {
+			t.Fatalf("offline rex config check %s: %v\n%s", cfgPath, err, chkOut)
+		}
+		var check struct {
+			Actions []struct {
+				Name  string `json:"name"`
+				Title string `json:"title"`
+			} `json:"actions"`
+			Diagnostics []any `json:"diagnostics"`
+		}
+		if err := json.Unmarshal(chkOut, &check); err != nil {
+			t.Fatalf("decode rex config check json: %v\n%s", err, chkOut)
+		}
+		if len(check.Diagnostics) != 0 {
+			t.Fatalf("config check diagnostics: %v", check.Diagnostics)
+		}
+		byName := map[string]string{}
+		for _, a := range check.Actions {
+			byName[a.Name] = a.Title
+		}
+		for _, want := range []string{
+			"herdrex_start",
+			"herdrex_list",
+			"herdrex_stop",
+			"herdrex_herdr_tui",
+			"herdrex_hc_ls",
+			"herdrex_hc_ls_all",
+			"herdrex_hc_rm",
+			"herdrex_hc_prune",
+		} {
+			title, ok := byName[want]
+			if !ok {
+				t.Fatalf("missing action %q in %v", want, byName)
+			}
+			if strings.HasPrefix(title, "hix: ") {
+				t.Errorf("action %s title = %q, want no \"hix: \" prefix", want, title)
+			}
+		}
 	}
 }
 
@@ -302,7 +450,16 @@ func TestRexPluginLive(t *testing.T) {
 	for _, a := range check.Actions {
 		actionNames = append(actionNames, a.Name)
 	}
-	for _, want := range []string{"herdrex_start", "herdrex_list", "herdrex_stop", "herdrex_herdr_tui"} {
+	for _, want := range []string{
+		"herdrex_start",
+		"herdrex_list",
+		"herdrex_stop",
+		"herdrex_herdr_tui",
+		"herdrex_hc_ls",
+		"herdrex_hc_ls_all",
+		"herdrex_hc_rm",
+		"herdrex_hc_prune",
+	} {
 		if !slices.Contains(actionNames, want) {
 			t.Fatalf("missing action %q in %v", want, actionNames)
 		}

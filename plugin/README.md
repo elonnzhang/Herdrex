@@ -35,14 +35,18 @@ rex config reload
 
 ## Capabilities
 
-The plugin registers four custom actions under the `herdrex` command palette category. Every action supports interactive pickers/inputs in Rex.app and structured arguments + JSON output via `rex do`.
+The plugin registers eight custom actions under the `herdrex` command palette category with the short `hix:` (*Herdr in Rex*) title prefix (searchable via `hix`, `hx`, `hrx`, or `herdrex`). Every action supports interactive pickers/inputs in Rex.app and structured arguments + JSON output via `rex do`.
 
 | Action (`name`) | Palette title | What it does |
 | --- | --- | --- |
-| `herdrex_start` | `herdrex: Serve Herdr in Rex…` | Starts a local or SSH bridge for Herdr or `herdr-core` (`hc`), reusing an existing matching bridge when possible, then offers Rex.app's **Add Remote Host** dialog. |
-| `herdrex_list` | `herdrex: Running Bridges` | Lists all bridges running on this host with quick actions to open their TUI, add as a remote host, stop a bridge, or start a new one. |
-| `herdrex_stop` | `herdrex: Stop a Bridge…` | Stops a selected bridge or all running bridges; any temporary Herdr or `hc` server started by a bridge stops and cleans up with it. |
-| `herdrex_herdr_tui` | `herdrex: Open Herdr TUI in a Floating Pane` | Opens `herdr` or `hc` TUI in a centered floating layer attached to a bridge's socket/session (or this host's default Herdr), reusing an existing floating pane for the same target. |
+| `herdrex_start` | `hix: Serve Herdr in Rex…` | Starts a local or SSH bridge for Herdr or `herdr-core` (`hc`), reusing an existing matching bridge when possible, then offers Rex.app's **Add Remote Host** dialog. |
+| `herdrex_list` | `hix: Running Bridges` | Lists all bridges running on this host with quick actions to open their TUI, run `hc` terminal actions (`hc ls` / `hc ls --all` / `hc rm` / `hc prune`), add as a remote host, stop a bridge, or start a new one. |
+| `herdrex_stop` | `hix: Stop a Bridge…` | Stops a selected bridge or all running bridges; any temporary Herdr or `hc` server started by a bridge stops and cleans up with it. |
+| `herdrex_herdr_tui` | `hix: Open Herdr TUI in a Floating Pane` | Opens `herdr` or `hc` TUI in a centered floating layer attached to a bridge's socket/session (or this host's default Herdr), reusing an existing floating pane for the same target. |
+| `herdrex_hc_ls` | `hix: hc ls` | Lists live terminals on a running `herdrex hc` bridge (pass `all=true` to include finished terminals). |
+| `herdrex_hc_ls_all` | `hix: hc ls --all` | Lists live and finished terminals on a running `herdrex hc` bridge, with quick actions to remove finished terminals or prune them all. |
+| `herdrex_hc_rm` | `hix: hc rm…` | Removes a selected finished terminal (or all finished terminals) on a running `herdrex hc` bridge. |
+| `herdrex_hc_prune` | `hix: hc prune` | Removes all finished/exited terminals on a running `herdrex hc` bridge. |
 
 ### `herdrex_start` — Serve Herdr or `hc` in Rex
 
@@ -69,6 +73,7 @@ The plugin registers four custom actions under the `herdrex` command palette cat
 - Queries `herdrex ls --json` and displays each bridge's address, target (socket path, `hc`, temporary marker, or SSH host), and PID.
 - Selecting a bridge opens an action menu to:
   - Open its Herdr or `hc` TUI in a floating pane (`herdrex_herdr_tui`),
+  - For `hc` bridges, run quick terminal actions (`hc ls`, `hc ls --all`, `hc rm…`, `hc prune`),
   - Open Rex.app's Add Remote Host dialog (`client.host.add`), or
   - Stop that bridge (`herdrex_stop`).
 - When no bridge is running, offers a direct shortcut to **Serve Herdr in Rex…** (`herdrex_start`).
@@ -99,6 +104,27 @@ The plugin registers four custom actions under the `herdrex` command palette cat
   ```
   Returns `{ "layer_id": "...", "herdr_socket": "...", "reused": true }` (`reused` is included when an existing floating layer is restored).
 
+### `herdrex_hc_ls` / `herdrex_hc_ls_all` / `herdrex_hc_rm` / `herdrex_hc_prune` — Quick `hc` Terminal Actions
+
+- Backed by `herdrex rex hc ls [--all]`, `herdrex rex hc focus <terminal>`, `herdrex rex hc rm <terminal>...`, and `herdrex rex hc prune`.
+- Require a running `herdrex hc` bridge on this host; if none is running, they fail and prompt you to start `herdrex hc` first. When multiple `hc` bridges run and no `pid` is given, they prompt you to pick one.
+- In Rex.app's command palette (or from **Running Bridges** on an `hc` bridge), `herdrex_hc_ls` and `herdrex_hc_ls_all` show the terminal list in a picker: pressing Enter on a live terminal focuses its pane and jumps straight to its session and tab in Rex.app; finished terminals can be removed individually or pruned all at once.
+- **CLI usage**:
+  ```sh
+  rex do herdrex_hc_ls --json
+  rex do herdrex_hc_ls all=true --json
+  rex do herdrex_hc_ls_all --json
+  rex do herdrex_hc_rm terminal=t7 --json
+  rex do herdrex_hc_prune --json
+  ```
+  The underlying CLI helpers also work standalone:
+  ```sh
+  herdrex rex hc ls [--all] [--label K=V] [--pid PID] [--json]
+  herdrex rex hc focus [--client-label LABEL] [--pid PID] [--json] -- TERMINAL
+  herdrex rex hc rm [--pid PID] [--json] -- TERMINAL...
+  herdrex rex hc prune [--pid PID] [--json]
+  ```
+
 ## Options
 
 `setup(opts)` works with no arguments and binds no keys unless `key` is specified:
@@ -108,6 +134,7 @@ require("plugins.herdrex").setup({
   bin = "herdrex",
   herdr = "herdr",
   hc = "hc",
+  prefix = "hix",
   path = nil,
   key = nil,
 })
@@ -118,6 +145,7 @@ require("plugins.herdrex").setup({
 | `bin` | `"herdrex"` | Path or command name of the `herdrex` binary. (`herdrex rex install` writes the resolved binary path.) |
 | `herdr` | `"herdr"` | Path or command name of the `herdr` binary used by the floating TUI action. |
 | `hc` | `"hc"` | Path or command name of the `hc` (`herdr-core`) binary used by the floating TUI action for `hc` bridges. |
+| `prefix` | `"hix"` | Title prefix for command palette actions (can also be set via `herdrex rex install --prefix PREFIX`; `""` or `false` omits the prefix). All actions remain searchable via `hix`, `hx`, `hrx`, and `herdrex`. |
 | `path` | `~/.local/bin`, `~/go/bin`, `~/.cargo/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, Rex.app helper dir, + `PATH` | `PATH` passed when invoking `herdrex` and resolving `herdr` / `hc`. |
 | `key` | `nil` (none) | Optional shortcut bound to `herdrex_list` (for example `"alt+cmd+h"`). |
 
@@ -135,6 +163,10 @@ require("plugins.herdrex").setup({
   - `herdrex hc --daemon --port PORT [--new]`
   - `herdrex ssh HOST` (detached via `sh -c`)
   - `herdrex stop --wait 10s [PID | --all]`
+  - `herdrex rex hc --pid PID ls --json [--all]`
+  - `herdrex rex hc --pid PID focus --json [--client-label LABEL] -- TERMINAL`
+  - `herdrex rex hc --pid PID rm --json -- TERMINAL`
+  - `herdrex rex hc --pid PID prune --json`
   - `sh -c 'command -v "$1"'` to resolve `herdr` / `hc`, then launches `herdr` or `hc` inside a Rex floating pane
 - **Environment & files read**:
   - `HOME`, `PATH`, `TMPDIR`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_RUNTIME_DIR`, `HERDR_SOCKET_PATH`, `HERDR_SESSION`, `HC_SOCKET`, `HC_SESSION`

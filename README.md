@@ -163,20 +163,24 @@ herdrex rex install --key alt+cmd+h  # and bind Running Bridges to a key
 herdrex rex uninstall
 ```
 
-`herdrex rex install` writes the plugin (`plugin/init.lua`) to `plugins/herdrex/init.lua` beside the `init.lua` the Rex server reads, adds a block between `-- >>> herdrex >>>` and `-- <<< herdrex <<<` to that `init.lua` to load it, and runs `rex config reload`. Running it again replaces both; `uninstall` removes both. The command palette then has, in the herdrex category:
+`herdrex rex install` writes the plugin (`plugin/init.lua`) to `plugins/herdrex/init.lua` beside the `init.lua` the Rex server reads, adds a block between `-- >>> herdrex >>>` and `-- <<< herdrex <<<` to that `init.lua` to load it, and runs `rex config reload`. Running it again replaces both; `uninstall` removes both. The command palette then has, in the `herdrex` category (searchable via `hix`, `hx`, `hrx`, or `herdrex`):
 
 | Action | What it does |
 |---|---|
-| herdrex: Serve Herdr in Rex… | Starts a bridge for this host's Herdr or a new one (`herdrex --daemon`, on the first free port from 7388), for `herdr-core` (`herdrex hc --daemon` or `--new`), or for a Herdr over SSH (`herdrex ssh HOST` in the background, logging to `~/Library/Logs/herdrex/`), then offers Rex.app's Add Remote Host dialog with the address |
-| herdrex: Running Bridges | Lists the bridges on this Mac; for one, opens its Herdr or `hc` TUI, adds it as a host, or stops it |
-| herdrex: Stop a Bridge… | Stops one or all of them; a Herdr or `hc` a bridge started goes with it |
-| herdrex: Open Herdr TUI in a Floating Pane | Runs Herdr's or `hc`'s TUI in a floating pane, attached to a bridge's Herdr/`hc` (also one over SSH, through the forwarded socket), or to this Mac's Herdr when no bridge runs |
+| hix: Serve Herdr in Rex… | Starts a bridge for this host's Herdr or a new one (`herdrex --daemon`, on the first free port from 7388), for `herdr-core` (`herdrex hc --daemon` or `--new`), or for a Herdr over SSH (`herdrex ssh HOST` in the background, logging to `~/Library/Logs/herdrex/`), then offers Rex.app's Add Remote Host dialog with the address |
+| hix: Running Bridges | Lists the bridges on this Mac; for one, opens its Herdr or `hc` TUI, runs `hc` terminal actions (`hc ls`, `hc ls --all`, `hc rm`, `hc prune`), adds it as a host, or stops it |
+| hix: Stop a Bridge… | Stops one or all of them; a Herdr or `hc` a bridge started goes with it |
+| hix: Open Herdr TUI in a Floating Pane | Runs Herdr's or `hc`'s TUI in a floating pane, attached to a bridge's Herdr/`hc` (also one over SSH, through the forwarded socket), or to this Mac's Herdr when no bridge runs |
+| hix: hc ls | Lists live terminals on a running `herdrex hc` bridge |
+| hix: hc ls --all | Lists live and finished terminals on a running `herdrex hc` bridge |
+| hix: hc rm… | Removes a finished terminal on a running `herdrex hc` bridge |
+| hix: hc prune | Removes all finished terminals on a running `herdrex hc` bridge |
 
-If you load `plugins/herdrex/init.lua` directly with `require("plugins.herdrex").setup(opts)`, `setup()` works with no arguments. Optional fields: `bin` (default `"herdrex"`), `herdr` (default `"herdr"`), `hc` (default `"hc"`), `path` (default `PATH` prepending `~/.local/bin`, `~/go/bin`, `~/.cargo/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, and Rex.app's server helper dir), and `key` (unbound by default; binds `herdrex_list` when set).
+If you load `plugins/herdrex/init.lua` directly with `require("plugins.herdrex").setup(opts)`, `setup()` works with no arguments. Optional fields: `bin` (default `"herdrex"`), `herdr` (default `"herdr"`), `hc` (default `"hc"`), `prefix` (default `"hix"`), `path` (default `PATH` prepending `~/.local/bin`, `~/go/bin`, `~/.cargo/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, and Rex.app's server helper dir), and `key` (unbound by default; binds `herdrex_list` when set).
 
 Rex.app runs the actions on this Mac whatever session is focused, so they start and list this Mac's bridges. The floating TUI opens only in a session on this Mac: in a session on another host the pane runs there, and in a herdrex host's session it is a Herdr pane, inside which Herdr refuses to run.
 
-The actions use two commands that work on their own too: `herdrex ls [--json]` lists the bridges running on this machine (each records itself under `$XDG_STATE_HOME/herdrex/bridges`), and `herdrex stop PID... | --all` stops them as Ctrl+C would.
+The actions use CLI helpers that work on their own too: `herdrex ls [--json]` lists the bridges running on this machine (each records itself under `$XDG_STATE_HOME/herdrex/bridges`), `herdrex stop PID... | --all` stops them as Ctrl+C would, and `herdrex rex hc ls [--all] | focus TERMINAL | rm TERMINAL... | prune` inspects, focuses, or cleans up terminals on a running `herdrex hc` bridge (exiting with an error if no `herdrex hc` bridge is running).
 
 ## Notifications
 
