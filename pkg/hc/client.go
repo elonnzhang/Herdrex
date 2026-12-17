@@ -61,6 +61,10 @@ func (p *cmdPipe) Close() error {
 			_ = p.cmd.Process.Kill()
 		}
 		p.err = <-p.done
+		var exit *exec.ExitError
+		if errors.As(p.err, &exit) { // it ended because Close ended it
+			p.err = nil
+		}
 	})
 	return p.err
 }
@@ -70,11 +74,19 @@ func CommandDialer(hcBin, session string) Dialer {
 	if hcBin == "" {
 		hcBin = "hc"
 	}
-	return func(ctx context.Context) (io.ReadWriteCloser, error) {
+	return ExecDialer(func() *exec.Cmd {
 		args := []string{"connect"}
 		if session != "" {
 			args = append(args, "--session", session)
 		}
+		return exec.Command(hcBin, args...)
+	})
+}
+
+// ExecDialer connects through the stdin and stdout of the process newCmd
+// returns, such as hc connect run over ssh. Its stdin and stdout must be unset.
+func ExecDialer(newCmd func() *exec.Cmd) Dialer {
+	return func(ctx context.Context) (io.ReadWriteCloser, error) {
 		inR, inW, err := os.Pipe()
 		if err != nil {
 			return nil, err
@@ -85,7 +97,7 @@ func CommandDialer(hcBin, session string) Dialer {
 			_ = inW.Close()
 			return nil, err
 		}
-		cmd := exec.Command(hcBin, args...)
+		cmd := newCmd()
 		cmd.Stdin = inR
 		cmd.Stdout = outW
 		cmd.WaitDelay = time.Second

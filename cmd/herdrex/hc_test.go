@@ -247,7 +247,7 @@ func TestRunHCAndMultiHostOffline(t *testing.T) {
 		{"--hc-socket", "/tmp/a.sock", "--hc-session", "dev"},
 		{"--hc-socket", "/tmp/a.sock", "--connect"},
 	} {
-		cmd := hcCommand()
+		cmd := hostCommand("hc", "hc")
 		cmd.SetArgs(tc)
 		if err := cmd.Execute(); err == nil {
 			t.Fatalf("expected error for conflicting flags %v, got nil", tc)

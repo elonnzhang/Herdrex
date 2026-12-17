@@ -1,0 +1,247 @@
+package tmux
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"math"
+	"net/url"
+	"os"
+	"strings"
+
+	"github.com/elonnzhang/herdrex/pkg/rex"
+	tmuxctl "github.com/elonnzhang/herdrex/pkg/tmux"
+)
+
+func checkLayout(n P) error {
+	if blk := n.obj("block"); blk != nil {
+		if f := blk.str("flavor"); f != "" && f != rex.ShellFlavor {
+			return rex.NewError("not_found", "no creator provides flavor "+f, 404)
+		}
+		return nil
+	}
+	sp := n.obj("split")
+	if sp == nil {
+		return rex.NewError("bad_request", "layout node needs block or split", 400)
+	}
+	if d := sp.str("direction"); d != "horizontal" && d != "vertical" {
+		return rex.NewError("bad_request", `split direction must be "horizontal" or "vertical"`, 400)
+	}
+	if r, ok := sp["ratio"].(float64); ok && (r <= 0 || r >= 1) {
+		return rex.NewError("bad_request", "ratio must be between 0 and 1", 400)
+	}
+	if sp.obj("before") == nil || sp.obj("after") == nil {
+		return rex.NewError("bad_request", "split needs before and after", 400)
+	}
+	if err := checkLayout(sp.obj("before")); err != nil {
+		return err
+	}
+	return checkLayout(sp.obj("after"))
+}
+
+type spawnSpec struct {
+	cwd          string
+	argv         []string
+	line         string
+	env          map[string]string
+	theme        map[string]any
+	initialInput string
+}
+
+func firstBlockNode(n P) P {
+	for n != nil && n.obj("split") != nil {
+		n = n.obj("split").obj("before")
+	}
+	if n == nil {
+		return nil
+	}
+	return n.obj("block")
+}
+
+func leafSpawnSpec(n P, fallbackCWD string) spawnSpec {
+	var spec spawnSpec
+	blk := firstBlockNode(n)
+	opts := blk.obj("options")
+	if opts == nil {
+		spec.cwd = fallbackCWD
+		return spec
+	}
+	cwd := opts.str("cwd")
+	if u, err := url.Parse(cwd); err == nil && u.Scheme == "file" {
+		cwd = u.Path
+	}
+	spec.cwd = cmp.Or(cwd, fallbackCWD)
+
+	putEnv := func(k, v string) {
+		if k == "" {
+			return
+		}
+		if spec.env == nil {
+			spec.env = map[string]string{}
+		}
+		spec.env[k] = v
+	}
+	switch raw := opts["env"].(type) {
+	case map[string]any:
+		for k, v := range raw {
+			switch tv := v.(type) {
+			case string:
+				putEnv(k, tv)
+			case float64:
+				putEnv(k, fmt.Sprintf("%g", tv))
+			}
+		}
+	case []any:
+		for _, item := range raw {
+			if s, ok := item.(string); ok {
+				if k, v, ok := strings.Cut(s, "="); ok {
+					putEnv(k, v)
+				}
+			}
+		}
+	}
+	if prep, _ := opts["path_prepend"].([]any); len(prep) > 0 {
+		var dirs []string
+		for _, item := range prep {
+			if d, ok := item.(string); ok && d != "" {
+				dirs = append(dirs, d)
+			}
+		}
+		if len(dirs) > 0 {
+			base, ok := spec.env["PATH"]
+			if !ok {
+				base = os.Getenv("PATH")
+			}
+			if base != "" {
+				putEnv("PATH", strings.Join(dirs, ":")+":"+base)
+			} else {
+				putEnv("PATH", strings.Join(dirs, ":"))
+			}
+		}
+	}
+
+	switch cmd := opts["command"].(type) {
+	case string:
+		if strings.TrimSpace(cmd) != "" {
+			spec.line = cmd
+		}
+	case []any:
+		for _, item := range cmd {
+			if s, ok := item.(string); ok {
+				spec.argv = append(spec.argv, s)
+			}
+		}
+	}
+	if len(spec.argv) == 0 && spec.line == "" {
+		if sh := strings.TrimSpace(opts.str("shell")); sh != "" && sh != "none" {
+			spec.argv = append(spec.argv, sh)
+			if rawArgs, _ := opts["args"].([]any); len(rawArgs) > 0 {
+				for _, item := range rawArgs {
+					if s, ok := item.(string); ok {
+						spec.argv = append(spec.argv, s)
+					}
+				}
+			}
+		}
+	}
+	if theme := opts.obj("theme"); len(theme) > 0 {
+		spec.theme = theme
+	}
+	spec.initialInput = opts.str("initial_input")
+	return spec
+}
+
+// defaultCWD is where a pane starts when nothing says otherwise: never "/".
+func (b *Backend) defaultCWD() string {
+	if b.home != "" && b.home != "/" {
+		return b.home
+	}
+	if h, err := os.UserHomeDir(); err == nil && h != "" && h != "/" {
+		return h
+	}
+	if h := os.Getenv("HOME"); h != "" && h != "/" {
+		return h
+	}
+	if wd, err := os.Getwd(); err == nil && wd != "" && wd != "/" {
+		return wd
+	}
+	return b.home
+}
+
+// sanitizeTmuxSessionName makes a name tmux keeps as it is: tmux turns ":" and
+// "." into "_".
+func sanitizeTmuxSessionName(s string) string {
+	s = strings.TrimSpace(s)
+	s = strings.Map(func(r rune) rune {
+		if r == ':' || r == '.' || r < 0x20 || r == 0x7f {
+			return '_'
+		}
+		return r
+	}, s)
+	if s == "" || s == "-" {
+		return "session" + s
+	}
+	return s
+}
+
+// splitPercent is the share the new pane takes when it goes on side of a
+// space that Rex divides at ratio, the fraction of the before part.
+func splitPercent(ratio float64, side string) int {
+	pct := int(math.Round((1 - ratio) * 100))
+	if side == "before" {
+		pct = int(math.Round(ratio * 100))
+	}
+	return min(max(pct, 5), 95)
+}
+
+func spawnParams(spec spawnSpec) tmuxctl.SpawnParams {
+	return tmuxctl.SpawnParams{CWD: spec.cwd, Env: spec.env, Argv: spec.argv, Line: spec.line}
+}
+
+// fillLayout populates a Rex layout from the pane addr, which takes the first
+// block, splitting off the others. It returns the Rex ids of the blocks in
+// layout order and the pairs of panes each split separates.
+func (b *Backend) fillLayout(ctx context.Context, addr string, n P, fallbackCWD string) ([]string, [][2]string, error) {
+	if blk := n.obj("block"); blk != nil {
+		blockID := b.IDs.Rex("block", addr)
+		if l := strings.TrimSpace(blk.str("label")); l != "" {
+			if err := b.D.SetOption(ctx, "pane", addr, "@rex_label", l); err != nil {
+				return nil, nil, tmuxError(err)
+			}
+		}
+		spec := leafSpawnSpec(n, fallbackCWD)
+		if len(spec.theme) > 0 {
+			b.mu.Lock()
+			b.themes[blockID] = spec.theme
+			b.mu.Unlock()
+		}
+		if spec.initialInput != "" {
+			if err := b.writeTerminalInput(ctx, addr, []byte(spec.initialInput)); err != nil {
+				return nil, nil, err
+			}
+		}
+		return []string{blockID}, nil, nil
+	}
+	sp := n.obj("split")
+	ratio := 0.5
+	if r, ok := sp["ratio"].(float64); ok && r > 0 && r < 1 {
+		ratio = r
+	}
+	p := spawnParams(leafSpawnSpec(sp.obj("after"), fallbackCWD))
+	p.TargetPane = addr
+	p.Horizontal = sp.str("direction") == "horizontal"
+	p.Percent = splitPercent(ratio, "after")
+	res, err := b.D.SplitWindow(ctx, p)
+	if err != nil {
+		return nil, nil, tmuxError(err)
+	}
+	pairs := [][2]string{{addr, res.PaneID}}
+	first, p1, err := b.fillLayout(ctx, addr, sp.obj("before"), fallbackCWD)
+	if err != nil {
+		return nil, nil, err
+	}
+	second, p2, err := b.fillLayout(ctx, res.PaneID, sp.obj("after"), fallbackCWD)
+	pairs = append(pairs, p1...)
+	pairs = append(pairs, p2...)
+	return append(first, second...), pairs, err
+}

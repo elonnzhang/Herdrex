@@ -1,4 +1,4 @@
-// Package e2e tests the bridge end to end through the herdr and rex command
+// Package e2e tests the Herdr backend end to end through the herdr and rex command
 // lines (AGENTS.md).
 package e2e
 
@@ -15,17 +15,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/elonnzhang/herdrex/internal/bridge"
+	"github.com/elonnzhang/herdrex/internal/backend"
+	"github.com/elonnzhang/herdrex/internal/backend/herdr"
 	"github.com/elonnzhang/herdrex/internal/model"
 	"github.com/elonnzhang/herdrex/pkg/herdr/cli"
 	"github.com/elonnzhang/herdrex/pkg/rex"
 	"github.com/elonnzhang/herdrex/pkg/rex/client"
+	rexsvr "github.com/elonnzhang/herdrex/pkg/rex/server"
 )
 
 // wait bounds every wait for the other side to catch up.
 const wait = 5 * time.Second
 
-// env is an isolated Herdr server, the bridge serving it, and the two
+// env is an isolated Herdr server, the backend serving it, and the two
 // command lines pointed at them.
 type env struct {
 	herdr  *cli.CLI
@@ -87,7 +89,11 @@ func start(t *testing.T) *env {
 	})
 
 	ctx, cancel := context.WithCancel(context.Background())
-	b := bridge.New(socket)
+	b := herdr.New(socket)
+	if err := backend.Register(rexsvr.New(), b); err != nil {
+		cancel()
+		t.Fatal(err)
+	}
 	if err := b.Refresh(ctx); err != nil {
 		cancel()
 		t.Fatal(err)

@@ -13,7 +13,8 @@ Herdrex serves a Herdr server as a Rex host. Rex.app and the `rex` CLI connect t
 - [Rex](https://www.superlogical.com/rex/docs): download [Rex.app for macOS](https://blob.superlogical.com/download/rex-app/preview/latest.dmg). Linux has only the server: see [Linux installation](https://www.superlogical.com/rex/docs/linux/installation).
 - [herdr](https://herdr.dev/)
 - [hc: herdr-core](https://herdr.dev/core/)
-- For `herdrex ssh`: `ssh` on this machine, and Herdr running on the other one.
+- For `herdrex BACKEND ssh`: `ssh` on this machine, and the backend (Herdr, `hc`, or tmux 3.2 or newer) on the other one.
+- macOS or Linux. Herdrex does not run on Windows itself; there, run it and Herdr inside [WSL](https://learn.microsoft.com/windows/wsl/), which is Linux.
 
 ## Install
 
@@ -35,13 +36,14 @@ curl -fsSL https://raw.githubusercontent.com/elonnzhang/Herdrex/main/install.sh 
 
 ## Usage
 
-There are two ways to run it: serve the Herdr on this machine, or serve one on another machine over SSH.
+Every command has the same shape: `herdrex BACKEND [ssh [SSH_OPTIONS] HOST] [OPTIONS]`. The first argument picks the backend, `herdr`, `hc` or `tmux` (`herdrex` alone is `herdrex herdr`); with `ssh HOST` it drives that backend on another machine and serves it here, without it the one on this machine.
 
 | Command | What it does |
 |---|---|
-| `herdrex` | serves a Herdr running on this machine |
+| `herdrex` | serves a Herdr running on this machine; the same as `herdrex herdr` |
 | `herdrex hc` | serves a `herdr-core` (`hc`) daemon and its remote machines as Rex host(s) |
-| `herdrex ssh HOST` | reaches a Herdr on another machine, then serves it here |
+| `herdrex tmux` | serves a tmux server: the one you are in, or `-S`/`-L`; `herdrex tmux test` tries it on a throwaway tmux |
+| `herdrex BACKEND ssh HOST` | reaches that backend on another machine, then serves it here; `herdrex ssh HOST` is `herdrex herdr ssh HOST` |
 | `herdrex --listen unix:///PATH` | serves this machine's Herdr on a Unix socket, which rex on another machine reaches as `ssh://USER@HOST/PATH` |
 | `herdrex test` | starts a throwaway Herdr and serves it, to try Rex without touching yours |
 
@@ -87,6 +89,8 @@ herdrex --daemon                           # in the background, until kill PID
 
 Without `--start` the bridge serves the Herdr already running at the socket. With `--start` it starts a new Herdr server there, with its config and state beside the socket (`x.sock`: `x.d`), and stops it on exit; it refuses a socket where a server is running, or one that would share your own Herdr's config. `--new` does the same at a socket of its own, `/tmp/herdrex-XXXX/herdr.sock`, and removes the server's files on exit too.
 
+Without `--port` or `--listen`, every herdrex command serves from 7388 and moves to the next free port; an explicit `--port` is used as given.
+
 herdrex runs in the foreground until Ctrl+C. `--daemon` runs it in the background instead, in a session of its own so that it outlives the terminal: it returns once the bridge serves, or prints why it failed, and logs to `<user cache dir>/herdrex/herdrex-PORT.log` (`--log FILE` picks another). `kill PID`, with the pid it prints, stops it as Ctrl+C would.
 
 ### Serve a Herdr on another machine
@@ -108,9 +112,21 @@ It picks the best transport the SSH server allows:
 2. One SSH session carrying every connection, with a small Perl relay on the remote host.
 3. Herdr's own `remote-api-bridge` and `remote-client-bridge`, one SSH session per connection, as `herdr --remote` does.
 
-The local bridge starts at 7388 and moves to the next free port when `--port` is omitted; an explicit `--port` is used as given. `herdrex ssh` takes the same bridge flags as `herdrex` (`--port`, `--ts`, `--lan`, `--allow`, `--allow-for`, `--notify`, `--add-host`); `--ip` and `--listen` are not supported. SSH connection options go to `ssh`, before the destination; `herdrex ssh` refuses remote commands, `-N`, and `-f`, also inside combined options such as `-vN`, since the connection is the tunnel.
+When your SSH config sets a `ControlPath` for the host, herdrex shares that master connection and leaves it open on exit; otherwise it opens a private one and closes it on exit. `herdrex ssh` takes the same bridge flags as `herdrex` (`--port`, `--ts`, `--lan`, `--allow`, `--allow-for`, `--notify`, `--add-host`); `--ip` and `--listen` are not supported. SSH connection options go to `ssh`, before the destination; `herdrex ssh` refuses remote commands, `-N`, and `-f`, also inside combined options such as `-vN`, since the connection is the tunnel.
 
 `--lan`, `--ts`, `--allow` and `--allow-for` work as they do for `herdrex`, before or after the destination. Files pasted into a pane (Rex's file upload) are written to the remote host's temporary directory over the same SSH connection, so the path typed into the pane exists where that pane's programs run.
+
+### Serve `hc` or tmux on another machine
+
+```sh
+herdrex tmux ssh HOST                      # the remote host's default tmux server
+herdrex tmux ssh HOST --tmux-name work     # tmux -L work there; -S and -L themselves are ssh's options
+herdrex tmux ssh HOST --new                # a throwaway tmux there; Ctrl+C stops it
+herdrex hc ssh HOST                        # herdr-core there, through hc connect
+herdrex hc ssh HOST --hc-session dev
+```
+
+They take the same SSH and bridge options as `herdrex ssh`. `herdrex tmux ssh` runs every tmux command, and the control-mode client of each attached session, over one shared SSH connection; `herdrex hc ssh` runs `hc connect` there. Uploads and downloads go to the remote host's files. `herdrex hc ssh` does not support `--new` or `--multi-host`. A new terminal whose directory does not exist over there, such as one a Rex client on another machine sends, starts in `hc`'s default directory instead.
 
 ### Or run herdrex on the other machine
 
@@ -203,6 +219,7 @@ The docs are in Chinese.
 
 - [Usage guide](docs/USAGE.md) covers local and remote setups, listeners, and troubleshooting.
 - [Herdr method reference](docs/ref/herdr-methods.md) and [Rex method reference](docs/ref/rex-methods.md) list API fields.
+- [Architecture](docs/ARCHITECTURE.md) explains the backend layer: one Go method per Rex call, the shared Common, and the Herdr, hc and tmux backends.
 
 ## License
 

@@ -50,7 +50,7 @@ func lsCommand() *cobra.Command {
 		Short: "List the herdrex bridges running on this machine",
 		Long: `ls lists the herdrex bridges running on this machine for this user: pid, the address Rex reaches it at, and the Herdr it serves.
 
---json prints them as a JSON array, one object per bridge, with pid, version, started_at, urls (the first is the one to hand out), backend ("" or "herdr" for Herdr, "hc" for herdr-core), herdr_socket (for herdrex ssh, the local end of the forwarded socket), ssh_host, temporary (--new) and log (--daemon).`,
+--json prints them as a JSON array, one object per bridge, with pid, version, started_at, urls (the first is the one to hand out), backend ("" or "herdr" for Herdr, "hc" for herdr-core, "tmux" for tmux), herdr_socket (for herdrex ssh, the local end of the forwarded socket), ssh_host, temporary (--new) and log (--daemon).`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -84,6 +84,11 @@ func printBridges(w io.Writer, rs []registry.Record, asJSON bool) error {
 		herdr := r.HerdrSocket
 		if r.Backend == registry.BackendHC {
 			herdr = "hc:" + herdr
+			if r.Temporary {
+				herdr += " (new)"
+			}
+		} else if r.Backend == registry.BackendTmux {
+			herdr = "tmux:" + herdr
 			if r.Temporary {
 				herdr += " (new)"
 			}

@@ -33,12 +33,15 @@ type Record struct {
 	Temporary   bool      `json:"temporary,omitempty"` // --new: the Herdr server goes away with the bridge
 	Log         string    `json:"log,omitempty"`       // --daemon: its log file
 }
+
+// Backend support backend
 type Backend string
 
 const (
 	BackendLegacy Backend = "" // same as BackendHerdr, but the empty string is what older bridges wrote
 	BackendHerdr  Backend = "herdr"
 	BackendHC     Backend = "hc"
+	BackendTmux   Backend = "tmux"
 )
 
 // Dir is where the records are: $XDG_STATE_HOME/herdrex/bridges, or

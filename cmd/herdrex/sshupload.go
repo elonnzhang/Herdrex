@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/elonnzhang/herdrex/internal/bridge"
+	"github.com/elonnzhang/herdrex/internal/backend"
 	rexpkg "github.com/elonnzhang/herdrex/pkg/rex"
 	"github.com/elonnzhang/herdrex/pkg/util"
 )
@@ -25,7 +25,7 @@ type sshUploads struct {
 	host string
 }
 
-var _ bridge.FileBackend = sshUploads{}
+var _ backend.Files = sshUploads{}
 
 // sshUploadMark starts the line that carries the remote path, so that what a
 // login shell prints before the command runs is ignored.
@@ -51,18 +51,27 @@ func (s sshUploads) runRemote(ctx context.Context, script string, stdin io.Reade
 	return out, nil
 }
 
+// sshDiscardScript removes an upload that Store wrote, and the private
+// directory Store made for it.
+const sshDiscardScript = `rm -f -- "$1" && rmdir -- "${1%/*}"`
+
 // Store writes data to name in a new private directory on the SSH host.
-func (s sshUploads) Store(ctx context.Context, name string, data []byte) (string, error) {
+func (s sshUploads) Store(ctx context.Context, name string, data []byte) (string, func(), error) {
 	out, err := s.runRemote(ctx, sshUploadScript, bytes.NewReader(data), name)
 	if err != nil {
-		return "", fmt.Errorf("write %s on %s: %w", name, s.host, err)
+		return "", nil, fmt.Errorf("write %s on %s: %w", name, s.host, err)
 	}
 	for line := range strings.Lines(string(out)) {
 		if path, ok := strings.CutPrefix(strings.TrimRight(line, "\r\n"), sshUploadMark); ok && path != "" {
-			return path, nil
+			discard := func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				_, _ = s.runRemote(ctx, sshDiscardScript, nil, path)
+			}
+			return path, discard, nil
 		}
 	}
-	return "", fmt.Errorf("write %s on %s: the remote command printed no path", name, s.host)
+	return "", nil, fmt.Errorf("write %s on %s: the remote command printed no path", name, s.host)
 }
 
 const sshHomeMark = "herdrex-home:"
@@ -146,14 +155,14 @@ for p in .[!.]* ..?* *; do
   fi
 done`
 
-func (s sshUploads) ListDir(ctx context.Context, dir, prefix string, limit int, includeFiles bool) (bridge.ListDirResult, error) {
+func (s sshUploads) ListDir(ctx context.Context, dir, prefix string, limit int, includeFiles bool) (backend.ListDirResult, error) {
 	inc := "0"
 	if includeFiles {
 		inc = "1"
 	}
 	out, err := s.runRemote(ctx, sshListDirScript, nil, dir, inc)
 	if err != nil {
-		return bridge.ListDirResult{}, err
+		return backend.ListDirResult{}, err
 	}
 	header, body, hasBegin := bytes.Cut(out, []byte(sshDirBeginMark))
 	status := "denied"
@@ -164,12 +173,16 @@ func (s sshUploads) ListDir(ctx context.Context, dir, prefix string, limit int, 
 		}
 	}
 	if status != "ok" {
-		return bridge.ListDirResult{Status: status, Entries: []bridge.DirEntry{}}, nil
+		return backend.ListDirResult{Status: status, Entries: []backend.Entry{}}, nil
 	}
 	if !hasBegin {
-		return bridge.ListDirResult{Status: "denied", Entries: []bridge.DirEntry{}}, nil
+		return backend.ListDirResult{Status: "denied", Entries: []backend.Entry{}}, nil
 	}
-	var raw []bridge.DirEntry
+	type dirEntry struct {
+		name          string
+		symlink, file bool
+	}
+	var raw []dirEntry
 	lowerPrefix := strings.ToLower(prefix)
 	for rec := range bytes.SplitSeq(body, []byte{0}) {
 		if len(rec) == 0 {
@@ -187,25 +200,29 @@ func (s sshUploads) ListDir(ctx context.Context, dir, prefix string, limit int, 
 		if lowerPrefix != "" && !strings.HasPrefix(strings.ToLower(name), lowerPrefix) {
 			continue
 		}
-		raw = append(raw, bridge.DirEntry{
-			Name:    name,
-			Symlink: strings.Contains(flags, "l"),
-			File:    strings.HasPrefix(flags, "f"),
-		})
+		raw = append(raw, dirEntry{name, strings.Contains(flags, "l"), strings.HasPrefix(flags, "f")})
 	}
-	sort.Slice(raw, func(i, j int) bool { return raw[i].Name < raw[j].Name })
-	entries := []bridge.DirEntry{}
+	sort.Slice(raw, func(i, j int) bool { return raw[i].name < raw[j].name })
+	entries := []backend.Entry{}
 	truncated := false
 	approxBytes := 0
-	for _, ent := range raw {
-		if len(entries) >= limit || approxBytes+len(ent.Name)+48 > 512<<10 {
+	yes := true
+	for _, d := range raw {
+		if len(entries) >= limit || approxBytes+len(d.name)+48 > 512<<10 {
 			truncated = true
 			break
 		}
+		ent := backend.Entry{Name: d.name}
+		if d.symlink {
+			ent.Symlink = &yes
+		}
+		if d.file {
+			ent.File = &yes
+		}
 		entries = append(entries, ent)
-		approxBytes += len(ent.Name) + 48
+		approxBytes += len(d.name) + 48
 	}
-	return bridge.ListDirResult{Status: "ok", Entries: entries, Truncated: truncated}, nil
+	return backend.ListDirResult{Status: "ok", Entries: entries, Truncated: truncated}, nil
 }
 
 const (
@@ -254,21 +271,21 @@ else
   printf "\n` + sshStatOKMark + `%s::::%s\n" "$sz" "$now"
 fi`
 
-func (s sshUploads) StatRegular(ctx context.Context, path string) (bridge.FileMeta, error) {
+func (s sshUploads) StatRegular(ctx context.Context, path string) (backend.FileMeta, error) {
 	out, err := s.runRemote(ctx, sshStatScript, nil, path)
 	if err != nil {
-		return bridge.FileMeta{}, rexpkg.NewError(rexpkg.CodeConflict, err.Error(), 400)
+		return backend.FileMeta{}, rexpkg.NewError(rexpkg.CodeConflict, err.Error(), 400)
 	}
 	for line := range strings.Lines(string(out)) {
 		line = strings.TrimRight(line, "\r\n")
 		if code, ok := strings.CutPrefix(line, sshStatErrMark); ok {
 			switch code {
 			case "not_found":
-				return bridge.FileMeta{}, rexpkg.NewError(rexpkg.CodeNotFound, "file not found: "+path, 404)
+				return backend.FileMeta{}, rexpkg.NewError(rexpkg.CodeNotFound, "file not found: "+path, 404)
 			case "not_regular":
-				return bridge.FileMeta{}, rexpkg.NewError(rexpkg.CodeBadRequest, "only regular files can be downloaded", 400)
+				return backend.FileMeta{}, rexpkg.NewError(rexpkg.CodeBadRequest, "only regular files can be downloaded", 400)
 			case "refused":
-				return bridge.FileMeta{}, rexpkg.NewError(rexpkg.CodeRefused, "permission denied: "+path, 403)
+				return backend.FileMeta{}, rexpkg.NewError(rexpkg.CodeRefused, "permission denied: "+path, 403)
 			}
 		}
 		if rest, ok := strings.CutPrefix(line, sshStatOKMark); ok {
@@ -307,10 +324,10 @@ func (s sshUploads) StatRegular(ctx context.Context, path string) (bridge.FileMe
 					ino = iv
 				}
 			}
-			return bridge.FileMeta{Size: sz, ModTime: mod, Ino: ino, Ctime: ctime}, nil
+			return backend.FileMeta{Size: sz, ModTime: mod, Ino: ino, Ctime: ctime}, nil
 		}
 	}
-	return bridge.FileMeta{}, rexpkg.NewError(rexpkg.CodeConflict, "could not stat "+path+" on "+s.host, 400)
+	return backend.FileMeta{}, rexpkg.NewError(rexpkg.CodeConflict, "could not stat "+path+" on "+s.host, 400)
 }
 
 const (

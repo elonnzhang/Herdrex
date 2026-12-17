@@ -2,7 +2,7 @@
 
 Usage:
   python3 -I tools/apidoc/gen.py HERDR_SCHEMA REX_API_JSON OUT_DIR [REX_CREATORS_JSON]
-  python3 -I tools/apidoc/gen.py --bridge-help REX_API_JSON internal/bridge/rex-help.json
+  python3 -I tools/apidoc/gen.py --bridge-help REX_API_JSON internal/backend/rex-help.json
 
 HERDR_SCHEMA is docs/next/api/herdr-api.schema.json from the Herdr source tree.
 REX_API_JSON is the output of `rex api list --json` against a Rex server.

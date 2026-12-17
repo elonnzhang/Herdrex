@@ -527,3 +527,23 @@ func ctx(t *testing.T) context.Context {
 	t.Cleanup(cancel)
 	return c
 }
+
+func TestListenFromMovesUp(t *testing.T) {
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	base := netip.MustParseAddrPort(busy.Addr().String())
+	if _, err := ListenFrom(base, false, nil, false); !errors.Is(err, syscall.EADDRINUSE) {
+		t.Fatalf("ListenFrom without auto on a busy port: %v, want EADDRINUSE", err)
+	}
+	lns, err := ListenFrom(base, true, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lns[0].Close()
+	if got := netip.MustParseAddrPort(lns[0].Addr().String()).Port(); got <= base.Port() {
+		t.Fatalf("ListenFrom with auto took port %d, want one above %d", got, base.Port())
+	}
+}

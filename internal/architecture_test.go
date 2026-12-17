@@ -16,20 +16,31 @@ func TestPackageBoundaries(t *testing.T) {
 	for _, boundary := range []struct {
 		source    string
 		forbidden []string
+		shallow   bool // leave out the packages below source
 	}{
-		{"pkg/rex", []string{"pkg/herdr", "pkg/hc", "internal", "cmd"}},
-		{"pkg/herdr", []string{"pkg/rex", "pkg/hc", "internal", "cmd"}},
-		{"pkg/hc", []string{"pkg/rex", "pkg/herdr", "internal", "cmd"}},
-		{"pkg/util", []string{"pkg/rex", "pkg/herdr", "pkg/hc", "internal", "cmd"}},
-		{"internal", []string{"cmd"}},
-		{"internal/model", []string{"internal/bridge", "internal/hcbridge", "internal/e2e"}},
-		{"internal/bridge", []string{"pkg/hc", "internal/hcbridge", "cmd"}},
-		{"internal/hcbridge", []string{"pkg/herdr", "internal/bridge", "cmd"}},
+		{"pkg/rex", []string{"pkg/herdr", "pkg/hc", "pkg/tmux", "internal", "cmd"}, false},
+		{"pkg/herdr", []string{"pkg/rex", "pkg/hc", "pkg/tmux", "internal", "cmd"}, false},
+		{"pkg/hc", []string{"pkg/rex", "pkg/herdr", "pkg/tmux", "internal", "cmd"}, false},
+		{"pkg/tmux", []string{"pkg/rex", "pkg/herdr", "pkg/hc", "internal", "cmd"}, false},
+		{"pkg/util", []string{"pkg/rex", "pkg/herdr", "pkg/hc", "pkg/tmux", "internal", "cmd"}, false},
+		{"internal", []string{"cmd"}, false},
+		{"internal/model", []string{"internal/backend", "internal/e2e"}, false},
+		{"internal/backend", []string{"pkg/herdr", "pkg/hc", "pkg/tmux", "internal/model", "internal/backend/herdr", "internal/backend/hc", "internal/backend/tmux", "cmd"}, true},
+		{"internal/backend/herdr", []string{"pkg/hc", "pkg/tmux", "internal/backend/hc", "internal/backend/tmux", "cmd"}, false},
+		{"internal/backend/hc", []string{"pkg/herdr", "pkg/tmux", "internal/backend/herdr", "internal/backend/tmux", "cmd"}, false},
+		{"internal/backend/tmux", []string{"pkg/herdr", "pkg/hc", "internal/model", "internal/backend/herdr", "internal/backend/hc", "cmd"}, false},
 	} {
 		t.Run(boundary.source, func(t *testing.T) {
-			err := filepath.WalkDir(filepath.Join("..", boundary.source), func(path string, entry fs.DirEntry, err error) error {
-				if err != nil || entry.IsDir() || filepath.Ext(path) != ".go" {
+			root := filepath.Join("..", boundary.source)
+			err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+				if err != nil {
 					return err
+				}
+				if entry.IsDir() && boundary.shallow && path != root {
+					return fs.SkipDir
+				}
+				if entry.IsDir() || filepath.Ext(path) != ".go" {
+					return nil
 				}
 				file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
 				if err != nil {

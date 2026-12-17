@@ -83,18 +83,19 @@ type FakeServer struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 
-	mu       sync.Mutex
-	nextTerm map[string]int // machine -> counter
-	nextCh   uint32
-	seq      uint64
-	terms    map[string]*fakeTerm
-	order    []string
-	machines map[string]Machine
-	docs     map[string]*fakeDoc
-	puts     map[string][]byte
-	subs     []*fakeEventSub
-	conns    map[net.Conn]struct{}
-	closed   bool
+	mu        sync.Mutex
+	strictCWD bool
+	nextTerm  map[string]int // machine -> counter
+	nextCh    uint32
+	seq       uint64
+	terms     map[string]*fakeTerm
+	order     []string
+	machines  map[string]Machine
+	docs      map[string]*fakeDoc
+	puts      map[string][]byte
+	subs      []*fakeEventSub
+	conns     map[net.Conn]struct{}
+	closed    bool
 	// EarlyPaintBeforeReply sends a terminal's first paint frame before the
 	// channel=0 attach RPC reply, to test early-frame buffering.
 	EarlyPaintBeforeReply bool
@@ -163,6 +164,14 @@ func (fs *FakeServer) Close() error {
 }
 
 // AddMachine registers a remote machine in machine.list.
+// SetStrictCWD makes terminal.run refuse a local cwd that does not exist,
+// as hc does.
+func (fs *FakeServer) SetStrictCWD(on bool) {
+	fs.mu.Lock()
+	fs.strictCWD = on
+	fs.mu.Unlock()
+}
+
 func (fs *FakeServer) AddMachine(m Machine) {
 	fs.mu.Lock()
 	fs.machines[m.Name] = m
@@ -637,6 +646,13 @@ func (fs *FakeServer) handleRPC(fc *fakeConn, payload []byte) {
 			return
 		}
 		fs.mu.Lock()
+		if fs.strictCWD && p.On == "" && p.CWD != "" {
+			if st, err := os.Stat(p.CWD); err != nil || !st.IsDir() {
+				fs.mu.Unlock()
+				sendErr(-32000, "spawn_failed", "cannot start: No such file or directory (os error 2)")
+				return
+			}
+		}
 		if p.On != "" {
 			if _, ok := fs.machines[p.On]; !ok {
 				fs.mu.Unlock()

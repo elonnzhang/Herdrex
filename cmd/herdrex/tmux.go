@@ -1,0 +1,156 @@
+package main
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"log"
+	"strings"
+	"time"
+
+	"github.com/elonnzhang/herdrex/internal/backend"
+	tmuxbackend "github.com/elonnzhang/herdrex/internal/backend/tmux"
+	"github.com/elonnzhang/herdrex/internal/registry"
+	rexsvr "github.com/elonnzhang/herdrex/pkg/rex/server"
+	"github.com/elonnzhang/herdrex/pkg/tmux"
+	"github.com/spf13/pflag"
+)
+
+const (
+	defaultTmuxHost = "tmux"
+	testTmuxHost    = "tmux-in-Rex"
+)
+
+const tmuxLong = `tmux serves a tmux server as a Rex host: its sessions are Rex sessions, its windows are windows and its panes are blocks. Rex's floating layers have no tmux counterpart, so each one is a pane of a window of its own that records the window it floats over; they show as windows to anyone who attaches to the server with tmux itself.
+
+Without options it serves the tmux this process runs in ($TMUX), else tmux's default socket. --tmux-socket (-S) and --tmux-name (-L) name another one. --start starts a server there and stops it on exit; --new starts one of its own under /tmp, and stops it and removes its files on exit.`
+
+const tmuxExample = `
+  # serve the tmux server you are in (or the default one) on 127.0.0.1:7390
+  herdrex tmux --add-host
+
+  # serve a named tmux server (tmux -L work)
+  herdrex tmux --tmux-name work --add-host=work
+
+  # start an isolated tmux server under /tmp, serve it, stop it on Ctrl+C
+  herdrex tmux --new --add-host=x
+
+  # try it without touching your tmux; Ctrl+C undoes everything
+  herdrex tmux test`
+
+type tmuxOptions struct {
+	options
+	tmuxSocket string
+	tmuxName   string
+	driver     tmux.Driver // tests give a fake server; nil drives tmux itself
+}
+
+func (o *tmuxOptions) opts() *options { return &o.options }
+
+func (o *tmuxOptions) info() hostInfo {
+	return hostInfo{
+		name:        "tmux",
+		title:       "a tmux server",
+		defaultHost: defaultTmuxHost,
+		backend:     registry.BackendTmux,
+		long:        tmuxLong,
+		example:     tmuxExample,
+		testLong: `test starts a tmux server of its own under /tmp, serves it as a Rex host and adds that host to your Rex hosts, so you can try the tmux backend in Rex.app or with rex -S ` + testTmuxHost + ` without touching your own tmux.
+
+Ctrl+C removes the Rex host (or restores an existing one), stops the isolated tmux server and removes its files.`,
+		sshLong:    "By default it serves the remote host's default tmux server. --tmux-socket PATH and --tmux-name NAME name another one there (spelled long: -S and -L are ssh's). --start starts a server there and stops it on exit; --new starts one of its own and stops it on exit. Every tmux command runs over the shared SSH connection.",
+		sshExample: "\n  herdrex tmux ssh --tmux-name work HOST\n  herdrex tmux ssh --new HOST",
+	}
+}
+
+func (o *tmuxOptions) addFlags(f *pflag.FlagSet, remote bool) {
+	if remote {
+		f.StringVar(&o.tmuxSocket, "tmux-socket", "", "socket path of the tmux server on the remote host (tmux -S); default: its default socket")
+		f.StringVar(&o.tmuxName, "tmux-name", "", "socket name of the tmux server on the remote host (tmux -L)")
+	} else {
+		f.StringVarP(&o.tmuxSocket, "tmux-socket", "S", "", "socket path of the tmux server (tmux -S); default: the tmux this process runs in ($TMUX), else tmux's default socket")
+		f.StringVarP(&o.tmuxName, "tmux-name", "L", "", "socket name of the tmux server (tmux -L)")
+	}
+	f.BoolVar(&o.start, "start", false, "start a tmux server at --tmux-socket or --tmux-name, and stop it on exit")
+	f.BoolVar(&o.temp, "new", false, "start a tmux server of its own (tmux -L herdrex-test-XXXX), serve it, and stop it on exit")
+}
+
+func (o *tmuxOptions) testFlags(*pflag.FlagSet) { o.temp = true }
+
+func (o *tmuxOptions) check(f *pflag.FlagSet, _ bool) error {
+	switch {
+	case f.Changed("tmux-socket") && f.Changed("tmux-name"):
+		return fmt.Errorf("--tmux-socket and --tmux-name name the same thing; give one")
+	case o.temp && (o.start || f.Changed("tmux-socket") || f.Changed("tmux-name")):
+		return fmt.Errorf("--new picks the socket itself and cannot be used with --start, --tmux-socket or --tmux-name")
+	case o.start && !f.Changed("tmux-socket") && !f.Changed("tmux-name"):
+		return fmt.Errorf("--start needs --tmux-socket or --tmux-name to say where to start the server")
+	}
+	return nil
+}
+
+// runTmux serves o's tmux server on this machine.
+func runTmux(ctx context.Context, o tmuxOptions) error { return serveHost(ctx, &o, nil) }
+
+func (o *tmuxOptions) open(ctx context.Context, r *remote, undo *undoStack) (*opened, error) {
+	drv := o.driver
+	target := tmux.ResolveTarget(o.tmuxSocket, o.tmuxName)
+	where := ""
+	if r != nil {
+		target = tmux.Target{SocketPath: o.tmuxSocket, SocketName: o.tmuxName, Via: r.via()}
+		where = " on " + r.host
+	}
+	if drv == nil {
+		if err := tmux.CheckVersion(ctx, target); err != nil {
+			return nil, fmt.Errorf("tmux%s: %w", where, err)
+		}
+		switch {
+		case o.temp:
+			srv, err := tmux.StartIsolatedServer(ctx, target.Via...)
+			if err != nil {
+				return nil, fmt.Errorf("start isolated tmux%s: %w", where, err)
+			}
+			undo.add(srv.Stop)
+			target = srv.Target
+			log.Printf("started isolated tmux%s; try `tmux -u %s attach` there in another terminal", where, strings.Join(target.BaseArgs()[1:], " "))
+		case o.start:
+			srv, err := tmux.StartServerAt(ctx, target)
+			if err != nil {
+				return nil, err
+			}
+			undo.add(srv.Stop)
+		}
+		drv = tmux.NewCLIDriver(target)
+	}
+	undo.add(func(context.Context) error { return drv.Close() })
+	info, err := drv.Ping(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("cannot reach tmux (%s%s): %w (start tmux first, or pass --new or --start)", target.Label(), where, err)
+	}
+	serverID := cmp.Or(info.SocketPath, target.Label())
+	if r != nil {
+		serverID = r.host + ":" + serverID
+	}
+
+	b := tmuxbackend.New(drv, serverID)
+	b.Notify = o.notify
+	if r != nil {
+		b.Files, b.Hostname = r.files(), r.hostname(ctx)
+	}
+	undo.add(func(context.Context) error { b.Close(); return nil })
+	if err := backend.Register(rexsvr.New(), b); err != nil {
+		return nil, err
+	}
+	if err := b.Refresh(ctx); err != nil {
+		return nil, fmt.Errorf("cannot read tmux (%s): %w", serverID, err)
+	}
+	return &opened{
+		handler:      b.Srv,
+		setListeners: func(l []backend.Listener) { b.Listeners = l },
+		watch: func(ctx context.Context) {
+			go b.Watch(ctx)
+			go b.Poll(ctx, 5*time.Second)
+		},
+		label: serverID,
+	}, nil
+}

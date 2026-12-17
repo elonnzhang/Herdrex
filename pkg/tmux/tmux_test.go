@@ -1,0 +1,416 @@
+package tmux
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestParseLayoutJSON(t *testing.T) {
+	c, err := ParseLayout(`{"V":2,"L":{"t":"h","w":159,"h":48,"x":0,"y":0,"c":[{"t":"p","w":79,"h":48,"x":0,"y":0,"l":0,"i":0,"I":"%0"},{"t":"p","w":79,"h":48,"x":80,"y":0,"a":true,"i":1,"I":"%2"}]}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Direction != "horizontal" || c.Before.PaneID != "%0" || c.After.PaneID != "%2" {
+		t.Fatalf("layout = %+v", c)
+	}
+	if c.Ratio < 0.49 || c.Ratio > 0.51 {
+		t.Fatalf("ratio = %v", c.Ratio)
+	}
+}
+
+func TestParseLayoutClassic(t *testing.T) {
+	c, err := ParseLayout("f91d,120x40,0,0{60x40,0,0,0,59x40,61,0,1}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Direction != "horizontal" || c.Before.PaneID != "%0" || c.After.PaneID != "%1" {
+		t.Fatalf("layout = %+v", c)
+	}
+	// Three children nest to the right, by the cells they take.
+	c, err = ParseLayout("120x30,0,0[120x9,0,0,0,120x10,0,10,1,120x9,0,21,2]")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Direction != "vertical" || c.Before.PaneID != "%0" || c.After.Direction != "vertical" ||
+		c.After.Before.PaneID != "%1" || c.After.After.PaneID != "%2" {
+		t.Fatalf("layout = %+v", c)
+	}
+	if want := 9.0 / 28.0; c.Ratio < want-0.01 || c.Ratio > want+0.01 {
+		t.Fatalf("outer ratio = %v, want %v", c.Ratio, want)
+	}
+	if want := 10.0 / 19.0; c.After.Ratio < want-0.01 || c.After.Ratio > want+0.01 {
+		t.Fatalf("inner ratio = %v, want %v", c.After.Ratio, want)
+	}
+	// Nested splits.
+	c, err = ParseLayout("c3a7,80x24,0,0{40x24,0,0,0,39x24,41,0[39x12,41,0,1,39x11,41,13,2]}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Leaves(nil); !slices.Equal(got, []string{"%0", "%1", "%2"}) {
+		t.Fatalf("leaves = %v", got)
+	}
+	for _, bad := range []string{"", "x", "80x24,0,0{40x24,0,0,0", "80x24,0,0[1x1,0,0,0]", `{"V":2,"L":{"t":"q"}}`} {
+		if _, err := ParseLayout(bad); err == nil {
+			t.Errorf("ParseLayout(%q) succeeded", bad)
+		}
+	}
+}
+
+func TestUnescapeOctalAndOutput(t *testing.T) {
+	for in, want := range map[string]string{
+		`  lead`:                     "  lead",
+		`\033[31mred\033[0m\015\012`: "\x1b[31mred\x1b[0m\r\n",
+		`back\134slash`:              `back\slash`,
+		`中文🚀`:                        "中文🚀",
+		`trunc\03`:                   `trunc\03`,
+		`\08x`:                       `\08x`,
+	} {
+		if got := string(UnescapeOctal(in)); got != want {
+			t.Errorf("UnescapeOctal(%q) = %q, want %q", in, got, want)
+		}
+	}
+	id, data, ok := ParseOutputNotification(`%output %3  two spaces\015`)
+	if !ok || id != "%3" || string(data) != " two spaces\r" {
+		t.Fatalf("output = %q %q %v", id, data, ok)
+	}
+	id, data, ok = ParseOutputNotification(`%extended-output %4 12 : x\033y: z`)
+	if !ok || id != "%4" || string(data) != "x\x1by: z" {
+		t.Fatalf("extended = %q %q %v", id, data, ok)
+	}
+	if _, _, ok := ParseOutputNotification("%window-add @1"); ok {
+		t.Fatal("window-add parsed as output")
+	}
+	if got := string(unescapeCapture(`a\\b\033c`)); got != "a\\b\x1bc" {
+		t.Fatalf("unescapeCapture = %q", got)
+	}
+}
+
+func TestSpawnCommand(t *testing.T) {
+	for _, tc := range []struct {
+		p    SpawnParams
+		want []string
+	}{
+		{SpawnParams{}, nil},
+		{SpawnParams{Line: "echo hi"}, []string{"--", "echo hi"}},
+		{SpawnParams{Argv: []string{"/bin/my sh"}}, []string{"--", "exec '/bin/my sh'"}},
+		{SpawnParams{Argv: []string{"sh", "-c", "echo hi"}}, []string{"--", "sh", "-c", "echo hi"}},
+	} {
+		if got := spawnCommand(tc.p); !slices.Equal(got, tc.want) {
+			t.Errorf("spawnCommand(%+v) = %q, want %q", tc.p, got, tc.want)
+		}
+	}
+}
+
+func TestTargetAndEnv(t *testing.T) {
+	t.Setenv("TMUX", "/tmp/outer,123,0")
+	if got := ResolveTarget("", ""); got.SocketPath != "/tmp/outer" {
+		t.Fatalf("target from $TMUX = %+v", got)
+	}
+	if got := ResolveTarget("/x/y.sock", "n"); got.SocketPath != "/x/y.sock" || got.SocketName != "" {
+		t.Fatalf("explicit path = %+v", got)
+	}
+	if got := ResolveTarget("", "work"); got.SocketName != "work" {
+		t.Fatalf("explicit name = %+v", got)
+	}
+	t.Setenv("TMUX", "")
+	if got := ResolveTarget("", ""); got.SocketName != "default" || got.Label() != "default" {
+		t.Fatalf("default target = %+v", got)
+	}
+	args := Target{SocketPath: "/s"}.BaseArgs()
+	if !slices.Equal(args, []string{"-u", "-S", "/s"}) {
+		t.Fatalf("base args = %v", args)
+	}
+	env := CleanEnv([]string{"A=1", "TMUX=/x,1,0", "TMUX_PANE=%1", "TMUXX=2"})
+	if !slices.Equal(env, []string{"A=1", "TMUXX=2"}) {
+		t.Fatalf("CleanEnv = %v", env)
+	}
+}
+
+func TestFakeServer(t *testing.T) {
+	ctx := context.Background()
+	f := NewFakeServer()
+	a, err := f.NewSession(ctx, SpawnParams{SessionName: "a", CWD: "/tmp/a", Argv: []string{"sh"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.NewSession(ctx, SpawnParams{SessionName: "a"}); err == nil {
+		t.Fatal("duplicate session name accepted")
+	}
+	sp, err := f.SplitWindow(ctx, SpawnParams{TargetPane: a.PaneID, Horizontal: true, Percent: 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, _ := f.Snapshot(ctx)
+	if len(snap.Sessions) != 1 || len(snap.Windows) != 1 || len(snap.Panes) != 2 {
+		t.Fatalf("snapshot = %+v", snap)
+	}
+	lay, err := ParseLayout(snap.Windows[0].Layout)
+	if err != nil || lay.Before.PaneID != a.PaneID || lay.After.PaneID != sp.PaneID || lay.Ratio < 0.65 || lay.Ratio > 0.75 {
+		t.Fatalf("layout %q -> %+v, %v", snap.Windows[0].Layout, lay, err)
+	}
+	// Break and join.
+	win, err := f.BreakPane(ctx, sp.PaneID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap, _ = f.Snapshot(ctx); len(snap.Windows) != 2 {
+		t.Fatalf("after break: %d windows", len(snap.Windows))
+	}
+	if err := f.JoinPane(ctx, sp.PaneID, a.PaneID, false, false, 50); err != nil {
+		t.Fatal(err)
+	}
+	if snap, _ = f.Snapshot(ctx); len(snap.Windows) != 1 || snap.Windows[0].ID != a.WindowID {
+		t.Fatalf("after join: %+v (broken window %s)", snap.Windows, win)
+	}
+	// Options and streams.
+	if err := f.SetOption(ctx, "pane", a.PaneID, "@rex_label", "x"); err != nil {
+		t.Fatal(err)
+	}
+	if snap, _ = f.Snapshot(ctx); snap.Panes[0].RexLabel != "x" {
+		t.Fatalf("option lost: %+v", snap.Panes[0])
+	}
+	st, err := f.OpenSessionStream(ctx, a.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got bytes.Buffer
+	var mu sync.Mutex
+	_, cancel, err := st.SubscribeAndCapture(ctx, a.PaneID, func(b []byte) { mu.Lock(); got.Write(b); mu.Unlock() })
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteOutput(a.PaneID, []byte("hello"))
+	cancel()
+	f.WriteOutput(a.PaneID, []byte("ignored"))
+	mu.Lock()
+	if got.String() != "hello" {
+		t.Fatalf("stream got %q", got.String())
+	}
+	mu.Unlock()
+	// Killing the last pane of the last window removes the session and ends the stream.
+	for _, p := range snap.Panes {
+		f.KillPane(ctx, p.ID)
+	}
+	select {
+	case <-st.Done():
+	case <-time.After(time.Second):
+		t.Fatal("stream outlived its session")
+	}
+	if snap, _ = f.Snapshot(ctx); len(snap.Sessions) != 0 {
+		t.Fatalf("session left: %+v", snap)
+	}
+}
+
+// TestRealTmux runs against a tmux server of its own, under /tmp, that
+// reads no configuration; it never reaches the user's tmux.
+func TestRealTmux(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux is not installed")
+	}
+	t.Setenv("TMUX", "")
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	missing := NewCLIDriver(Target{SocketPath: filepath.Join(os.TempDir(), "hrx-tmux-missing.sock")})
+	if _, err := missing.Ping(ctx); err == nil {
+		t.Fatal("Ping found a server where there is none")
+	}
+	if _, err := os.Stat(missing.Target.SocketPath); err == nil {
+		t.Fatal("Ping started a server")
+	}
+
+	srv, err := StartIsolatedServer(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { srv.Stop(context.Background()) })
+	if !strings.HasPrefix(srv.Target.SocketName, "herdrex-test-") {
+		t.Fatalf("isolated server target = %+v", srv.Target)
+	}
+	d := NewCLIDriver(srv.Target)
+	info, err := d.Ping(ctx)
+	if err != nil || info.Version == "" {
+		t.Fatalf("Ping = %+v, %v", info, err)
+	}
+	if _, err := StartServerAt(ctx, srv.Target); err == nil {
+		t.Fatal("StartServerAt took over a running server")
+	}
+	snap, err := d.Snapshot(ctx)
+	if err != nil || len(snap.Sessions) != 0 {
+		t.Fatalf("empty server snapshot = %+v, %v", snap, err)
+	}
+
+	a, err := d.NewSession(ctx, SpawnParams{SessionName: "one", CWD: "/tmp", Env: map[string]string{"HRX_T": "yes"}, Argv: []string{"sh", "-c", "echo $HRX_T:$PWD; exec sh"}, Width: 80, Height: 24})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SetOption(ctx, "pane", a.PaneID, "@rex_label", "my label"); err != nil {
+		t.Fatal(err)
+	}
+	sp, err := d.SplitWindow(ctx, SpawnParams{TargetPane: a.PaneID, Horizontal: true, Percent: 50, Argv: []string{"sh"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err = d.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Sessions) != 1 || len(snap.Windows) != 1 || len(snap.Panes) != 2 {
+		t.Fatalf("snapshot = %+v", snap)
+	}
+	lay, err := ParseLayout(snap.Windows[0].Layout)
+	if err != nil || lay.IsLeaf() || lay.Direction != "horizontal" || lay.Before.PaneID != a.PaneID || lay.After.PaneID != sp.PaneID {
+		t.Fatalf("layout %q -> %+v, %v", snap.Windows[0].Layout, lay, err)
+	}
+	for _, p := range snap.Panes {
+		if p.ID == a.PaneID && p.RexLabel != "my label" {
+			t.Fatalf("pane label = %q", p.RexLabel)
+		}
+	}
+
+	// A control stream: capture, then live output, typing and resizing.
+	st, err := d.OpenSessionStream(ctx, a.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	var mu sync.Mutex
+	var live bytes.Buffer
+	capt, stop, err := st.SubscribeAndCapture(ctx, a.PaneID, func(b []byte) { mu.Lock(); live.Write(b); mu.Unlock() })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	if capt.Width == 0 || capt.Height != 24 || len(capt.NormalVisible) != capt.Height {
+		t.Fatalf("capture = %+v", capt)
+	}
+	waitFor := func(what string, ok func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+			mu.Lock()
+			done := ok()
+			mu.Unlock()
+			if done {
+				return
+			}
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		t.Fatalf("timed out waiting for %s; live = %q", what, live.String())
+	}
+	if err := st.SendBytes(ctx, a.PaneID, []byte("echo 中文_$((40+2))\r")); err != nil {
+		t.Fatal(err)
+	}
+	waitFor("typed output", func() bool { return strings.Contains(live.String(), "中文_42") })
+	if err := st.ResizeWindow(ctx, a.WindowID, 100, 30); err != nil {
+		t.Fatal(err)
+	}
+	waitFor("resize", func() bool {
+		s, err := d.Snapshot(ctx)
+		return err == nil && len(s.Windows) == 1 && s.Windows[0].Width == 100 && s.Windows[0].Height == 30
+	})
+
+	// Formatting and clearing.
+	if text, err := d.FormatPane(ctx, a.PaneID, false, false, 100); err != nil || !strings.Contains(text, "42") {
+		t.Fatalf("FormatPane = %q, %v", text, err)
+	}
+	if err := d.ClearHistory(ctx, a.PaneID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Moving, breaking and joining.
+	b, err := d.NewSession(ctx, SpawnParams{SessionName: "two", Argv: []string{"sh"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.MoveWindow(ctx, b.SessionID, b.WindowID, a.SessionID, "", true); err != nil {
+		t.Fatal(err)
+	}
+	snap, _ = d.Snapshot(ctx)
+	if len(snap.Sessions) != 1 || len(snap.Windows) != 2 {
+		t.Fatalf("after move: %+v", snap)
+	}
+	if err := d.MoveWindow(ctx, a.SessionID, b.WindowID, a.SessionID, a.WindowID, false); err != nil {
+		t.Fatal(err)
+	}
+	snap, _ = d.Snapshot(ctx)
+	if i := slices.IndexFunc(snap.Windows, func(w Window) bool { return w.ID == b.WindowID }); i < 0 || snap.Windows[i].Index != 0 {
+		t.Fatalf("window not moved before: %+v", snap.Windows)
+	}
+	nw, err := d.BreakPane(ctx, sp.PaneID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.JoinPane(ctx, sp.PaneID, a.PaneID, false, false, 50); err != nil {
+		t.Fatal(err)
+	}
+	snap, _ = d.Snapshot(ctx)
+	if i := slices.IndexFunc(snap.Windows, func(w Window) bool { return w.ID == nw }); i >= 0 {
+		t.Fatalf("broken window %s survived the join", nw)
+	}
+	if err := d.SetZoom(ctx, a.WindowID, a.PaneID, true); err != nil {
+		t.Fatal(err)
+	}
+	snap, _ = d.Snapshot(ctx)
+	if i := slices.IndexFunc(snap.Windows, func(w Window) bool { return w.ID == a.WindowID }); i < 0 || !snap.Windows[i].Zoomed {
+		t.Fatalf("window not zoomed: %+v", snap.Windows)
+	}
+
+	// Topology events.
+	events := make(chan struct{}, 16)
+	wctx, wcancel := context.WithCancel(ctx)
+	defer wcancel()
+	go d.WatchTopology(wctx, a.SessionID, func() {
+		select {
+		case events <- struct{}{}:
+		default:
+		}
+	})
+	time.Sleep(300 * time.Millisecond)
+	if _, err := d.NewWindow(ctx, SpawnParams{SessionID: a.SessionID, Detached: true, Argv: []string{"sh"}}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-events:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no topology event for a new window")
+	}
+
+	// A pane that exits goes away, and its stream notices the session end.
+	if err := d.KillSession(ctx, a.SessionID); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-st.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("control stream outlived its session")
+	}
+	if err := srv.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Ping(ctx); err == nil {
+		t.Fatal("the server outlived Stop")
+	}
+}
+
+func TestOlder(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		want bool
+	}{
+		{"1.8", "3.2", true}, {"3.1c", "3.2", true}, {"3.2", "3.2", false}, {"3.2a", "3.2", false},
+		{"3.10", "3.2", false}, {"4.0", "3.2", false}, {"master", "3.2", false},
+	} {
+		if got := older(c.a, c.b); got != c.want {
+			t.Errorf("older(%q, %q) = %v, want %v", c.a, c.b, got, c.want)
+		}
+	}
+}

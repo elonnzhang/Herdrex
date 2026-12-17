@@ -308,13 +308,23 @@ func ListenAutoPort(start int, auto bool, lanIPs []netip.Addr, ts bool) ([]net.L
 	if start < 1 || start > 65535 {
 		return nil, fmt.Errorf("--port %d: want 1 to 65535", start)
 	}
+	return ListenFrom(netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(start)), auto, lanIPs, ts)
+}
+
+// ListenFrom binds base with the addresses ListenSelected adds to it, all on
+// base's port; with auto, on the first port from it upward where they are
+// all free.
+func ListenFrom(base netip.AddrPort, auto bool, lanIPs []netip.Addr, ts bool) ([]net.Listener, error) {
+	start := int(base.Port())
+	if start < 1 {
+		return nil, fmt.Errorf("--port %d: want 1 to 65535", start)
+	}
 	last := start
 	if auto {
 		last = 65535
 	}
-	ip := netip.MustParseAddr("127.0.0.1")
 	for port := start; port <= last; port++ {
-		addrs, err := ListenSelected(netip.AddrPortFrom(ip, uint16(port)), lanIPs, ts)
+		addrs, err := ListenSelected(netip.AddrPortFrom(base.Addr(), uint16(port)), lanIPs, ts)
 		if err != nil {
 			return nil, err
 		}
@@ -326,7 +336,7 @@ func ListenAutoPort(start int, auto bool, lanIPs []netip.Addr, ts bool) ([]net.L
 			return nil, err
 		}
 	}
-	return nil, fmt.Errorf("no available loopback port from %d through %d", start, last)
+	return nil, fmt.Errorf("no available port on %s from %d through %d", base.Addr(), start, last)
 }
 
 // AllowList is the set of networks that may use the bridge (--allow), and for

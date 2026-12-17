@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/elonnzhang/herdrex/internal/bridge"
+	"github.com/elonnzhang/herdrex/internal/backend"
 	rexpkg "github.com/elonnzhang/herdrex/pkg/rex"
 	"github.com/elonnzhang/herdrex/pkg/util"
 )
@@ -57,7 +57,7 @@ func TestSSHUploadsStoreAndHomeDir(t *testing.T) {
 	}
 
 	payload := []byte{0x00, 0x01, 'h', 'i', '\r', '\n', 0xff}
-	path, err := s.Store(t.Context(), "upload.bin", payload)
+	path, discard, err := s.Store(t.Context(), "upload.bin", payload)
 	if err != nil {
 		t.Fatalf("Store: %v", err)
 	}
@@ -71,6 +71,22 @@ func TestSSHUploadsStoreAndHomeDir(t *testing.T) {
 	if !bytes.Equal(gotData, payload) {
 		t.Fatalf("stored bytes = %x, want %x", gotData, payload)
 	}
+	discard()
+	if _, err := os.Stat(filepath.Dir(path)); !os.IsNotExist(err) {
+		t.Fatalf("after discard, %s: %v; want it gone", filepath.Dir(path), err)
+	}
+}
+
+// entry is a list_dir entry with the flags that are set.
+func entry(name string, symlink, file bool) backend.Entry {
+	e := backend.Entry{Name: name}
+	if symlink {
+		e.Symlink = &symlink
+	}
+	if file {
+		e.File = &file
+	}
+	return e
 }
 
 func TestSSHUploadsListDir(t *testing.T) {
@@ -122,9 +138,10 @@ func TestSSHUploadsListDir(t *testing.T) {
 		if res.Truncated {
 			t.Fatalf("unexpected truncation")
 		}
-		byName := make(map[string]bridge.DirEntry, len(res.Entries))
+		type flags struct{ File, Symlink bool }
+		byName := make(map[string]flags, len(res.Entries))
 		for _, e := range res.Entries {
-			byName[e.Name] = e
+			byName[e.Name] = flags{e.File != nil && *e.File, e.Symlink != nil && *e.Symlink}
 		}
 		for _, name := range specialFiles {
 			ent, ok := byName[name]
@@ -161,10 +178,10 @@ func TestSSHUploadsListDir(t *testing.T) {
 		if res.Status != "ok" {
 			t.Fatalf("status = %q, want ok", res.Status)
 		}
-		want := []bridge.DirEntry{
-			{Name: "-dashdir"},
-			{Name: "alpha dir"},
-			{Name: "link-dir", Symlink: true},
+		want := []backend.Entry{
+			entry("-dashdir", false, false),
+			entry("alpha dir", false, false),
+			entry("link-dir", true, false),
 		}
 		if !reflect.DeepEqual(res.Entries, want) {
 			t.Fatalf("entries = %+v, want %+v", res.Entries, want)
@@ -176,9 +193,9 @@ func TestSSHUploadsListDir(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ListDir: %v", err)
 		}
-		want := []bridge.DirEntry{
-			{Name: "link-dir", Symlink: true},
-			{Name: "link-file", Symlink: true, File: true},
+		want := []backend.Entry{
+			entry("link-dir", true, false),
+			entry("link-file", true, true),
 		}
 		if !reflect.DeepEqual(res.Entries, want) {
 			t.Fatalf("entries = %+v, want %+v", res.Entries, want)
@@ -220,7 +237,7 @@ func TestSSHUploadsListDir(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ListDir(-): %v", err)
 		}
-		want := []bridge.DirEntry{{Name: "inside.txt", File: true}}
+		want := []backend.Entry{entry("inside.txt", false, true)}
 		if res.Status != "ok" || !reflect.DeepEqual(res.Entries, want) {
 			t.Fatalf("ListDir(-) = %+v, want ok with %+v", res, want)
 		}

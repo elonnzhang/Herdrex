@@ -1,0 +1,431 @@
+package tmux
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os/exec"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+var errStreamClosed = errors.New("tmux: control connection closed")
+
+// unescapeCapture decodes the lines of capture-pane -C: \ooo and \\.
+func unescapeCapture(s string) []byte {
+	out := make([]byte, 0, len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '\\' && i+1 < len(s) {
+			if s[i+1] == '\\' {
+				out = append(out, '\\')
+				i++
+				continue
+			}
+			if i+3 < len(s) && isOct(s[i+1]) && isOct(s[i+2]) && isOct(s[i+3]) {
+				out = append(out, (s[i+1]-'0')*64+(s[i+2]-'0')*8+(s[i+3]-'0'))
+				i += 3
+				continue
+			}
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// tq quotes s as one tmux command word that tmux does not expand.
+func tq(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'"'"'`) + "'"
+}
+
+type cmdResult struct {
+	lines []string
+	err   error
+}
+
+type cmdEntry struct {
+	ch    chan cmdResult
+	after func() // runs in the reader goroutine, once the result is delivered
+}
+
+type subscriber struct {
+	onOutput func([]byte)
+	active   atomic.Bool
+}
+
+type sessionStream struct {
+	cmd   *exec.Cmd
+	stdin io.WriteCloser
+	done  chan struct{}
+
+	mu      sync.Mutex
+	pending []*cmdEntry
+	subs    map[string][]*subscriber
+	closed  bool
+
+	events func(line string) // notification lines outside blocks
+}
+
+// openStream attaches a control mode client to the session.
+func openStream(ctx context.Context, t Target, sessionID, flags string, events func(string)) (*sessionStream, error) {
+	cmd := t.command(nil, "-C", "attach-session", "-t", sessionID, "-f", flags)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	s := &sessionStream{
+		cmd:    cmd,
+		stdin:  stdin,
+		done:   make(chan struct{}),
+		subs:   map[string][]*subscriber{},
+		events: events,
+	}
+	go s.readLoop(bufio.NewReaderSize(stdout, 256<<10))
+	return s, nil
+}
+
+func (s *sessionStream) Done() <-chan struct{} { return s.done }
+
+func (s *sessionStream) readLoop(r *bufio.Reader) {
+	defer s.finish()
+	var (
+		inBlock bool
+		endH    string
+		errH    string
+		isCmd   bool
+		lines   []string
+	)
+	for {
+		b, err := r.ReadBytes('\n')
+		if len(b) > 0 || err == nil {
+			line := strings.TrimSuffix(string(b), "\n")
+			line = strings.TrimSuffix(line, "\r")
+			switch {
+			case inBlock:
+				switch {
+				case line == endH || line == errH:
+					inBlock = false
+					if isCmd {
+						s.deliver(lines, line == errH)
+					}
+					lines = nil
+				default:
+					lines = append(lines, line)
+				}
+			case strings.HasPrefix(line, "%begin "):
+				args := strings.TrimPrefix(line, "%begin ")
+				inBlock, endH, errH = true, "%end "+args, "%error "+args
+				isCmd = strings.HasSuffix(args, " 1")
+				lines = nil
+			case strings.HasPrefix(line, "%exit"):
+				return
+			default:
+				if id, data, ok := ParseOutputNotification(line); ok {
+					s.dispatch(id, data)
+				} else if s.events != nil && strings.HasPrefix(line, "%") {
+					s.events(line)
+				}
+			}
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+func (s *sessionStream) dispatch(pane string, data []byte) {
+	s.mu.Lock()
+	subs := s.subs[pane]
+	s.mu.Unlock()
+	for _, sub := range subs {
+		if sub.active.Load() {
+			sub.onOutput(data)
+		}
+	}
+}
+
+func (s *sessionStream) deliver(lines []string, failed bool) {
+	s.mu.Lock()
+	var e *cmdEntry
+	if len(s.pending) > 0 {
+		e, s.pending = s.pending[0], s.pending[1:]
+	}
+	s.mu.Unlock()
+	if e == nil {
+		return
+	}
+	res := cmdResult{lines: lines}
+	if failed {
+		res.err = errors.New(strings.TrimSpace(strings.Join(lines, "\n")))
+		if res.err.Error() == "" {
+			res.err = errors.New("tmux command failed")
+		}
+	}
+	e.ch <- res
+	if e.after != nil {
+		e.after()
+	}
+}
+
+func (s *sessionStream) finish() {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.closed = true
+	pending := s.pending
+	s.pending = nil
+	s.mu.Unlock()
+	for _, e := range pending {
+		e.ch <- cmdResult{err: errStreamClosed}
+	}
+	s.stdin.Close()
+	go func() {
+		t := time.AfterFunc(2*time.Second, func() { s.cmd.Process.Kill() })
+		s.cmd.Wait()
+		t.Stop()
+	}()
+	close(s.done)
+}
+
+// send writes one line of one or more commands and queues their results.
+func (s *sessionStream) send(line string, entries []*cmdEntry) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return errStreamClosed
+	}
+	s.pending = append(s.pending, entries...)
+	if _, err := io.WriteString(s.stdin, line+"\n"); err != nil {
+		return err
+	}
+	return nil
+}
+
+// batch runs commands together, with nothing between them, and returns each
+// result. after, if set, runs in the reader goroutine once the last result
+// came.
+func (s *sessionStream) batch(ctx context.Context, cmds []string, after func()) ([]cmdResult, error) {
+	entries := make([]*cmdEntry, len(cmds))
+	for i := range cmds {
+		entries[i] = &cmdEntry{ch: make(chan cmdResult, 1)}
+	}
+	entries[len(entries)-1].after = after
+	if err := s.send(strings.Join(cmds, " ; "), entries); err != nil {
+		return nil, err
+	}
+	out := make([]cmdResult, len(entries))
+	for i, e := range entries {
+		select {
+		case out[i] = <-e.ch:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-s.done:
+			select {
+			case out[i] = <-e.ch:
+			default:
+				return nil, errStreamClosed
+			}
+		}
+	}
+	return out, nil
+}
+
+// exec runs one command.
+func (s *sessionStream) exec(ctx context.Context, cmd string) ([]string, error) {
+	res, err := s.batch(ctx, []string{cmd}, nil)
+	if err != nil {
+		return nil, err
+	}
+	return res[0].lines, res[0].err
+}
+
+const captureHistoryLines = 1000
+
+// SubscribeAndCapture implements SessionStreamConn.
+func (s *sessionStream) SubscribeAndCapture(ctx context.Context, paneID string, onOutput func([]byte)) (PaneCapture, func(), error) {
+	sub := &subscriber{onOutput: onOutput}
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return PaneCapture{}, nil, errStreamClosed
+	}
+	s.subs[paneID] = append(s.subs[paneID], sub)
+	s.mu.Unlock()
+	cancel := func() {
+		sub.active.Store(false)
+		s.mu.Lock()
+		list := s.subs[paneID]
+		for i, x := range list {
+			if x == sub {
+				s.subs[paneID] = append(list[:i:i], list[i+1:]...)
+				break
+			}
+		}
+		if len(s.subs[paneID]) == 0 {
+			delete(s.subs, paneID)
+		}
+		s.mu.Unlock()
+	}
+	const sep = "\x1f"
+	info := strings.Join([]string{
+		"#{pane_width}", "#{pane_height}", "#{cursor_x}", "#{cursor_y}", "#{cursor_flag}",
+		"#{alternate_on}", "#{alternate_saved_x}", "#{alternate_saved_y}",
+		"#{bracket_paste_flag}", "#{mouse_any_flag}", "#{mouse_sgr_flag}", "#{mouse_button_flag}", "#{mouse_all_flag}",
+		"#{history_size}",
+	}, sep)
+	t := tq(paneID)
+	res, err := s.batch(ctx, []string{
+		"display-message -p -t " + t + " " + tq(info),
+		"capture-pane -p -e -C -t " + t + " -S -" + strconv.Itoa(captureHistoryLines) + " -E -1",
+		"capture-pane -a -q -p -e -C -t " + t,
+		"capture-pane -p -e -C -t " + t,
+	}, func() { sub.active.Store(true) })
+	if err != nil {
+		cancel()
+		return PaneCapture{}, nil, err
+	}
+	if res[0].err != nil {
+		cancel()
+		return PaneCapture{}, nil, res[0].err
+	}
+	if res[3].err != nil {
+		cancel()
+		return PaneCapture{}, nil, res[3].err
+	}
+	if len(res[0].lines) == 0 {
+		cancel()
+		return PaneCapture{}, nil, fmt.Errorf("tmux: no pane info for %s", paneID)
+	}
+	f := strings.Split(res[0].lines[0], sep)
+	if len(f) < 14 {
+		cancel()
+		return PaneCapture{}, nil, fmt.Errorf("tmux: pane info for %s has %d fields", paneID, len(f))
+	}
+	atoi := func(i int) int { n, _ := strconv.Atoi(f[i]); return n }
+	flag := func(i int) bool { return f[i] != "" && f[i] != "0" }
+	c := PaneCapture{
+		Width: atoi(0), Height: atoi(1), CursorX: atoi(2), CursorY: atoi(3), CursorVisible: flag(4),
+		AlternateOn: flag(5), SavedCursorX: atoi(6), SavedCursorY: atoi(7),
+		BracketPaste: flag(8), MouseAny: flag(9), MouseSGR: flag(10), MouseButton: flag(11), MouseAll: flag(12),
+	}
+	rows := func(lines []string, n int) [][]byte {
+		out := make([][]byte, 0, n)
+		for i := range n {
+			if i < len(lines) {
+				out = append(out, unescapeCapture(lines[i]))
+			} else {
+				out = append(out, nil)
+			}
+		}
+		return out
+	}
+	if c.AlternateOn {
+		c.NormalVisible = rows(res[2].lines, c.Height)
+		c.AltVisible = rows(res[3].lines, c.Height)
+	} else {
+		c.NormalVisible = rows(res[3].lines, c.Height)
+		if n := min(atoi(13), captureHistoryLines); n > 0 && res[1].err == nil {
+			h := res[1].lines
+			if len(h) > n {
+				h = h[len(h)-n:]
+			}
+			for _, l := range h {
+				c.History = append(c.History, unescapeCapture(l))
+			}
+		}
+	}
+	return c, cancel, nil
+}
+
+// SendBytes types data into the pane.
+func (s *sessionStream) SendBytes(ctx context.Context, paneID string, data []byte) error {
+	return sendBytes(ctx, paneID, data, func(ctx context.Context, cmd string) error {
+		_, err := s.exec(ctx, cmd)
+		return err
+	})
+}
+
+// ResizeWindow sets the size this client gives the window.
+func (s *sessionStream) ResizeWindow(ctx context.Context, windowID string, cols, rows uint16) error {
+	_, err := s.exec(ctx, fmt.Sprintf("refresh-client -C %s", tq(fmt.Sprintf("%s:%dx%d", windowID, cols, rows))))
+	return err
+}
+
+func (s *sessionStream) Close() error {
+	s.mu.Lock()
+	closed := s.closed
+	s.mu.Unlock()
+	if !closed {
+		s.stdin.Close()
+		select {
+		case <-s.done:
+		case <-time.After(time.Second):
+			s.cmd.Process.Kill()
+			<-s.done
+		}
+	}
+	return nil
+}
+
+// sendBytes types data with send-keys -H, in chunks, through run.
+func sendBytes(ctx context.Context, paneID string, data []byte, run func(context.Context, string) error) error {
+	const chunk = 1024
+	for len(data) > 0 {
+		n := min(len(data), chunk)
+		var b strings.Builder
+		b.WriteString("send-keys -H -t ")
+		b.WriteString(tq(paneID))
+		for _, c := range data[:n] {
+			fmt.Fprintf(&b, " %02x", c)
+		}
+		if err := run(ctx, b.String()); err != nil {
+			return err
+		}
+		data = data[n:]
+	}
+	return nil
+}
+
+// WatchTopology calls onEvent whenever sessions, windows or layouts change,
+// until the server goes away or ctx ends. It fails at once when the server
+// has no session to attach to.
+func (d *CLIDriver) WatchTopology(ctx context.Context, sessionID string, onEvent func()) error {
+	s, err := openStream(ctx, d.Target, sessionID, "ignore-size,no-detach-on-destroy,no-output", func(line string) {
+		name, _, _ := strings.Cut(line, " ")
+		switch {
+		case name == "%sessions-changed", name == "%layout-change", name == "%pane-mode-changed",
+			strings.HasPrefix(name, "%session-"), strings.HasPrefix(name, "%window-"), strings.HasPrefix(name, "%unlinked-window-"),
+			name == "%client-session-changed":
+			onEvent()
+		}
+	})
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	select {
+	case <-s.done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// OpenSessionStream attaches a control mode client to a session.
+func (d *CLIDriver) OpenSessionStream(ctx context.Context, sessionID string) (SessionStreamConn, error) {
+	return openStream(ctx, d.Target, sessionID, "ignore-size,no-detach-on-destroy", nil)
+}
