@@ -77,7 +77,10 @@ func focusPane(d int) handler {
 		if err != nil {
 			return nil, err
 		}
-		order := leaves(l, nil)
+		order := b.visiblePanes(l, tab, "")
+		if len(order) == 0 {
+			order = leaves(l, nil)
+		}
 		i := 0
 		for k, id := range order {
 			if id == l.Focused {
@@ -86,7 +89,7 @@ func focusPane(d int) handler {
 		}
 		wrap, _ := p["wrap"].(bool)
 		if j := step(i, d, len(order), wrap); j != i {
-			if err := b.call(ctx, "pane.focus", map[string]any{"pane_id": order[j]}, nil); err != nil {
+			if err := b.focusPaneWithZoom(ctx, tab, order[j], l); err != nil {
 				return nil, err
 			}
 		}
@@ -145,9 +148,15 @@ func hFocusDirection(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any
 	if err := b.call(ctx, "pane.focus_direction", map[string]any{"pane_id": l.Focused, "direction": dir}, &r); err != nil {
 		return nil, err
 	}
-	if wrap, _ := p["wrap"].(bool); wrap && !r.Focus.Changed {
-		if t := wrapTarget(s, tab, l.Focused, dir); t != "" {
-			if err := b.call(ctx, "pane.focus", map[string]any{"pane_id": t}, nil); err != nil {
+	if r.Focus.Changed {
+		if after, err := b.H.Layout(ctx, tab); err == nil && after.Focused != "" && after.Focused != l.Focused {
+			if err := b.reconcileFocusMove(ctx, tab, after.Focused, l); err != nil {
+				return nil, err
+			}
+		}
+	} else if wrap, _ := p["wrap"].(bool); wrap {
+		if t := b.wrapTarget(s, tab, l.Focused, dir); t != "" {
+			if err := b.focusPaneWithZoom(ctx, tab, t, l); err != nil {
 				return nil, err
 			}
 		}
@@ -156,7 +165,14 @@ func hFocusDirection(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any
 }
 
 // wrapTarget is the block a wrapped move from pane in dir lands on, or "".
-func wrapTarget(s *jsonapi.Snapshot, tab, pane, dir string) string {
+// Minimized floating layers are excluded.
+func (b *Bridge) wrapTarget(s *jsonapi.Snapshot, tab, pane, dir string) string {
+	minimized := map[string]bool{}
+	for _, f := range b.tabFloats(tab) {
+		if f.Minimized {
+			minimized[f.PaneID] = true
+		}
+	}
 	var panes []jsonapi.LayoutPane
 	for _, l := range s.Layouts {
 		if l.TabID == tab {
@@ -175,6 +191,9 @@ func wrapTarget(s *jsonapi.Snapshot, tab, pane, dir string) string {
 	overlap := func(a0, a1, b0, b1 int) bool { return a0 < b1 && b0 < a1 }
 	best, bestKey := "", 0
 	for _, x := range panes {
+		if minimized[x.PaneID] {
+			continue
+		}
 		r := x.Rect
 		var ok bool
 		var key int // smaller is better

@@ -21,6 +21,9 @@ func (b *Bridge) dataSource(ctx context.Context, c *rexsvr.Client, r rexsvr.Data
 	if err != nil {
 		return nil, err
 	}
+	if _, err := b.checkBlockInSession(ctx, r.SessionID, r.BlockID, pane); err != nil {
+		return nil, err
+	}
 	return func(ctx context.Context, st *rexsvr.DataStream) {
 		if st.Send(ctx, termstream.BlankSnapshot) != nil {
 			return

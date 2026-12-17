@@ -11,11 +11,12 @@ type View struct {
 }
 
 type Window struct {
-	WindowID       string  `json:"window_id"`
-	Label          string  `json:"label"`
-	FocusedBlockID *string `json:"focused_block_id,omitempty"`
-	Layers         []Layer `json:"layers"`
-	ZoomedBlockID  *string `json:"zoomed_block_id,omitempty"`
+	WindowID           string  `json:"window_id"`
+	Label              string  `json:"label"`
+	FocusedBlockID     *string `json:"focused_block_id,omitempty"`
+	Layers             []Layer `json:"layers"`
+	ZoomedBlockID      *string `json:"zoomed_block_id,omitempty"`
+	TiledZoomedBlockID *string `json:"tiled_zoomed_block_id,omitempty"`
 }
 
 // Layer is a window layer. The first is tiled, the rest float.

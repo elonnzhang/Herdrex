@@ -199,6 +199,9 @@ func (i *IDs) Window(t jsonapi.Tab, panes []jsonapi.Pane, l *jsonapi.LayoutNode,
 		w.FocusedBlockID = &f
 		if l.Zoomed {
 			w.ZoomedBlockID = &f
+			if !floating[l.Focused] {
+				w.TiledZoomedBlockID = &f
+			}
 		}
 	}
 	return w

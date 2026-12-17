@@ -206,11 +206,15 @@ func (b *Bridge) selectDrag(ctx context.Context, c *rexsvr.Client, pane string, 
 	if !ok {
 		return nil
 	}
-	ev := map[string]any{"bytes": len(r.Text)}
-	if len(r.Text) <= maxClipboardText {
-		ev["text"] = r.Text
+	blockID := b.IDs.Rex("block", pane)
+	text := strings.ToValidUTF8(r.Text, "\uFFFD")
+	ev := map[string]any{"bytes": len(text)}
+	if len(text) <= maxClipboardText {
+		ev["text"] = text
+	} else if id, ok := b.blobs.put(blockID, text); ok {
+		ev["id"] = id
 	}
-	emitBlockEvent(c.SessionEvent, sid, b.IDs.Rex("block", pane), "selection_copied", ev)
+	emitBlockEvent(c.SessionEvent, sid, blockID, "selection_copied", ev)
 	return nil
 }
 

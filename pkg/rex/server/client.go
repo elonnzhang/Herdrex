@@ -7,12 +7,20 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"os/user"
 	"sort"
 	"sync"
 	"time"
 
 	"github.com/elonnzhang/herdrex/pkg/rex"
 )
+
+var currentAccount = func() string {
+	if u, err := user.Current(); err == nil {
+		return u.Username
+	}
+	return ""
+}()
 
 // Client is one control connection.
 type Client struct {
@@ -23,11 +31,61 @@ type Client struct {
 	out         *outbox
 	revision    int // the API revision agreed in the welcome
 
-	mu        sync.Mutex
-	info      map[string]any       // the hello's client object; replaced, never changed in place
-	attached  map[string]time.Time // session id -> when it attached
-	attachAll bool
-	eventAll  bool // attach_all with event_scope "all"
+	mu              sync.Mutex
+	info            map[string]any       // the hello's client object; replaced, never changed in place
+	actions         []map[string]any     // client-declared actions from client.keymap
+	actionsDeclared bool                 // whether client.keymap explicitly declared actions
+	attached        map[string]time.Time // session id -> when it attached
+	attachAll       bool
+	eventAll        bool // attach_all with event_scope "all"
+}
+
+func cloneActions(actions []map[string]any) []map[string]any {
+	if len(actions) == 0 {
+		return nil
+	}
+	cp := make([]map[string]any, len(actions))
+	for i, a := range actions {
+		cp[i] = maps.Clone(a)
+	}
+	return cp
+}
+
+// SetActions replaces the client's declared actions from client.keymap.
+func (c *Client) SetActions(actions []map[string]any) {
+	cp := cloneActions(actions)
+	c.mu.Lock()
+	c.actions = cp
+	c.actionsDeclared = true
+	c.mu.Unlock()
+}
+
+// HasDeclaredActions reports whether the client has explicitly declared its
+// actions via SetActions (even if empty).
+func (c *Client) HasDeclaredActions() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.actionsDeclared
+}
+
+// ActionsState returns a copy of the client's declared actions and whether
+// they were explicitly declared.
+func (c *Client) ActionsState() ([]map[string]any, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return cloneActions(c.actions), c.actionsDeclared
+}
+
+// Actions returns a copy of the client's declared actions.
+func (c *Client) Actions() []map[string]any {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return cloneActions(c.actions)
+}
+
+// SendEvent queues a top-level event directly to this client.
+func (c *Client) SendEvent(typ string, payload map[string]any) {
+	c.push(map[string]any{"type": typ, "payload": payload})
 }
 
 // Info is the client object from the hello, with the label client.set_label
@@ -182,17 +240,24 @@ func (s *Server) Attach(c *Client, sid string) {
 // Detach ends c's attachment to the session, revokes the data tickets it
 // was issued for the session and sends client_disconnected.
 func (s *Server) Detach(c *Client, sid string) {
+	s.detach(c, sid, true)
+}
+
+func (s *Server) detach(c *Client, sid string, callHook bool) {
 	c.mu.Lock()
 	_, was := c.attached[sid]
 	delete(c.attached, sid)
 	c.mu.Unlock()
 	s.mu.Lock()
 	maps.DeleteFunc(s.tickets, func(_ string, t ticket) bool {
-		return t.client == c && t.serve != nil && t.req.SessionID == sid
+		return t.client == c && (t.serve != nil || t.upload != nil) && t.req.SessionID == sid
 	})
 	s.mu.Unlock()
 	if was {
 		s.SessionEvent(sid, "client_disconnected", map[string]any{"client_id": c.ID, "principal": c.principal})
+		if callHook && s.OnDetach != nil {
+			s.OnDetach(c, sid)
+		}
 	}
 }
 
@@ -215,13 +280,17 @@ func (s *Server) left(c *Client) {
 	}
 	c.mu.Unlock()
 	for _, sid := range sids {
-		s.Detach(c, sid)
+		s.detach(c, sid, false)
 	}
 	s.Emit("client_left", map[string]any{"client_id": c.ID})
 }
 
 func whoami(ctx context.Context, c *Client, payload json.RawMessage) (any, error) {
-	return map[string]any{"principal": c.principal}, nil
+	out := map[string]any{"principal": c.principal}
+	if currentAccount != "" {
+		out["account"] = currentAccount
+	}
+	return out, nil
 }
 
 // setLabel sets the client's info.label; an empty label removes it.
@@ -278,7 +347,7 @@ func (s *Server) clientList(ctx context.Context, c *Client, payload json.RawMess
 	return map[string]any{"clients": out}, nil
 }
 
-func (s *Server) detach(ctx context.Context, c *Client, payload json.RawMessage) (any, error) {
+func (s *Server) sessionDetach(ctx context.Context, c *Client, payload json.RawMessage) (any, error) {
 	var p struct {
 		SessionID string `json:"session_id"`
 	}

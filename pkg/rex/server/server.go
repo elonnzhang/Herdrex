@@ -49,6 +49,9 @@ type Server struct {
 	// and other clients told.
 	OnDisconnect func(c *Client)
 
+	// OnDetach runs after a client detaches from one session.
+	OnDetach func(c *Client, sid string)
+
 	// Trace logs every request with its payload and every event, so the log
 	// holds what clients type and paste. Leave it off except for debugging.
 	Trace bool
@@ -57,6 +60,7 @@ type Server struct {
 	handlers    map[string]Handler
 	since       map[string]int // the first API revision that has a method
 	clients     map[*Client]struct{}
+	reconnects  map[string]savedClient
 	tickets     map[string]ticket
 	ticketSweep time.Time
 	help        helpCatalog
@@ -64,14 +68,30 @@ type Server struct {
 	focus       focusHistory
 }
 
+const reconnectTTL = 60 * time.Second
+
+type savedClient struct {
+	id              string
+	principal       string
+	actions         []map[string]any
+	actionsDeclared bool
+	expires         time.Time
+}
+
 // New returns a server with the built-in methods: server.whoami,
 // client.set_label, client.list, session.detach and data.connect.
 func New() *Server {
-	s := &Server{handlers: map[string]Handler{}, since: map[string]int{}, clients: map[*Client]struct{}{}, tickets: map[string]ticket{}}
+	s := &Server{
+		handlers:   map[string]Handler{},
+		since:      map[string]int{},
+		clients:    map[*Client]struct{}{},
+		reconnects: map[string]savedClient{},
+		tickets:    map[string]ticket{},
+	}
 	s.Handle("server.whoami", whoami)
 	s.Handle("client.set_label", setLabel)
 	s.Handle("client.list", s.clientList)
-	s.Handle("session.detach", s.detach)
+	s.Handle("session.detach", s.sessionDetach)
 	s.Handle("data.connect", s.dataConnect)
 	s.Handle("help.all", s.helpAll)
 	return s
@@ -91,7 +111,7 @@ func (s *Server) HandleSince(method string, rev int, h Handler) {
 	s.since[method] = rev
 }
 
-// ServeHTTP serves /api/control, /api/data and /api/help.
+// ServeHTTP serves /api/control, /api/data, /api/help and /llms.txt.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/api/control":
@@ -100,6 +120,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.serveData(w, r)
 	case "/api/help":
 		s.serveHelp(w, r)
+	case "/llms.txt":
+		s.serveLLMsTxt(w, r)
 	default:
 		http.NotFound(w, r)
 	}
@@ -147,20 +169,45 @@ func (s *Server) serveControl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.revision = revision
+	resumed := false
+	if hello.ReconnectToken != "" {
+		now := time.Now()
+		pkey := principalKey(c.principal)
+		s.mu.Lock()
+		maps.DeleteFunc(s.reconnects, func(_ string, sc savedClient) bool { return !now.Before(sc.expires) })
+		if saved, ok := s.reconnects[hello.ReconnectToken]; ok && saved.principal == pkey {
+			inUse := false
+			for existing := range s.clients {
+				if existing.ID == saved.id {
+					inUse = true
+					break
+				}
+			}
+			if !inUse {
+				delete(s.reconnects, hello.ReconnectToken)
+				c.ID = saved.id
+				c.actions = saved.actions
+				c.actionsDeclared = saved.actionsDeclared
+				resumed = true
+			}
+		}
+		s.mu.Unlock()
+	}
 	if s.Trace {
-		log.Printf("hello client=%s api_revision=%d api_min_revision=%d -> revision %d", c.ID, hello.APIRevision, hello.APIMinRevision, revision)
+		log.Printf("hello client=%s api_revision=%d api_min_revision=%d -> revision %d resumed=%v", c.ID, hello.APIRevision, hello.APIMinRevision, revision, resumed)
 	}
 	go c.out.run(conn)
 	defer c.out.close(websocket.StatusNormalClosure, "")
 	tok := make([]byte, 16)
 	rand.Read(tok)
+	tokenStr := base64.RawURLEncoding.EncodeToString(tok)
 	c.write(map[string]any{
 		"type":     "welcome",
 		"protocol": rex.ControlProtocol,
 		"limits":   map[string]any{"max_message_bytes": rex.MaxMessageBytes},
 		"client": map[string]any{
-			"id": c.ID, "reconnect_token": base64.RawURLEncoding.EncodeToString(tok),
-			"resumed": false,
+			"id": c.ID, "reconnect_token": tokenStr,
+			"resumed": resumed,
 		},
 		"api_revision": revision, "api_server_revision": rex.APIRevision, "api_min_revision": rex.APIMinRevision,
 	})
@@ -177,10 +224,31 @@ func (s *Server) serveControl(w http.ResponseWriter, r *http.Request) {
 		delete(s.clients, c)
 		maps.DeleteFunc(s.tickets, func(_ string, t ticket) bool { return t.client == c })
 		s.mu.Unlock()
+		acts, declared := c.ActionsState()
 		s.left(c)
 		if s.OnDisconnect != nil {
 			s.OnDisconnect(c)
 		}
+		now := time.Now()
+		s.mu.Lock()
+		maps.DeleteFunc(s.reconnects, func(_ string, sc savedClient) bool { return !now.Before(sc.expires) })
+		inUse := false
+		for existing := range s.clients {
+			if existing.ID == c.ID {
+				inUse = true
+				break
+			}
+		}
+		if !inUse {
+			s.reconnects[tokenStr] = savedClient{
+				id:              c.ID,
+				principal:       principalKey(c.principal),
+				actions:         acts,
+				actionsDeclared: declared,
+				expires:         now.Add(reconnectTTL),
+			}
+		}
+		s.mu.Unlock()
 	}()
 	for {
 		typ, data, err := conn.Read(ctx)
@@ -195,6 +263,10 @@ func (s *Server) serveControl(w http.ResponseWriter, r *http.Request) {
 		if json.Unmarshal(data, &req) != nil || req.ID == "" || req.Method == "" {
 			conn.Close(websocket.StatusProtocolError, "protocol error")
 			return
+		}
+		if req.Method == "client.reply" || req.Method == "client.perform" {
+			go s.dispatch(ctx, c, req)
+			continue
 		}
 		s.dispatch(ctx, c, req) // in order: Rex requires it for block.event and others
 	}
@@ -221,7 +293,11 @@ func (s *Server) dispatch(ctx context.Context, c *Client, req rex.Request) {
 		c.write(out)
 		return
 	}
-	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	timeout := 15 * time.Second
+	if req.Method == "client.perform" {
+		timeout = 35 * time.Second
+	}
+	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	// The response seq is the last event queued before the request started,
 	// so events the handler itself emits are still applied by the client.
@@ -329,7 +405,7 @@ func (s *Server) Emit(typ string, payload map[string]any) {
 			ok = c.wants(sid)
 		case "keymap_changed", "hosts_changed":
 			ok = true
-		case "client_joined", "client_left", "client_changed":
+		case "client_joined", "client_left", "client_changed", "client_performed":
 			ok = c.wantsAll()
 		default:
 			ok = c.isAttachAll()

@@ -68,6 +68,7 @@ func (LocalUploads) Store(_ context.Context, name string, data []byte) (string, 
 type uploadBatch struct {
 	key    string
 	client string // the control connection that reserved it
+	ws     string // Herdr workspace id of the pane
 	pane   string
 	files  []*uploadFile
 	seen   time.Time // last reservation or byte; guarded by upMu
@@ -129,6 +130,10 @@ func parseUpload(args P) (uploadSpec, error) {
 // the batch is complete, as if the user had pasted them.
 func (b *Bridge) uploadBegin(ctx context.Context, c *rexsvr.Client, p P, pane string) (any, error) {
 	sid := p.str("session_id")
+	ws, err := b.checkBlockInSession(ctx, sid, p.str("block_id"), pane)
+	if err != nil {
+		return nil, err
+	}
 	if !c.Attached(sid) {
 		return nil, rex.NewError(rex.CodeConflict, "connection is not attached to this session", 409)
 	}
@@ -153,7 +158,7 @@ func (b *Bridge) uploadBegin(ctx context.Context, c *rexsvr.Client, p P, pane st
 	u := b.uploads[key]
 	if u == nil {
 		done, stop := context.WithCancel(context.Background())
-		u = &uploadBatch{key: key, client: c.ID, pane: pane, files: make([]*uploadFile, count), done: done.Done(), stop: stop}
+		u = &uploadBatch{key: key, client: c.ID, ws: ws, pane: pane, files: make([]*uploadFile, count), done: done.Done(), stop: stop}
 		b.uploads[key] = u
 	}
 	if u.pane != pane || u.client != c.ID || len(u.files) != count {
@@ -169,7 +174,7 @@ func (b *Bridge) uploadBegin(ctx context.Context, c *rexsvr.Client, p P, pane st
 	u.seen = time.Now()
 	b.upMu.Unlock()
 
-	ticket, ttl, err := b.srv.UploadTicket(c, rex.DataBytesProtocol, func(ctx context.Context, st *rexsvr.UploadStream) {
+	ticket, ttl, err := b.srv.UploadTicketSession(c, sid, rex.DataBytesProtocol, func(ctx context.Context, st *rexsvr.UploadStream) {
 		b.receive(ctx, u, f, st)
 	})
 	if err != nil {
@@ -321,6 +326,17 @@ func (b *Bridge) dropUploads(client string) {
 	defer b.upMu.Unlock()
 	for _, u := range b.uploads {
 		if u.client == client {
+			b.dropLocked(u)
+		}
+	}
+}
+
+// dropSessionUploads forgets batches reserved by client in workspace wid.
+func (b *Bridge) dropSessionUploads(client, wid string) {
+	b.upMu.Lock()
+	defer b.upMu.Unlock()
+	for _, u := range b.uploads {
+		if u.client == client && u.ws == wid {
 			b.dropLocked(u)
 		}
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -99,18 +101,51 @@ func TestRexHelp(t *testing.T) {
 		t.Fatal("HTTP and control discovery disagree")
 	}
 	for _, help := range []document{control, httpHelp} {
-		if !slices.ContainsFunc(help.Methods, func(entry method) bool { return entry.Name == "help.all" }) ||
-			slices.ContainsFunc(help.Methods, func(entry method) bool { return entry.Name == "server.stop" }) {
-			t.Fatal("discovery did not match the registered control methods")
+		if len(help.Methods) != 82 {
+			t.Fatalf("got %d control methods, want 82", len(help.Methods))
+		}
+		for _, want := range []string{
+			"help.all", "server.stop", "client.perform", "client.reply", "client.action",
+			"client.inspect", "client.set_script", "session.help", "server.config_reload",
+			"session.new_block", "session.detach_block", "hosts.put", "hosts.remove",
+			"server.apple.privacy_status", "server.pairing.open", "server.tailscale.enable",
+		} {
+			if !slices.ContainsFunc(help.Methods, func(entry method) bool { return entry.Name == want }) {
+				t.Fatalf("discovery missing control method %s", want)
+			}
 		}
 		if len(help.BlockTypes) != 1 || help.BlockTypes[0].Creator != rex.TerminalCreator {
 			t.Fatal("discovery did not advertise exactly the terminal creator")
 		}
 		methods := help.BlockTypes[0].Methods
-		if !slices.ContainsFunc(methods, func(entry method) bool { return entry.Name == "upload_begin" && len(entry.ArgsSchema) > 0 }) ||
-			slices.ContainsFunc(methods, func(entry method) bool { return entry.Name == "download_begin" }) {
-			t.Fatal("discovery did not match the registered terminal methods")
+		if len(methods) != 20 {
+			t.Fatalf("got %d terminal methods, want 20", len(methods))
 		}
+		for _, want := range []string{
+			"upload_begin", "download_begin", "list_dir", "blob_read",
+			"clipboard_read", "program_resume_records", "modes", "input_mode",
+		} {
+			if !slices.ContainsFunc(methods, func(entry method) bool { return entry.Name == want && len(entry.ArgsSchema) > 0 }) {
+				t.Fatalf("discovery missing terminal method %s", want)
+			}
+		}
+	}
+	llmsReq, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url+"/llms.txt", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	llmsResp, err := http.DefaultClient.Do(llmsReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer llmsResp.Body.Close()
+	llmsBody, err := io.ReadAll(llmsResp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if llmsResp.StatusCode != http.StatusOK || !strings.HasPrefix(llmsResp.Header.Get("Content-Type"), "text/") ||
+		!strings.Contains(string(llmsBody), "help.all") || !strings.Contains(string(llmsBody), "download_begin") {
+		t.Fatalf("/llms.txt (%d %s): %s", llmsResp.StatusCode, llmsResp.Header.Get("Content-Type"), string(llmsBody))
 	}
 	if binary := os.Getenv("REX_TEST_BIN"); binary != "" {
 		output, err := exec.CommandContext(t.Context(), binary, "--autostart=false", "-S", url, "api", "list", "--json").Output()

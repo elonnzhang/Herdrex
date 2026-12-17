@@ -27,6 +27,19 @@ func TestHandshake(t *testing.T) {
 	if _, _, _, ok := ParseWelcome(Reject(1)); ok {
 		t.Fatal("REJECT parsed as WELCOME")
 	}
+	resumed, consumed, ok := ParseResume(Resume(ticket, 12345))
+	if !ok || resumed != ticket || consumed != 12345 {
+		t.Fatalf("resume round trip = %x %d %v", resumed, consumed, ok)
+	}
+	for _, n := range []int{0, 1, 17, 24} {
+		short := make([]byte, n)
+		if n > 0 {
+			short[0] = 0x02
+		}
+		if _, _, ok := ParseResume(short); ok {
+			t.Fatalf("short resume of %d bytes parsed as ok", n)
+		}
+	}
 }
 
 // stream is a snapshot, output, a resize, an APC with another nonce, more

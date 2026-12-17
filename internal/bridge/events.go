@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"github.com/elonnzhang/herdrex/internal/model"
 	"github.com/elonnzhang/herdrex/pkg/herdr/jsonapi"
 	"github.com/elonnzhang/herdrex/pkg/rex"
 )
@@ -22,15 +23,27 @@ func ev(name string, payload map[string]any) map[string]any {
 	return map[string]any{"type": name, "payload": payload}
 }
 
+func (b *Bridge) closedEvent(p jsonapi.Pane, reason string) map[string]any {
+	return ev("block_closed", map[string]any{
+		"block_id":     b.IDs.Rex("block", p.ID),
+		"creator_name": rex.TerminalCreator,
+		"flavor":       rex.ShellFlavor,
+		"reason":       reason,
+	})
+}
+
 func (b *Bridge) diff(old, cur *jsonapi.Snapshot, wid string) sessionDiff {
 	var d sessionDiff
 	if old == nil || cur == nil {
 		return d
 	}
 	oldPanes, curPanes := panesIn(old, wid), panesIn(cur, wid)
-	for id := range curPanes {
-		if _, ok := oldPanes[id]; !ok {
-			d.pre = append(d.pre, b.created(id)...)
+	for _, p := range cur.Panes {
+		if p.WorkspaceID != wid {
+			continue
+		}
+		if _, ok := oldPanes[p.ID]; !ok {
+			d.pre = append(d.pre, b.created(p)...)
 		}
 	}
 	oldTabs, curTabs := tabsIn(old, wid), tabsIn(cur, wid)
@@ -61,17 +74,19 @@ func (b *Bridge) diff(old, cur *jsonapi.Snapshot, wid string) sessionDiff {
 		}
 	}
 	var exited []map[string]any
-	for id, tab := range oldPanes {
-		if _, ok := curPanes[id]; ok {
+	for _, p := range old.Panes {
+		if p.WorkspaceID != wid {
 			continue
 		}
-		e := ev("block_closed", map[string]any{"block_id": b.IDs.Rex("block", id)})
-		if b.takeExited(id) { // the program ended: its block closes before its window
-			exited = append(exited, e)
-		} else if _, open := curTabs[tab]; open {
-			d.pre = append(d.pre, e)
+		if _, ok := curPanes[p.ID]; ok {
+			continue
+		}
+		if b.takeExited(p.ID) { // the program ended: its block closes before its window
+			exited = append(exited, b.closedEvent(p, "exit"))
+		} else if _, open := curTabs[p.TabID]; open {
+			d.pre = append(d.pre, b.closedEvent(p, "request"))
 		} else {
-			d.post = append(d.post, e)
+			d.post = append(d.post, b.closedEvent(p, "request"))
 		}
 	}
 	d.pre = append(exited, d.pre...)
@@ -80,9 +95,14 @@ func (b *Bridge) diff(old, cur *jsonapi.Snapshot, wid string) sessionDiff {
 
 // created is the events for a new pane: block_created, process_changed with
 // generation 1 and no foreground yet, and the creator's ownership if any.
-func (b *Bridge) created(pane string) []map[string]any {
-	block := b.IDs.Rex("block", pane)
-	out := []map[string]any{ev("block_created", map[string]any{"block_id": block})}
+func (b *Bridge) created(p jsonapi.Pane) []map[string]any {
+	block := b.IDs.Rex("block", p.ID)
+	out := []map[string]any{ev("block_created", map[string]any{
+		"block_id":     block,
+		"creator_name": rex.TerminalCreator,
+		"flavor":       rex.ShellFlavor,
+		"label":        model.PaneLabel(p),
+	})}
 	b.mu.Lock()
 	gen := b.procs[block].gen
 	if gen == 0 {

@@ -40,16 +40,16 @@ func (b *Bridge) record(block, client string, s term.Size) {
 	b.desired[block] = list
 }
 
-func (b *Bridge) ownerDesired(block string) (term.Size, bool) {
+func (b *Bridge) ownerDesired(block string) (term.Size, string, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	owner := b.owners[block]
 	for _, d := range b.desired[block] {
 		if d.client == owner || owner == "" {
-			return d.size, true
+			return d.size, d.client, true
 		}
 	}
-	return term.Size{}, false
+	return term.Size{}, "", false
 }
 
 func (b *Bridge) clientDesired(block, client string) (term.Size, bool) {
@@ -63,10 +63,12 @@ func (b *Bridge) clientDesired(block, client string) (term.Size, bool) {
 	return term.Size{}, false
 }
 
-// forget drops a disconnected client's size requests and unfinished selections.
+// forget drops a disconnected client's size requests, active session, and
+// unfinished selections.
 func (b *Bridge) forget(client string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	delete(b.clientWS, client)
 	maps.DeleteFunc(b.drags, func(k dragKey, _ *drag) bool { return k.client == client })
 	for block, list := range b.desired {
 		out := list[:0]
@@ -82,30 +84,35 @@ func (b *Bridge) forget(client string) {
 // applyOwnerSize resizes the pane's terminal to what its owner asked for
 // and reports whether the size changed. An observing hub keeps the layout
 // size because another Herdr client sizes the PTY.
-func (b *Bridge) applyOwnerSize(sid, block, pane string) bool {
+func (b *Bridge) applyOwnerSize(sid, block, pane string, caller *rexsvr.Client) bool {
 	h := b.hub(pane)
-	s, ok := b.ownerDesired(block)
+	s, appliedBy, ok := b.ownerDesired(block)
 	if h == nil || !h.control || !ok || h.current() == s {
 		return false
 	}
 	h.apply(s)
-	b.sizeChanged(sid, block, s, b.owner(block))
+	b.sizeChanged(sid, block, s, appliedBy, caller)
 	return true
 }
 
-func (b *Bridge) sizeChanged(sid, block string, s term.Size, by string) {
+func (b *Bridge) sizeChanged(sid, block string, s term.Size, by string, caller *rexsvr.Client) {
 	var owner any
 	if by != "" {
 		owner = map[string]any{}
 	}
-	emitBlockEvent(b.srv.SessionEvent, sid, block, "size_changed",
-		map[string]any{
-			"columns":        s.Cols,
-			"rows":           s.Rows,
-			"cell_width_px":  s.CellWidthPx,
-			"cell_height_px": s.CellHeightPx,
-			"owner":          owner,
-		})
+	payload := map[string]any{
+		"columns":        s.Cols,
+		"rows":           s.Rows,
+		"cell_width_px":  s.CellWidthPx,
+		"cell_height_px": s.CellHeightPx,
+		"owner":          owner,
+	}
+	if caller != nil {
+		if p := caller.Principal(); p != nil {
+			payload["principal"] = p
+		}
+	}
+	emitBlockEvent(b.srv.SessionEvent, sid, block, "size_changed", payload)
 }
 
 func emitBlockEvent(send func(string, string, any), sid, block, name string, payload any) {
@@ -133,7 +140,7 @@ func termResize(ctx context.Context, b *Bridge, c *rexsvr.Client, sid, block, pa
 	b.record(block, c.ID, s)
 	resized := false
 	if o := b.owner(block); o == "" || o == c.ID {
-		resized = b.applyOwnerSize(sid, block, pane)
+		resized = b.applyOwnerSize(sid, block, pane, c)
 	}
 	// A client reports its size after its own grid changed, which may have
 	// cut cells off its screen. Herdr repaints by itself only when the PTY

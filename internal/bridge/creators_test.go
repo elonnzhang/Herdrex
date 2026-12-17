@@ -12,14 +12,16 @@ import (
 	"testing"
 )
 
-// block_creator.list names every block event the bridge sends, and no other,
-// so a new blockEvent call cannot leave the creator entry behind.
+// block_creator.list names every block event and method the bridge serves, and
+// no other, so a new emitBlockEvent or terminalMethods entry cannot drift from
+// terminal_creator.json.
 func TestCreatorEvents(t *testing.T) {
 	_, conn := newRecordHerdr(t, nil).connect(t)
 	var r struct {
 		Creators []struct {
 			API struct {
-				Events map[string]any `json:"events"`
+				Events  map[string]any `json:"events"`
+				Methods map[string]any `json:"methods"`
 			} `json:"api"`
 		} `json:"creators"`
 	}
@@ -32,6 +34,12 @@ func TestCreatorEvents(t *testing.T) {
 	listed := slices.Sorted(maps.Keys(r.Creators[0].API.Events))
 	if got, want := listed, sentEvents(t); !slices.Equal(got, want) {
 		t.Errorf("block_creator.list events %v, the bridge sends %v", got, want)
+	}
+	listedMethods := slices.Sorted(maps.Keys(r.Creators[0].API.Methods))
+	wantMethods := slices.Clone(terminalMethods)
+	slices.Sort(wantMethods)
+	if !slices.Equal(listedMethods, wantMethods) {
+		t.Errorf("block_creator.list methods %v, terminalMethods %v", listedMethods, wantMethods)
 	}
 }
 

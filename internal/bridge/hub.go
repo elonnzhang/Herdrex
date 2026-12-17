@@ -153,7 +153,7 @@ func (b *Bridge) startHub(ctx context.Context, pane, block string) (*hub, *term.
 	}
 	layout := b.layoutSize(ctx, pane)
 	size := layout
-	if d, ok := b.ownerDesired(block); ok {
+	if d, _, ok := b.ownerDesired(block); ok {
 		size = d
 	}
 	sock := herdr.LocalClientSocket(b.H.Socket)

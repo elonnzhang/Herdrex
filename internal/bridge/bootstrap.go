@@ -61,9 +61,16 @@ func (b *Bridge) bootstrapTickets(ctx context.Context, client *rexsvr.Client, ou
 			if view.ActiveWindowID == nil || window.WindowID != *view.ActiveWindowID {
 				continue
 			}
+			floatZoomed := window.ZoomedBlockID != nil && (window.TiledZoomedBlockID == nil || *window.ZoomedBlockID != *window.TiledZoomedBlockID)
 			for _, layer := range window.Layers {
+				if layer.State == "minimized" {
+					continue
+				}
 				for _, block := range layer.Blocks {
-					if window.ZoomedBlockID != nil && block.BlockID != *window.ZoomedBlockID {
+					if floatZoomed && block.BlockID != *window.ZoomedBlockID {
+						continue
+					}
+					if !floatZoomed && layer.Kind == "tiled" && window.TiledZoomedBlockID != nil && block.BlockID != *window.TiledZoomedBlockID {
 						continue
 					}
 					for _, request := range requests {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"runtime"
 	"runtime/debug"
 	"time"
@@ -58,12 +59,25 @@ func (b *Bridge) fresh(ctx context.Context) (*jsonapi.Snapshot, error) {
 	return s, nil
 }
 
+func (b *Bridge) configGeneration() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.configGen <= 0 {
+		return 1
+	}
+	return b.configGen
+}
+
 func (b *Bridge) status() map[string]any {
 	b.mu.Lock()
 	n := len(b.sigs)
+	gen := b.configGen
 	b.mu.Unlock()
-	return map[string]any{
-		"pid":              0,
+	if gen <= 0 {
+		gen = 1
+	}
+	out := map[string]any{
+		"pid":              os.Getpid(),
 		"instance_id":      b.instance,
 		"host_id":          b.IDs.HostID,
 		"started_at":       b.epoch.UTC().Format(time.RFC3339),
@@ -72,8 +86,12 @@ func (b *Bridge) status() map[string]any {
 		"api_revision":     rex.APIRevision,
 		"api_min_revision": rex.APIMinRevision,
 		"tailscale":        map[string]any{"state": "disabled", "allow_tailnet_members": false},
-		"config":           map[string]any{"generation": 1, "hash": ""},
+		"config":           map[string]any{"generation": gen, "hash": ""},
 	}
+	if len(b.Listeners) > 0 {
+		out["listeners"] = b.Listeners
+	}
+	return out
 }
 
 func (b *Bridge) sessions(ctx context.Context) ([]map[string]any, error) {
@@ -131,7 +149,10 @@ func (b *Bridge) view(ctx context.Context, sessionID string) (*rex.View, error) 
 		if l == nil {
 			continue
 		}
-		v.Windows = append(v.Windows, b.IDs.Window(t, panes, l, b.tabFloats(t.ID)))
+		floats := b.tabFloats(t.ID)
+		win := b.IDs.Window(t, panes, l, floats)
+		b.applyWindowZoom(&win, t.ID, panes, l, floats)
+		v.Windows = append(v.Windows, win)
 		active = active || t.ID == ws.ActiveTabID
 	}
 	b.setOwners(v)
@@ -215,6 +236,7 @@ func (b *Bridge) attach(ctx context.Context, c *rexsvr.Client, ids []string) ([]
 			return nil, err
 		}
 		b.srv.Attach(c, sid)
+		b.recordClientAttach(ctx, c, sid)
 		out = append(out, map[string]any{"session": map[string]any{"session_id": sid, "label": v.Label}, "view": v})
 	}
 	return out, nil
@@ -337,4 +359,20 @@ func hVersion(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, error
 
 func hCreators(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, error) {
 	return map[string]any{"creators": []any{b.IDs.CreatorInfo()}}, nil
+}
+
+func hSessionHelp(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, error) {
+	sid := p.str("session_id")
+	wid, err := b.herdrID(sid, "session")
+	if err != nil {
+		return nil, err
+	}
+	s, err := b.current(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if workspace(s, wid) == nil {
+		return nil, rex.NewError(rex.CodeSessionNotFound, "unknown session "+sid, 404)
+	}
+	return b.srv.Help(), nil
 }

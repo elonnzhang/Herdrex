@@ -57,17 +57,29 @@ func (b *Bridge) tabFloats(tab string) []model.Float {
 	return append([]model.Float(nil), b.floats[tab]...)
 }
 
-// pruneFloats drops layers whose pane closed or left its tab. Callers hold mu.
+// pruneFloats drops layers whose pane closed or left its tab, and drops
+// rebalance marks for closed tabs. Callers hold mu.
 func (b *Bridge) pruneFloats(s *jsonapi.Snapshot) {
 	where := map[string]string{}
 	for _, p := range s.Panes {
 		where[p.ID] = p.TabID
 	}
+	openTabs := map[string]bool{}
+	for _, t := range s.Tabs {
+		openTabs[t.ID] = true
+	}
+	for tab := range b.floated {
+		if !openTabs[tab] {
+			delete(b.floated, tab)
+		}
+	}
+	floating := map[string]bool{}
 	for tab, fs := range b.floats {
 		var keep []model.Float
 		for _, f := range fs {
 			if where[f.PaneID] == tab {
 				keep = append(keep, f)
+				floating[f.PaneID] = true
 			}
 		}
 		if len(keep) == 0 {
@@ -75,6 +87,193 @@ func (b *Bridge) pruneFloats(s *jsonapi.Snapshot) {
 		} else {
 			b.floats[tab] = keep
 		}
+	}
+	for tab, pane := range b.tiledZoom {
+		if where[pane] != tab || floating[pane] {
+			delete(b.tiledZoom, tab)
+			delete(b.zoomedFromFloat, tab)
+		}
+	}
+	for tab, pane := range b.floatZoom {
+		if where[pane] != tab || !floating[pane] {
+			delete(b.floatZoom, tab)
+		}
+	}
+}
+
+// reconcileZoomLocked aligns the bridge's zoom maps with Herdr's latest
+// snapshot layouts. Callers hold refreshMu and mu, after pruneFloats.
+func (b *Bridge) reconcileZoomLocked(s *jsonapi.Snapshot) {
+	panesByTab := map[string]map[string]bool{}
+	for _, p := range s.Panes {
+		m := panesByTab[p.TabID]
+		if m == nil {
+			m = map[string]bool{}
+			panesByTab[p.TabID] = m
+		}
+		m[p.ID] = true
+	}
+	for _, tl := range s.Layouts {
+		tab := tl.TabID
+		inTab := panesByTab[tab]
+		floating := map[string]bool{}
+		minimized := map[string]bool{}
+		for _, f := range b.floats[tab] {
+			floating[f.PaneID] = true
+			if f.Minimized {
+				minimized[f.PaneID] = true
+			}
+		}
+		tz := b.tiledZoom[tab]
+		if tz != "" && (!inTab[tz] || floating[tz]) {
+			delete(b.tiledZoom, tab)
+			delete(b.zoomedFromFloat, tab)
+			tz = ""
+		}
+		if tl.FocusedPaneID != "" {
+			if floating[tl.FocusedPaneID] {
+				if tz != "" {
+					b.zoomedFromFloat[tab] = true
+				}
+			} else {
+				delete(b.floatZoom, tab)
+				if b.zoomedFromFloat[tab] {
+					if tl.FocusedPaneID != tz {
+						delete(b.zoomedFromFloat, tab)
+						delete(b.tiledZoom, tab)
+						tz = ""
+					} else if tl.Zoomed {
+						delete(b.zoomedFromFloat, tab)
+					}
+				} else if tl.Zoomed && inTab[tl.FocusedPaneID] {
+					tz = tl.FocusedPaneID
+					b.tiledZoom[tab] = tz
+				} else {
+					delete(b.tiledZoom, tab)
+					tz = ""
+				}
+			}
+		}
+		fz := b.floatZoom[tab]
+		if fz != "" && (tl.FocusedPaneID != fz || !floating[fz] || minimized[fz] || !inTab[fz]) {
+			delete(b.floatZoom, tab)
+		}
+	}
+}
+
+// preserveTiledZoom remembers the tab's zoomed tiled pane before focus moves
+// into a floating layer, where Herdr itself unzooms the tab.
+func (b *Bridge) preserveTiledZoom(tab string, l *jsonapi.LayoutNode) {
+	if l == nil || l.Focused == "" {
+		return
+	}
+	_, curFloat := b.floatOf(tab, l.Focused)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !curFloat && l.Zoomed {
+		b.tiledZoom[tab] = l.Focused
+		b.zoomedFromFloat[tab] = true
+	} else if curFloat && b.tiledZoom[tab] != "" {
+		b.zoomedFromFloat[tab] = true
+	}
+}
+
+// reconcileFocusMove updates Rex's dual-zoom state after Herdr focus has
+// moved to targetPane from prev.
+func (b *Bridge) reconcileFocusMove(ctx context.Context, tab, targetPane string, prev *jsonapi.LayoutNode) error {
+	_, targetFloat := b.floatOf(tab, targetPane)
+	if targetFloat {
+		b.preserveTiledZoom(tab, prev)
+		b.mu.Lock()
+		if b.floatZoom[tab] != targetPane {
+			delete(b.floatZoom, tab)
+		}
+		b.mu.Unlock()
+		return nil
+	}
+	b.mu.Lock()
+	tz := b.tiledZoom[tab]
+	fromFloat := b.zoomedFromFloat[tab]
+	b.mu.Unlock()
+	if fromFloat && tz == targetPane {
+		if err := b.call(ctx, "pane.zoom", map[string]any{"pane_id": tz, "mode": "on"}, nil); err != nil {
+			return err
+		}
+	}
+	b.mu.Lock()
+	delete(b.floatZoom, tab)
+	delete(b.zoomedFromFloat, tab)
+	if tz != "" && tz != targetPane {
+		delete(b.tiledZoom, tab)
+	}
+	b.mu.Unlock()
+	return nil
+}
+
+// focusPaneWithZoom moves Herdr's focus to targetPane while keeping Rex's
+// dual-zoom rules: focusing a floating pane preserves tiled_zoomed_block_id,
+// focusing back to that same tiled pane re-enables Herdr zoom, and focusing a
+// different tiled pane ends tiled zoom.
+func (b *Bridge) focusPaneWithZoom(ctx context.Context, tab, targetPane string, l *jsonapi.LayoutNode) error {
+	if err := b.call(ctx, "pane.focus", map[string]any{"pane_id": targetPane}, nil); err != nil {
+		return err
+	}
+	return b.reconcileFocusMove(ctx, tab, targetPane, l)
+}
+
+// applyWindowZoom projects Rex's dual-zoom state (tiled_zoomed_block_id and
+// zoomed_block_id) onto w from Herdr's layout and the bridge's zoom tables.
+// It is strictly read-only and never mutates bridge zoom state.
+func (b *Bridge) applyWindowZoom(w *rex.Window, tab string, panes []jsonapi.Pane, l *jsonapi.LayoutNode, floats []model.Float) {
+	inTab := make(map[string]bool, len(panes))
+	for _, p := range panes {
+		inTab[p.ID] = true
+	}
+	floating := make(map[string]bool, len(floats))
+	minimized := make(map[string]bool, len(floats))
+	for _, f := range floats {
+		floating[f.PaneID] = true
+		if f.Minimized {
+			minimized[f.PaneID] = true
+		}
+	}
+	b.mu.Lock()
+	tz := b.tiledZoom[tab]
+	fz := b.floatZoom[tab]
+	fromFloat := b.zoomedFromFloat[tab]
+	b.mu.Unlock()
+
+	if tz != "" && (!inTab[tz] || floating[tz]) {
+		tz = ""
+	}
+	if !floating[l.Focused] {
+		fz = ""
+		if fromFloat {
+			if l.Focused != tz {
+				tz = ""
+			}
+		} else if l.Zoomed && l.Focused != "" && inTab[l.Focused] {
+			tz = l.Focused
+		} else {
+			tz = ""
+		}
+	}
+	if fz != "" && (l.Focused != fz || !floating[fz] || minimized[fz] || !inTab[fz]) {
+		fz = ""
+	}
+
+	w.TiledZoomedBlockID = nil
+	w.ZoomedBlockID = nil
+	if tz != "" {
+		id := b.IDs.Rex("block", tz)
+		w.TiledZoomedBlockID = &id
+		if l.Focused == tz {
+			w.ZoomedBlockID = &id
+		}
+	}
+	if fz != "" && l.Focused == fz {
+		id := b.IDs.Rex("block", fz)
+		w.ZoomedBlockID = &id
 	}
 }
 
@@ -166,9 +365,26 @@ func hFloatBlock(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, er
 	if err != nil {
 		return nil, err
 	}
-	if l.Zoomed { // Rex ends the zoom
-		if err := b.call(ctx, "pane.zoom", map[string]any{"pane_id": l.Focused, "mode": "off"}, nil); err != nil {
-			return nil, err
+	b.mu.Lock()
+	tz := b.tiledZoom[x.TabID]
+	b.mu.Unlock()
+	if (l.Zoomed && l.Focused == x.ID) || tz == x.ID {
+		// Rex ends tiled zoom when the zoomed block leaves the tiled layout.
+		if l.Zoomed {
+			if err := b.call(ctx, "pane.zoom", map[string]any{"pane_id": l.Focused, "mode": "off"}, nil); err != nil {
+				return nil, err
+			}
+		}
+		b.mu.Lock()
+		delete(b.tiledZoom, x.TabID)
+		delete(b.zoomedFromFloat, x.TabID)
+		b.mu.Unlock()
+	} else if l.Zoomed && l.Focused != "" {
+		// Another tiled block is zoomed: keep it as tiled_zoomed_block_id.
+		if _, fl := b.floatOf(x.TabID, l.Focused); !fl {
+			b.mu.Lock()
+			b.tiledZoom[x.TabID] = l.Focused
+			b.mu.Unlock()
 		}
 	}
 	f := model.Float{LayerID: "layer:" + uuid.NewString(), PaneID: x.ID, Bounds: bounds}
@@ -253,9 +469,24 @@ func hNewLayer(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, erro
 	if err != nil {
 		return nil, err
 	}
-	if l.Zoomed { // as for float_block
+	wasTiledZoomed := ""
+	if _, fl := b.floatOf(tab, l.Focused); !fl && l.Zoomed {
+		wasTiledZoomed = l.Focused
+	} else {
+		b.mu.Lock()
+		wasTiledZoomed = b.tiledZoom[tab]
+		b.mu.Unlock()
+	}
+	unzoomed := false
+	if l.Zoomed {
 		if err := b.call(ctx, "pane.zoom", map[string]any{"pane_id": l.Focused, "mode": "off"}, nil); err != nil {
 			return nil, err
+		}
+		unzoomed = true
+	}
+	reZoom := func() {
+		if unzoomed && l.Focused != "" {
+			_ = b.call(ctx, "pane.zoom", map[string]any{"pane_id": l.Focused, "mode": "on"}, nil)
 		}
 	}
 	// The anchor is the focused pane when it is tiled, else the first tiled
@@ -276,10 +507,12 @@ func hNewLayer(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, erro
 		anchor = tiled
 	}
 	if anchor == "" {
+		reZoom()
 		return nil, rex.NewError("conflict", "window has no blocks", 409)
 	}
-	pane, err := b.splitPane(ctx, anchor, "horizontal", 0.5, cwd, false)
+	pane, err := b.splitPane(ctx, anchor, "horizontal", 0.5, cwd, leafEnv(layout), false)
 	if err != nil {
+		reZoom()
 		return nil, err
 	}
 	f := model.Float{LayerID: "layer:" + uuid.NewString(), PaneID: pane, Bounds: bounds}
@@ -290,45 +523,84 @@ func hNewLayer(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, erro
 	b.floats[tab] = append(b.floats[tab], f)
 	b.mu.Unlock()
 	b.refreshMu.Unlock()
-	blocks, err := b.fill(ctx, pane, layout)
+	var createdPanes, createdBlocks []string
+	rollback := func() {
+		b.unfloat(tab, pane)
+		for i := len(createdPanes) - 1; i >= 0; i-- {
+			_ = b.call(ctx, "pane.close", map[string]any{"pane_id": createdPanes[i]}, nil)
+		}
+		_ = b.call(ctx, "pane.close", map[string]any{"pane_id": pane}, nil)
+		b.rollbackBlocks(createdBlocks)
+		reZoom()
+	}
+	blocks, err := b.fillTracked(ctx, c, pane, layout, &createdPanes, &createdBlocks)
 	if err != nil {
+		rollback()
 		return nil, err
 	}
-	b.claim(c, ws, blocks)
 	if focus, _ := p["focus"].(bool); focus {
 		if err := b.call(ctx, "tab.focus", map[string]any{"tab_id": tab}, nil); err != nil {
+			rollback()
 			return nil, err
 		}
 		if err := b.call(ctx, "pane.focus", map[string]any{"pane_id": pane}, nil); err != nil {
+			rollback()
 			return nil, err
 		}
+		if wasTiledZoomed != "" {
+			b.mu.Lock()
+			b.tiledZoom[tab] = wasTiledZoomed
+			b.zoomedFromFloat[tab] = true
+			b.mu.Unlock()
+		}
+	} else if wasTiledZoomed != "" && wasTiledZoomed == l.Focused {
+		_ = b.call(ctx, "pane.zoom", map[string]any{"pane_id": wasTiledZoomed, "mode": "on"}, nil)
+		b.mu.Lock()
+		b.tiledZoom[tab] = wasTiledZoomed
+		b.mu.Unlock()
 	}
+	b.claim(c, ws, blocks)
 	return map[string]any{"layer_id": f.LayerID, "block_ids": blocks, "revision": b.settle(ctx, ws)}, nil
 }
 
 // layerArg finds a floating layer of the session by the payload key. A tiled
 // layer, which is a Herdr tab, fails with bad_request in Rex's words for op.
-func (b *Bridge) layerArg(p P, key, op string) (ws, tab string, err error) {
+func (b *Bridge) layerArg(ctx context.Context, p P, key, op string) (ws, tab string, err error) {
 	if ws, err = b.herdrID(p.str("session_id"), "session"); err != nil {
 		return
 	}
 	id := p.str(key)
-	s := b.snapshot()
-	if t, ok := b.IDs.Herdr(id); ok && s != nil {
-		for _, x := range s.Tabs {
-			if x.ID == t && x.WorkspaceID == ws && b.IDs.Rex("layer", t) == id {
-				return ws, t, rex.NewError("bad_request", "cannot "+op+" tiled layer "+id, 400)
+	lookup := func(s *jsonapi.Snapshot) (string, bool, error) {
+		if s == nil {
+			return "", false, nil
+		}
+		if t, ok := b.IDs.Herdr(id); ok {
+			for _, x := range s.Tabs {
+				if x.ID == t && x.WorkspaceID == ws && b.IDs.Rex("layer", t) == id {
+					return t, true, rex.NewError("bad_request", "cannot "+op+" tiled layer "+id, 400)
+				}
 			}
 		}
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		for t, fs := range b.floats {
+			for _, f := range fs {
+				if f.LayerID == id && tabIn(s, t, ws) {
+					return t, true, nil
+				}
+			}
+		}
+		return "", false, nil
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	for t, fs := range b.floats {
-		for _, f := range fs {
-			if f.LayerID == id && s != nil && tabIn(s, t, ws) {
-				return ws, t, nil
-			}
-		}
+	if t, found, cerr := lookup(b.snapshot()); found {
+		return ws, t, cerr
+	}
+	s, ferr := b.fresh(ctx)
+	if ferr != nil {
+		return ws, "", ferr
+	}
+	if t, found, cerr := lookup(s); found {
+		return ws, t, cerr
 	}
 	return ws, "", rex.NewError("not_found", "layer "+id+" not found", 404)
 }
@@ -343,7 +615,7 @@ func tabIn(s *jsonapi.Snapshot, tab, ws string) bool {
 }
 
 func hResizeLayer(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, error) {
-	ws, tab, err := b.layerArg(p, "layer_id", "resize")
+	ws, tab, err := b.layerArg(ctx, p, "layer_id", "resize")
 	if err != nil {
 		return nil, err
 	}
@@ -369,7 +641,7 @@ func hResizeLayer(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, e
 // above or below relative_layer_id.
 func restack(raise bool) handler {
 	return func(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, error) {
-		ws, tab, err := b.layerArg(p, "layer_id", "raise or lower")
+		ws, tab, err := b.layerArg(ctx, p, "layer_id", "raise or lower")
 		if err != nil {
 			return nil, err
 		}
@@ -378,7 +650,7 @@ func restack(raise bool) handler {
 			if rel == id {
 				return nil, rex.NewError("bad_request", "relative_layer_id is the layer itself", 400)
 			}
-			_, rtab, err := b.layerArg(p, "relative_layer_id", "raise or lower")
+			_, rtab, err := b.layerArg(ctx, p, "relative_layer_id", "raise or lower")
 			if err != nil {
 				return nil, err
 			}
@@ -529,13 +801,22 @@ func hMoveBlock(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, err
 	if _, ok := b.floatOf(a.TabID, a.ID); ok {
 		return nil, rex.NewError("bad_request", "Herdr floats one block per layer: the anchor floats", 400)
 	}
+	l, err := b.H.Layout(ctx, x.TabID)
+	if err != nil {
+		return nil, err
+	}
 	_, floating := b.floatOf(x.TabID, x.ID)
 	if floating && x.TabID == a.TabID {
-		if l, err := b.H.Layout(ctx, x.TabID); err == nil && atSpot(l, x.ID, a.ID, dir, side == "before") {
+		if atSpot(l, x.ID, a.ID, dir, side == "before") {
 			// A floating pane never left its place in Herdr's layout. Docking
 			// it back there only ends the float, which keeps the layout,
 			// ratios included, as it was before.
 			b.unfloat(x.TabID, x.ID)
+			b.mu.Lock()
+			if b.floatZoom[x.TabID] == x.ID {
+				delete(b.floatZoom, x.TabID)
+			}
+			b.mu.Unlock()
 			out := map[string]any{
 				"created_split_id": b.splitAbove(ctx, x.TabID, x.ID),
 				"revision":         b.settle(ctx, ws),
@@ -548,15 +829,19 @@ func hMoveBlock(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, err
 	if !floating {
 		removed = b.splitAbove(ctx, x.TabID, x.ID)
 	}
-	focus := false
-	if l, err := b.H.Layout(ctx, x.TabID); err == nil {
-		focus = l.Focused == x.ID
-	}
-	b.unfloat(x.TabID, x.ID)
+	focus := l.Focused == x.ID
 	// Hold off refreshes until the pane is in place, so clients never see
-	// the passing tab of a same-tab move.
+	// the passing tab of a same-tab move. Only unfloat once dock succeeds.
 	b.refreshMu.Lock()
 	pane, err := b.dock(ctx, x, a, ws, dir, side == "before", ratio, focus)
+	if err == nil {
+		b.unfloat(x.TabID, x.ID)
+		b.mu.Lock()
+		if b.floatZoom[x.TabID] == x.ID {
+			delete(b.floatZoom, x.TabID)
+		}
+		b.mu.Unlock()
+	}
 	b.refreshMu.Unlock()
 	if err != nil {
 		return nil, err
@@ -590,18 +875,94 @@ func (b *Bridge) dock(ctx context.Context, x, a jsonapi.Pane, ws, dir string, be
 	return pane, err
 }
 
+// afterPaneClosed updates zoom and minimized-float invariants after pane has
+// been closed in Herdr. prevTZ is the tab's tiled zoom captured before closing
+// pane so a concurrent watch refresh cannot drop it before we restore it.
+func (b *Bridge) afterPaneClosed(ctx context.Context, tab, pane string, wasFloat bool, prevTZ string) {
+	if wasFloat {
+		b.unfloat(tab, pane)
+	}
+	b.mu.Lock()
+	if b.floatZoom[tab] == pane {
+		delete(b.floatZoom, tab)
+	}
+	tz := b.tiledZoom[tab]
+	if tz == "" && wasFloat && prevTZ != "" && prevTZ != pane {
+		tz = prevTZ
+		b.tiledZoom[tab] = prevTZ
+	}
+	if tz == pane {
+		delete(b.tiledZoom, tab)
+		delete(b.zoomedFromFloat, tab)
+		tz = ""
+	}
+	b.mu.Unlock()
+
+	l, err := b.H.Layout(ctx, tab)
+	if err != nil {
+		return
+	}
+	focused := l.Focused
+	if wasFloat && tz != "" {
+		if !hasPane(l, tz) {
+			b.mu.Lock()
+			if b.tiledZoom[tab] == tz {
+				delete(b.tiledZoom, tab)
+				delete(b.zoomedFromFloat, tab)
+			}
+			b.mu.Unlock()
+			tz = ""
+		} else {
+			fl, focusedIsFloat := b.floatOf(tab, focused)
+			if !focusedIsFloat || fl.Minimized {
+				if focused != tz {
+					if b.call(ctx, "pane.focus", map[string]any{"pane_id": tz}, nil) == nil {
+						focused = tz
+					}
+				}
+				if l.Focused != tz || !l.Zoomed {
+					_ = b.call(ctx, "pane.zoom", map[string]any{"pane_id": tz, "mode": "on"}, nil)
+				}
+				b.mu.Lock()
+				delete(b.zoomedFromFloat, tab)
+				b.mu.Unlock()
+			}
+		}
+	}
+	// Never leave focus on a minimized floating layer or leave only minimized layers.
+	vis := b.visiblePanes(l, tab, "")
+	if len(vis) == 0 {
+		fs := b.tabFloats(tab)
+		for i := len(fs) - 1; i >= 0; i-- {
+			if fs[i].Minimized && hasPane(l, fs[i].PaneID) {
+				b.setMinimized(tab, fs[i].LayerID, false)
+				if focused != fs[i].PaneID {
+					_ = b.call(ctx, "pane.focus", map[string]any{"pane_id": fs[i].PaneID}, nil)
+				}
+				break
+			}
+		}
+	} else if fl, isFl := b.floatOf(tab, focused); isFl && fl.Minimized {
+		_ = b.call(ctx, "pane.focus", map[string]any{"pane_id": vis[0]}, nil)
+	}
+}
+
 // hCloseLayer closes the layer's block. Refresh drops the layer once the
 // pane is gone.
 func hCloseLayer(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, error) {
-	ws, tab, err := b.layerArg(p, "layer_id", "close")
+	ws, tab, err := b.layerArg(ctx, p, "layer_id", "close")
 	if err != nil {
 		return nil, err
 	}
 	for _, f := range b.tabFloats(tab) {
 		if f.LayerID == p.str("layer_id") {
+			b.mu.Lock()
+			prevTZ := b.tiledZoom[tab]
+			b.mu.Unlock()
 			if err := b.call(ctx, "pane.close", map[string]any{"pane_id": f.PaneID}, nil); err != nil {
 				return nil, err
 			}
+			b.afterPaneClosed(ctx, tab, f.PaneID, true, prevTZ)
 		}
 	}
 	return map[string]any{"revision": b.settle(ctx, ws)}, nil
@@ -620,7 +981,7 @@ func hSetLayerState(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any,
 		return nil, rex.NewError("bad_request", "input: validating: focus needs state to be 'normal'", 400)
 	}
 	id := p.str("layer_id")
-	ws, tab, err := b.layerArg(p, "layer_id", "change")
+	ws, tab, err := b.layerArg(ctx, p, "layer_id", "change")
 	if re, ok := err.(*rex.Error); ok && re.Code == "bad_request" { // the tiled layer
 		if state == "minimized" {
 			return nil, rex.NewError("bad_request", "cannot change tiled layer state "+id, 400)
@@ -646,59 +1007,88 @@ func hSetLayerState(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any,
 		if len(rest) == 0 {
 			return nil, rex.NewError("bad_request", "cannot minimize layer "+id+": it holds the window's last visible panes", 400)
 		}
-		b.setMinimized(tab, id, true)
 		if l.Focused == f.PaneID {
-			if err := b.call(ctx, "pane.focus", map[string]any{"pane_id": rest[0]}, nil); err != nil {
+			if err := b.focusPaneWithZoom(ctx, tab, rest[0], l); err != nil {
 				return nil, err
 			}
+			b.setMinimized(tab, id, true)
+			b.mu.Lock()
+			if b.floatZoom[tab] == f.PaneID {
+				delete(b.floatZoom, tab)
+			}
+			b.mu.Unlock()
 			return map[string]any{"revision": b.settle(ctx, ws)}, nil
 		}
+		b.setMinimized(tab, id, true)
+		b.mu.Lock()
+		if b.floatZoom[tab] == f.PaneID {
+			delete(b.floatZoom, tab)
+		}
+		b.mu.Unlock()
 		return map[string]any{"revision": b.bump(ws)}, nil
 	}
 	changed := f.Minimized
-	b.setMinimized(tab, id, false)
 	if focus {
+		if err := b.focusLayerPane(ctx, tab, f.PaneID); err != nil {
+			return nil, err
+		}
+		b.setMinimized(tab, id, false)
 		b.raise(tab, id)
-		return b.focusLayer(ctx, ws, tab, f.PaneID)
+		return map[string]any{"revision": b.settle(ctx, ws)}, nil
 	}
+	b.setMinimized(tab, id, false)
 	if !changed {
 		return map[string]any{"revision": b.currentRev(ws)}, nil
 	}
 	return map[string]any{"revision": b.bump(ws)}, nil
 }
 
-// focusLayer makes tab active and focuses pane, or the tab's first tiled
+// focusLayerPane makes tab active and focuses pane, or the tab's first visible
 // pane when pane is "".
-func (b *Bridge) focusLayer(ctx context.Context, ws, tab, pane string) (any, error) {
+func (b *Bridge) focusLayerPane(ctx context.Context, tab, pane string) error {
+	l, err := b.H.Layout(ctx, tab)
+	if err != nil {
+		return err
+	}
 	if pane == "" {
-		l, err := b.H.Layout(ctx, tab)
-		if err != nil {
-			return nil, err
-		}
 		if v := b.visiblePanes(l, tab, ""); len(v) > 0 {
 			pane = v[0]
 		}
 	}
 	if err := b.call(ctx, "tab.focus", map[string]any{"tab_id": tab}, nil); err != nil {
-		return nil, err
+		return err
 	}
 	if pane != "" {
-		if err := b.call(ctx, "pane.focus", map[string]any{"pane_id": pane}, nil); err != nil {
-			return nil, err
+		if err := b.focusPaneWithZoom(ctx, tab, pane, l); err != nil {
+			return err
 		}
+	}
+	return nil
+}
+
+// focusLayer makes tab active and focuses pane, or the tab's first visible
+// pane when pane is "", then settles.
+func (b *Bridge) focusLayer(ctx context.Context, ws, tab, pane string) (any, error) {
+	if err := b.focusLayerPane(ctx, tab, pane); err != nil {
+		return nil, err
 	}
 	return map[string]any{"revision": b.settle(ctx, ws)}, nil
 }
 
 // visiblePanes lists the tab's panes in layout order that a person can see,
-// other than except: tiled ones first, then normal floating ones.
+// other than except: tiled ones first (restricted to tiledZoom when set),
+// then normal floating ones.
 func (b *Bridge) visiblePanes(l *jsonapi.LayoutNode, tab, except string) []string {
 	floats := b.tabFloats(tab)
+	b.mu.Lock()
+	tz := b.tiledZoom[tab]
+	b.mu.Unlock()
 	floating := map[string]bool{}
 	for _, f := range floats {
 		floating[f.PaneID] = true
 	}
-	var out []string
+	var tiled []string
+	tzInTiled := false
 	var walk func(n *jsonapi.LayoutNode)
 	walk = func(n *jsonapi.LayoutNode) {
 		if n == nil {
@@ -706,7 +1096,10 @@ func (b *Bridge) visiblePanes(l *jsonapi.LayoutNode, tab, except string) []strin
 		}
 		if n.Type == "pane" {
 			if !floating[n.PaneID] && n.PaneID != except {
-				out = append(out, n.PaneID)
+				tiled = append(tiled, n.PaneID)
+				if n.PaneID == tz {
+					tzInTiled = true
+				}
 			}
 			return
 		}
@@ -714,6 +1107,12 @@ func (b *Bridge) visiblePanes(l *jsonapi.LayoutNode, tab, except string) []strin
 		walk(n.Second)
 	}
 	walk(l)
+	var out []string
+	if tz != "" && !floating[tz] && tz != except && tzInTiled {
+		out = append(out, tz)
+	} else {
+		out = append(out, tiled...)
+	}
 	for _, f := range floats {
 		if !f.Minimized && f.PaneID != except {
 			out = append(out, f.PaneID)
@@ -741,15 +1140,19 @@ func (b *Bridge) setMinimized(tab, id string, on bool) {
 	}
 }
 
-// raise moves a floating layer to the front.
-func (b *Bridge) raise(tab, id string) {
+// raise moves a floating layer to the front, reporting whether z-order changed.
+func (b *Bridge) raise(tab, id string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	fs := b.floats[tab]
 	for i, f := range fs {
 		if f.LayerID == id {
+			if i == len(fs)-1 {
+				return false
+			}
 			b.floats[tab] = append(append(append([]model.Float{}, fs[:i]...), fs[i+1:]...), f)
-			return
+			return true
 		}
 	}
+	return false
 }

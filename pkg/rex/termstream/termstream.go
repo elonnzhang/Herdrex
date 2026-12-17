@@ -21,6 +21,7 @@ var BlankSnapshot []byte
 
 const (
 	msgHello   = 0x01
+	msgResume  = 0x02
 	msgWelcome = 0x81
 	msgReject  = 0x82
 
@@ -50,6 +51,27 @@ func ParseHello(b []byte) (t [16]byte, ok bool) {
 	}
 	copy(t[:], b[1:17])
 	return t, true
+}
+
+// Resume is the client's first message when resuming a stream with the
+// reconnect token from WELCOME and the number of stream bytes consumed.
+func Resume(token [16]byte, consumed uint64) []byte {
+	b := make([]byte, 25)
+	b[0] = msgResume
+	copy(b[1:17], token[:])
+	binary.LittleEndian.PutUint64(b[17:25], consumed)
+	return b
+}
+
+// ParseResume reads a RESUME message: the 16-byte reconnect token and
+// little-endian consumed byte count. Bytes after the fixed 25 bytes are
+// ignored; shorter frames are malformed.
+func ParseResume(b []byte) (token [16]byte, consumed uint64, ok bool) {
+	if len(b) < 25 || b[0] != msgResume {
+		return token, 0, false
+	}
+	copy(token[:], b[1:17])
+	return token, binary.LittleEndian.Uint64(b[17:25]), true
 }
 
 func Welcome(token [16]byte, keepMillis uint32, nonce uint64) []byte {

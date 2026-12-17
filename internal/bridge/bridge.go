@@ -38,6 +38,10 @@ type Bridge struct {
 	// machine's temporary directory.
 	Uploads UploadStore
 
+	// Listeners describes the endpoints serving this bridge, primary first,
+	// for server.status. Left empty when unknown (such as in httptest).
+	Listeners []map[string]any
+
 	refreshMu sync.Mutex    // serializes Refresh
 	kick      chan struct{} // asks Watch for a refresh
 	paneSet   chan struct{} // the snapshot's panes changed: WatchStatus resubscribes
@@ -53,24 +57,31 @@ type Bridge struct {
 	// snapshot follows Herdr within one refresh and reads can use it.
 	watching atomic.Bool
 
-	mu       sync.Mutex
-	snap     *jsonapi.Snapshot
-	sigs     map[string]string
-	revs     map[string]int
-	owners   map[string]string // Rex block id -> client id
-	desired  map[string][]desired
-	proto    uint32                    // Herdr protocol from ping, for the direct terminal protocol
-	themes   map[string]map[string]any // Rex block id -> last set_theme arguments
-	procs    map[string]proc           // Rex block id -> last process_changed state
-	statuses map[string]status         // Herdr pane -> agent status and when the bridge first saw it
-	exited   map[string]bool           // Herdr panes whose program exited, from pane_exited
-	order    []string                  // Herdr workspace order, for session_moved
-	clips    int                       // last clipboard_written id
-	wheel    map[string]float64        // Herdr pane -> pixel scroll not yet a whole line
-	drags    map[dragKey]*drag         // each client's left-button selection per pane
-	scrolled map[string]bool           // Herdr panes the wheel left scrolled back
-	floats   map[string][]model.Float  // Herdr tab -> floating layers, back to front (layers.go)
-	floated  map[string]floatMark      // Herdr tab -> last float or dock, to skip Rex.app's rebalance
+	mu              sync.Mutex
+	snap            *jsonapi.Snapshot
+	sigs            map[string]string
+	revs            map[string]int
+	owners          map[string]string   // Rex block id -> client id
+	waiters         map[string][]string // Rex block id -> queued client ids from own_block request
+	blockWS         map[string]string   // Rex block id -> Herdr workspace id
+	desired         map[string][]desired
+	proto           uint32                    // Herdr protocol from ping, for the direct terminal protocol
+	themes          map[string]map[string]any // Rex block id -> last set_theme arguments
+	procs           map[string]proc           // Rex block id -> last process_changed state
+	statuses        map[string]status         // Herdr pane -> agent status and when the bridge first saw it
+	exited          map[string]bool           // Herdr panes whose program exited, from pane_exited
+	order           []string                  // Herdr workspace order, for session_moved
+	clips           int                       // last clipboard_written id
+	wheel           map[string]float64        // Herdr pane -> pixel scroll not yet a whole line
+	drags           map[dragKey]*drag         // each client's left-button selection per pane
+	scrolled        map[string]bool           // Herdr panes the wheel left scrolled back
+	floats          map[string][]model.Float  // Herdr tab -> floating layers, back to front (layers.go)
+	floated         map[string]floatMark      // Herdr tab -> last float or dock, to skip Rex.app's rebalance
+	tiledZoom       map[string]string         // Herdr tab -> zoomed tiled pane id
+	floatZoom       map[string]string         // Herdr tab -> zoomed floating pane id
+	zoomedFromFloat map[string]bool           // Herdr tab -> focus is in a floating layer while tiledZoom is active
+	clientWS        map[string]string         // Rex client id -> last active Herdr workspace id
+	configGen       int                       // server.config_reload generation counter
 
 	hubMu sync.Mutex // guards hubs and turns; taken before mu
 	hubs  map[string]*hub
@@ -79,6 +90,13 @@ type Bridge struct {
 	// uploads holds the file uploads still collecting their bytes, by batch.
 	upMu    sync.Mutex
 	uploads map[string]*uploadBatch
+
+	blobs      *blobStore
+	clipboards *blobStore
+
+	performMu     sync.Mutex
+	performCalls  map[string]*pendingPerform
+	performQueues map[string]chan struct{}
 
 	// rev0 is the first revision of every workspace. It is the start time in
 	// milliseconds, so revisions keep rising across bridge restarts: Rex.app
@@ -98,31 +116,42 @@ func New(socket string) *Bridge {
 		host = socket
 	}
 	b := &Bridge{
-		H:        &jsonapi.Client{Socket: socket},
-		IDs:      model.NewIDs(host),
-		srv:      rexsvr.New(),
-		Notify:   true,
-		kick:     make(chan struct{}, 1),
-		paneSet:  make(chan struct{}, 1),
-		sigs:     map[string]string{},
-		revs:     map[string]int{},
-		owners:   map[string]string{},
-		desired:  map[string][]desired{},
-		hubs:     map[string]*hub{},
-		turns:    map[string]chan struct{}{},
-		uploads:  map[string]*uploadBatch{},
-		themes:   map[string]map[string]any{},
-		procs:    map[string]proc{},
-		statuses: map[string]status{},
-		exited:   map[string]bool{},
-		wheel:    map[string]float64{},
-		drags:    map[dragKey]*drag{},
-		scrolled: map[string]bool{},
-		floats:   map[string][]model.Float{},
-		floated:  map[string]floatMark{},
-		rev0:     int(time.Now().UnixMilli()),
-		instance: uuid.NewString(),
-		epoch:    time.Now(),
+		H:               &jsonapi.Client{Socket: socket},
+		IDs:             model.NewIDs(host),
+		srv:             rexsvr.New(),
+		Notify:          true,
+		kick:            make(chan struct{}, 1),
+		paneSet:         make(chan struct{}, 1),
+		sigs:            map[string]string{},
+		revs:            map[string]int{},
+		owners:          map[string]string{},
+		waiters:         map[string][]string{},
+		blockWS:         map[string]string{},
+		desired:         map[string][]desired{},
+		hubs:            map[string]*hub{},
+		turns:           map[string]chan struct{}{},
+		uploads:         map[string]*uploadBatch{},
+		themes:          map[string]map[string]any{},
+		procs:           map[string]proc{},
+		statuses:        map[string]status{},
+		exited:          map[string]bool{},
+		wheel:           map[string]float64{},
+		drags:           map[dragKey]*drag{},
+		scrolled:        map[string]bool{},
+		floats:          map[string][]model.Float{},
+		floated:         map[string]floatMark{},
+		tiledZoom:       map[string]string{},
+		floatZoom:       map[string]string{},
+		zoomedFromFloat: map[string]bool{},
+		clientWS:        map[string]string{},
+		configGen:       1,
+		blobs:           newBlobStore(5*time.Minute, 16<<20),
+		clipboards:      newBlobStore(2*time.Minute, 4<<20),
+		performCalls:    map[string]*pendingPerform{},
+		performQueues:   map[string]chan struct{}{},
+		rev0:            int(time.Now().UnixMilli()),
+		instance:        uuid.NewString(),
+		epoch:           time.Now(),
 	}
 	b.srv.Trace = os.Getenv("HERDREX_TRACE") != ""
 	b.srv.Data = b.dataSource
@@ -130,6 +159,14 @@ func New(socket string) *Bridge {
 		b.release(c)
 		b.forget(c.ID)
 		b.dropUploads(c.ID)
+		b.failPerformFor(c.ID)
+	}
+	b.srv.OnDetach = func(c *rexsvr.Client, sid string) {
+		b.releaseSession(c, sid)
+		if wid, err := b.herdrID(sid, "session"); err == nil {
+			b.dropSessionUploads(c.ID, wid)
+			b.clearClientWS(c.ID, wid)
+		}
 	}
 	for name, h := range handlers {
 		switch {
@@ -212,14 +249,29 @@ func (b *Bridge) refreshAfter(ctx context.Context, t time.Duration) error {
 	b.mu.Lock()
 	old, prev, first := b.sigs, b.snap, b.snap == nil
 	b.snap, b.sigs = snap, sigs
+	tabWS := make(map[string]string, len(snap.Tabs))
+	prevTZ := make(map[string]string, len(snap.Tabs))
+	prevFZ := make(map[string]string, len(snap.Tabs))
+	for _, t := range snap.Tabs {
+		tabWS[t.ID] = t.WorkspaceID
+		prevTZ[t.ID] = b.tiledZoom[t.ID]
+		prevFZ[t.ID] = b.floatZoom[t.ID]
+	}
 	b.pruneFloats(snap)
+	b.reconcileZoomLocked(snap)
+	zoomChanged := map[string]bool{}
+	for tab, ws := range tabWS {
+		if b.tiledZoom[tab] != prevTZ[tab] || b.floatZoom[tab] != prevFZ[tab] {
+			zoomChanged[ws] = true
+		}
+	}
 	var created, changed []string
 	var destroyed []string
 	for id, s := range sigs {
 		if _, ok := old[id]; !ok {
 			b.revs[id] = b.rev0
 			created = append(created, id)
-		} else if old[id] != s {
+		} else if old[id] != s || zoomChanged[id] {
 			b.revs[id]++
 			changed = append(changed, id)
 		}
@@ -251,7 +303,7 @@ func (b *Bridge) refreshAfter(ctx context.Context, t time.Duration) error {
 		})
 		for _, p := range snap.Panes { // a new session's blocks are new blocks too
 			if p.WorkspaceID == w.ID {
-				for _, e := range b.created(p.ID) {
+				for _, e := range b.created(p) {
 					b.sessionEvent(w.ID, e)
 				}
 			}
@@ -262,7 +314,7 @@ func (b *Bridge) refreshAfter(ctx context.Context, t time.Duration) error {
 		// The real server closes the blocks first, each with block_closed.
 		for _, p := range prev.Panes {
 			if p.WorkspaceID == id {
-				b.sessionEvent(id, ev("block_closed", map[string]any{"block_id": b.IDs.Rex("block", p.ID)}))
+				b.sessionEvent(id, b.closedEvent(p, "session"))
 			}
 		}
 		b.srv.Emit("session_destroyed", map[string]any{"session_id": b.IDs.Rex("session", id)})
@@ -290,16 +342,19 @@ func (b *Bridge) forgetClosed(old, cur *jsonapi.Snapshot, workspaces []string) {
 	for _, p := range cur.Panes {
 		open[p.ID] = true
 	}
+	var closedBlocks []string
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	for _, p := range old.Panes {
 		if open[p.ID] {
 			continue
 		}
 		block := b.IDs.Rex("block", p.ID)
+		closedBlocks = append(closedBlocks, block)
 		delete(b.procs, block)
 		delete(b.themes, block)
 		delete(b.owners, block)
+		delete(b.waiters, block)
+		delete(b.blockWS, block)
 		delete(b.desired, block)
 		delete(b.statuses, p.ID)
 		delete(b.exited, p.ID)
@@ -307,8 +362,18 @@ func (b *Bridge) forgetClosed(old, cur *jsonapi.Snapshot, workspaces []string) {
 		delete(b.scrolled, p.ID)
 	}
 	maps.DeleteFunc(b.drags, func(k dragKey, _ *drag) bool { return !open[k.pane] })
+	destroyedSet := make(map[string]bool, len(workspaces))
 	for _, w := range workspaces {
 		delete(b.revs, w)
+		destroyedSet[w] = true
+	}
+	if len(destroyedSet) > 0 {
+		maps.DeleteFunc(b.clientWS, func(_ string, ws string) bool { return destroyedSet[ws] })
+	}
+	b.mu.Unlock()
+	for _, block := range closedBlocks {
+		b.blobs.deleteBlock(block)
+		b.clipboards.deleteBlock(block)
 	}
 }
 

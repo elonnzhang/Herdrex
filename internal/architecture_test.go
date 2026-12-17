@@ -21,6 +21,7 @@ func TestPackageBoundaries(t *testing.T) {
 		{"pkg/herdr", []string{"pkg/rex", "internal", "cmd"}},
 		{"pkg/util", []string{"pkg/rex", "pkg/herdr", "internal", "cmd"}},
 		{"internal", []string{"cmd"}},
+		{"internal/model", []string{"internal/bridge", "internal/e2e"}},
 	} {
 		t.Run(boundary.source, func(t *testing.T) {
 			err := filepath.WalkDir(filepath.Join("..", boundary.source), func(path string, entry fs.DirEntry, err error) error {
@@ -52,46 +53,221 @@ func TestPackageBoundaries(t *testing.T) {
 }
 
 func TestRexDataHandshakeFrameOwnership(t *testing.T) {
-	const path = "../pkg/rex/server/data.go"
+	const dir = "../pkg/rex/server"
 	positions := token.NewFileSet()
-	file, err := parser.ParseFile(positions, path, nil, 0)
+	type parsedFile struct {
+		file    *ast.File
+		imports map[string]bool
+	}
+	var files []parsedFile
+	funcsByName := map[string][]*ast.FuncDecl{}
+	funcFile := map[*ast.FuncDecl]parsedFile{}
+
+	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || filepath.Ext(path) != ".go" || strings.HasSuffix(path, "_test.go") {
+			return err
+		}
+		f, err := parser.ParseFile(positions, path, nil, 0)
+		if err != nil {
+			return err
+		}
+		imports := map[string]bool{}
+		for _, spec := range f.Imports {
+			if spec.Name != nil {
+				imports[spec.Name.Name] = true
+				continue
+			}
+			p, err := strconv.Unquote(spec.Path.Value)
+			if err == nil {
+				if idx := strings.LastIndex(p, "/"); idx >= 0 {
+					p = p[idx+1:]
+				}
+				imports[p] = true
+			}
+		}
+		pf := parsedFile{file: f, imports: imports}
+		files = append(files, pf)
+		for _, decl := range f.Decls {
+			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Body != nil {
+				funcsByName[fn.Name.Name] = append(funcsByName[fn.Name.Name], fn)
+				funcFile[fn] = pf
+			}
+		}
+		return nil
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, declaration := range file.Decls {
-		handler, ok := declaration.(*ast.FuncDecl)
-		if !ok || handler.Name.Name != "serveData" {
-			continue
+
+	tainted := map[*ast.FuncDecl]map[*ast.Object]bool{}
+	mark := func(fn *ast.FuncDecl, obj *ast.Object) bool {
+		if obj == nil {
+			return false
 		}
-		var frame *ast.Object
-		for node := range ast.Preorder(handler.Body) {
-			switch expression := node.(type) {
-			case *ast.AssignStmt:
-				if len(expression.Lhs) == 3 && len(expression.Rhs) == 1 {
-					call, ok := expression.Rhs[0].(*ast.CallExpr)
-					if !ok {
+		if tainted[fn] == nil {
+			tainted[fn] = map[*ast.Object]bool{}
+		}
+		if tainted[fn][obj] {
+			return false
+		}
+		tainted[fn][obj] = true
+		return true
+	}
+
+	paramObj := func(fn *ast.FuncDecl, idx int) *ast.Object {
+		if fn.Type == nil || fn.Type.Params == nil {
+			return nil
+		}
+		pos := 0
+		for _, field := range fn.Type.Params.List {
+			if len(field.Names) == 0 {
+				pos++
+				continue
+			}
+			for _, name := range field.Names {
+				if pos == idx {
+					return name.Obj
+				}
+				pos++
+			}
+		}
+		return nil
+	}
+
+	unwrapIdent := func(expr ast.Expr) *ast.Ident {
+		for {
+			switch e := expr.(type) {
+			case *ast.Ident:
+				return e
+			case *ast.ParenExpr:
+				expr = e.X
+			case *ast.CallExpr:
+				// Handle conversions like []byte(msg).
+				if len(e.Args) == 1 {
+					if _, ok := e.Fun.(*ast.ArrayType); ok {
+						expr = e.Args[0]
 						continue
 					}
-					method, ok := call.Fun.(*ast.SelectorExpr)
-					message, named := expression.Lhs[1].(*ast.Ident)
-					if ok && named && method.Sel.Name == "Read" {
-						frame = message.Obj
-					}
 				}
-			case *ast.IndexExpr:
-				if value, ok := expression.X.(*ast.Ident); ok && frame != nil && value.Obj == frame {
-					t.Errorf("%s decodes a Rex handshake byte directly; parse the frame in pkg/rex/termstream", positions.Position(expression.Pos()))
-				}
-			case *ast.SliceExpr:
-				if value, ok := expression.X.(*ast.Ident); ok && frame != nil && value.Obj == frame {
-					t.Errorf("%s slices a Rex handshake frame directly; parse the frame in pkg/rex/termstream", positions.Position(expression.Pos()))
+				return nil
+			default:
+				return nil
+			}
+		}
+	}
+
+	foundServeData := false
+	foundServeDataFrame := false
+
+	// Seed taint from any 3-result *.Read(...) call across all functions in pkg/rex/server.
+	for fn := range funcFile {
+		if fn.Name.Name == "serveData" {
+			foundServeData = true
+		}
+		for node := range ast.Preorder(fn.Body) {
+			assign, ok := node.(*ast.AssignStmt)
+			if !ok || len(assign.Lhs) != 3 || len(assign.Rhs) != 1 {
+				continue
+			}
+			call, ok := assign.Rhs[0].(*ast.CallExpr)
+			if !ok {
+				continue
+			}
+			method, ok := call.Fun.(*ast.SelectorExpr)
+			message, named := assign.Lhs[1].(*ast.Ident)
+			if ok && named && method.Sel.Name == "Read" && message.Obj != nil {
+				mark(fn, message.Obj)
+				if fn.Name.Name == "serveData" {
+					foundServeDataFrame = true
 				}
 			}
 		}
-		if frame == nil {
-			t.Fatal("cannot identify the WebSocket handshake frame in serveData")
-		}
-		return
 	}
-	t.Fatal("cannot identify the Rex data handler")
+
+	if !foundServeData {
+		t.Fatal("cannot identify the Rex data handler")
+	}
+	if !foundServeDataFrame {
+		t.Fatal("cannot identify the WebSocket handshake frame in serveData")
+	}
+
+	// Propagate taint through aliases and package-local helper calls to a fixed point.
+	for changed := true; changed; {
+		changed = false
+		for fn, pf := range funcFile {
+			fnTaint := tainted[fn]
+			if len(fnTaint) == 0 {
+				continue
+			}
+			for node := range ast.Preorder(fn.Body) {
+				switch stmt := node.(type) {
+				case *ast.AssignStmt:
+					if len(stmt.Lhs) == len(stmt.Rhs) {
+						for i, rhs := range stmt.Rhs {
+							if src := unwrapIdent(rhs); src != nil && fnTaint[src.Obj] {
+								if dst, ok := stmt.Lhs[i].(*ast.Ident); ok && mark(fn, dst.Obj) {
+									changed = true
+								}
+							}
+						}
+					}
+				case *ast.ValueSpec:
+					if len(stmt.Names) == len(stmt.Values) {
+						for i, val := range stmt.Values {
+							if src := unwrapIdent(val); src != nil && fnTaint[src.Obj] {
+								if mark(fn, stmt.Names[i].Obj) {
+									changed = true
+								}
+							}
+						}
+					}
+				case *ast.CallExpr:
+					var calleeName string
+					switch fun := stmt.Fun.(type) {
+					case *ast.Ident:
+						calleeName = fun.Name
+					case *ast.SelectorExpr:
+						if x, ok := fun.X.(*ast.Ident); ok && x.Obj == nil && pf.imports[x.Name] {
+							continue
+						}
+						calleeName = fun.Sel.Name
+					}
+					if calleeName == "" {
+						continue
+					}
+					for i, arg := range stmt.Args {
+						src := unwrapIdent(arg)
+						if src == nil || !fnTaint[src.Obj] {
+							continue
+						}
+						for _, callee := range funcsByName[calleeName] {
+							if mark(callee, paramObj(callee, i)) {
+								changed = true
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+
+	// Report any direct indexing or slicing of a tainted handshake frame across pkg/rex/server.
+	for fn := range funcFile {
+		fnTaint := tainted[fn]
+		if len(fnTaint) == 0 {
+			continue
+		}
+		for node := range ast.Preorder(fn.Body) {
+			switch expression := node.(type) {
+			case *ast.IndexExpr:
+				if value, ok := expression.X.(*ast.Ident); ok && fnTaint[value.Obj] {
+					t.Errorf("%s (%s) decodes a Rex handshake byte directly; parse the frame in pkg/rex/termstream", positions.Position(expression.Pos()), fn.Name.Name)
+				}
+			case *ast.SliceExpr:
+				if value, ok := expression.X.(*ast.Ident); ok && fnTaint[value.Obj] {
+					t.Errorf("%s (%s) slices a Rex handshake frame directly; parse the frame in pkg/rex/termstream", positions.Position(expression.Pos()), fn.Name.Name)
+				}
+			}
+		}
+	}
 }

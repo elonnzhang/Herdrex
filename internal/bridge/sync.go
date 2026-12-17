@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/elonnzhang/herdrex/pkg/herdr/jsonapi"
@@ -16,7 +17,7 @@ import (
 // sends from its own emulator (title, pwd, program status, process).
 
 // registerIDs gives every object in the snapshot a Rex id, so ids in events
-// resolve back to Herdr.
+// resolve back to Herdr, and records each block's workspace.
 func (b *Bridge) registerIDs(s *jsonapi.Snapshot) {
 	for _, w := range s.Workspaces {
 		b.IDs.Rex("session", w.ID)
@@ -24,9 +25,12 @@ func (b *Bridge) registerIDs(s *jsonapi.Snapshot) {
 	for _, t := range s.Tabs {
 		b.IDs.Rex("window", t.ID)
 	}
+	b.mu.Lock()
 	for _, p := range s.Panes {
-		b.IDs.Rex("block", p.ID)
+		block := b.IDs.Rex("block", p.ID)
+		b.blockWS[block] = p.WorkspaceID
 	}
+	b.mu.Unlock()
 }
 
 func workspaceOrder(s *jsonapi.Snapshot) []string {
@@ -299,15 +303,24 @@ func (b *Bridge) paneClipboard(pane, data string) {
 	if err != nil {
 		return
 	}
+	text := strings.ToValidUTF8(string(raw), "\uFFFD")
+	blockID := b.IDs.Rex("block", pane)
 	b.mu.Lock()
 	b.clips++
 	id := b.clips
 	b.mu.Unlock()
-	p := map[string]any{"id": id, "bytes": len(raw)}
-	if len(raw) > 0 && len(raw) <= maxClipboardText {
-		p["text"] = string(raw)
+	stored := b.clipboards.putWithID(id, blockID, text)
+	p := map[string]any{}
+	if stored {
+		p["id"] = id
 	}
-	emitBlockEvent(b.srv.SessionEvent, sid, b.IDs.Rex("block", pane), "clipboard_written", p)
+	if len(text) > 0 {
+		p["bytes"] = len(text)
+		if len(text) <= maxClipboardText {
+			p["text"] = text
+		}
+	}
+	emitBlockEvent(b.srv.SessionEvent, sid, blockID, "clipboard_written", p)
 }
 
 // theme is the last set_theme of a block, or nil.

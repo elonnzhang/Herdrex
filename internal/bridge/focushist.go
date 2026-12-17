@@ -20,6 +20,54 @@ var focusMoving = map[string]bool{
 	"session.focus_next_window": true, "session.focus_previous_window": true,
 	"session.new_split": true, "session.new_window": true, "session.new_layer": true,
 	"session.set_layer_state": true, "session.swap_blocks": true, "session.move_block": true,
+	"session.zoom_block": true, "block.close": true, "session.close_window": true, "session.close_layer": true,
+}
+
+func (b *Bridge) setClientWS(clientID, ws string) {
+	if clientID == "" || ws == "" {
+		return
+	}
+	b.mu.Lock()
+	b.clientWS[clientID] = ws
+	b.mu.Unlock()
+}
+
+func (b *Bridge) clientWorkspace(clientID string) string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.clientWS[clientID]
+}
+
+func (b *Bridge) clearClientWS(clientID, ws string) {
+	if clientID == "" || ws == "" {
+		return
+	}
+	b.mu.Lock()
+	if b.clientWS[clientID] == ws {
+		delete(b.clientWS, clientID)
+	}
+	b.mu.Unlock()
+}
+
+func (b *Bridge) recordClientAttach(ctx context.Context, c *rexsvr.Client, sid string) {
+	if c == nil {
+		return
+	}
+	ws, err := b.herdrID(sid, "session")
+	if err != nil {
+		return
+	}
+	b.setClientWS(c.ID, ws)
+}
+
+func (b *Bridge) recordClientWorkspace(ctx context.Context, c *rexsvr.Client, ws string) {
+	if c == nil || ws == "" {
+		return
+	}
+	b.setClientWS(c.ID, ws)
+	if at, ok := b.focusPlace(ctx, ws); ok {
+		b.srv.RecordFocus(c, at)
+	}
 }
 
 // trackFocus records the session's focus around h.
@@ -34,6 +82,7 @@ func trackFocus(h handler) handler {
 		}
 		res, err := h(ctx, b, c, p)
 		if err == nil {
+			b.setClientWS(c.ID, ws)
 			if at, ok := b.focusPlace(ctx, ws); ok {
 				b.srv.RecordFocus(c, at)
 			}
@@ -84,16 +133,41 @@ func hFocusHistory(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, 
 		if _, err := b.herdrID(f.SessionID, "session"); err != nil {
 			return nil, err
 		}
+		if !c.Attached(f.SessionID) {
+			return nil, rex.NewError(rex.CodeConflict, "connection is not attached to this session", 409)
+		}
 	}
 	s, err := b.fresh(ctx)
 	if err != nil {
 		return nil, err
 	}
-	// Where focus is now: the focused pane of the focused workspace.
+	// Where focus is now for this client: its last active session, else the
+	// filtered/attached session, falling back to Herdr's focused workspace.
 	var current rexsvr.Place
-	for _, w := range s.Workspaces {
-		if w.Focused {
-			current, _ = b.placeIn(s, w.ID)
+	var haveCurrent bool
+	if ws := b.clientWorkspace(c.ID); ws != "" && workspace(s, ws) != nil {
+		current, haveCurrent = b.placeIn(s, ws)
+	}
+	if !haveCurrent && f.SessionID != "" {
+		if ws, err := b.herdrID(f.SessionID, "session"); err == nil {
+			current, haveCurrent = b.placeIn(s, ws)
+		}
+	}
+	if !haveCurrent {
+		for _, w := range s.Workspaces {
+			if c.Attached(b.IDs.Rex("session", w.ID)) {
+				current, haveCurrent = b.placeIn(s, w.ID)
+				if haveCurrent {
+					break
+				}
+			}
+		}
+	}
+	if !haveCurrent {
+		for _, w := range s.Workspaces {
+			if w.Focused {
+				current, _ = b.placeIn(s, w.ID)
+			}
 		}
 	}
 	exists := func(at rexsvr.Place) bool {
@@ -117,14 +191,25 @@ func hFocusHistory(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, 
 	pane, _ := b.IDs.Herdr(at.BlockID)
 	tab, _ := b.IDs.Herdr(at.WindowID)
 	ws, _ := b.IDs.Herdr(at.SessionID)
+	l, err := b.H.Layout(ctx, tab)
+	if err != nil {
+		return nil, err
+	}
 	if err := b.call(ctx, "tab.focus", map[string]any{"tab_id": tab}, nil); err != nil {
 		return nil, err
 	}
-	if err := b.call(ctx, "pane.focus", map[string]any{"pane_id": pane}, nil); err != nil {
+	if err := b.focusPaneWithZoom(ctx, tab, pane, l); err != nil {
 		return nil, err
 	}
+	if fl, isFl := b.floatOf(tab, pane); isFl {
+		if fl.Minimized {
+			b.setMinimized(tab, fl.LayerID, false)
+		}
+		b.raise(tab, fl.LayerID)
+	}
 	b.settle(ctx, ws)
-	b.srv.RecordFocus(c, at)
+	b.setClientWS(c.ID, ws)
+	b.srv.RecordReverseFocus(c, at)
 	return reversed{true, cursor, at.SessionID, at.WindowID, at.BlockID}, nil
 }
 

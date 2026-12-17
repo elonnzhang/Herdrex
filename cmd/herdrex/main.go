@@ -488,6 +488,7 @@ func run(ctx context.Context, o options) (err error) {
 		}
 	}()
 	url := firstPublic(urls, allowed)
+	b.Listeners = listenerStatuses(listeners, urls, primaryListenerURL(urls, url, o.allowFor))
 	if o.addHost != "" {
 		c, err := addHost(ctx, o.addHost, url)
 		if err != nil {
@@ -547,6 +548,59 @@ func run(ctx context.Context, o options) (err error) {
 		ready.Close()
 	}
 	return serve(srv, listeners)
+}
+
+// primaryListenerURL picks the primary URL advertised in server.status. When
+// --allow-for is set, LAN admission expires after that duration, so keep the
+// non-expiring base listener (urls[0]) as primary instead of a temporary LAN
+// address.
+func primaryListenerURL(urls []string, publicURL string, allowFor time.Duration) string {
+	if allowFor > 0 && len(urls) > 0 {
+		return urls[0]
+	}
+	return publicURL
+}
+
+// listenerStatuses describes the bound listeners for server.status, primary first.
+func listenerStatuses(listeners []net.Listener, urls []string, primary string) []map[string]any {
+	out := make([]map[string]any, 0, len(urls))
+	makeEntry := func(i int, isPrimary bool) map[string]any {
+		u := urls[i]
+		transport := "tcp"
+		endpoint := strings.TrimPrefix(u, "http://")
+		if strings.HasPrefix(u, "unix:") {
+			transport = "unix"
+			endpoint = u
+		}
+		entry := map[string]any{
+			"endpoint":  endpoint,
+			"transport": transport,
+			"admission": "anonymous",
+		}
+		if i < len(listeners) && listeners[i] != nil {
+			entry["addresses"] = []string{listeners[i].Addr().String()}
+		}
+		if isPrimary {
+			entry["primary"] = true
+		}
+		return entry
+	}
+	primaryIdx := 0
+	for i, u := range urls {
+		if u == primary {
+			primaryIdx = i
+			break
+		}
+	}
+	if len(urls) > 0 {
+		out = append(out, makeEntry(primaryIdx, true))
+		for i := range urls {
+			if i != primaryIdx {
+				out = append(out, makeEntry(i, false))
+			}
+		}
+	}
+	return out
 }
 
 // firstPublic picks the URL to hand out: the first one that is not loopback

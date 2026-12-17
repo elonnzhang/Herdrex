@@ -2,7 +2,6 @@ package bridge
 
 import (
 	"context"
-	"log"
 	"os"
 	"os/user"
 	"strings"
@@ -36,23 +35,40 @@ func (b *Bridge) paneSize(ctx context.Context, id string) (cols, rows int) {
 }
 
 func hBlockMethod(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, error) {
-	pane, err := b.herdrID(p.str("block_id"), "block")
+	sid := p.str("session_id")
+	if sid != "" {
+		if _, err := b.herdrID(sid, "session"); err != nil {
+			return nil, err
+		}
+	}
+	blockID := p.str("block_id")
+	pane, err := b.herdrID(blockID, "block")
 	if err != nil {
 		return nil, err
+	}
+	if sid != "" {
+		if _, err := b.checkBlockInSession(ctx, sid, blockID, pane); err != nil {
+			return nil, err
+		}
 	}
 	args := p.obj("args")
 	switch strings.TrimPrefix(p.str("method"), rex.TerminalCreator+".") {
 	case "format":
-		format := "text"
-		if f := args.str("format"); f == "vt" || f == "html" {
-			format = "ansi"
-		}
-		src := "visible"
-		if v, _ := args["scrollback"].(bool); v {
-			src = "recent"
-		}
-		t, err := b.H.ReadPane(ctx, pane, src, format)
-		return map[string]any{"content": t, "format": args.str("format")}, err
+		return b.termFormat(ctx, p.str("block_id"), pane, args)
+	case "blob_read":
+		return b.termBlobRead(b.blobs, p.str("block_id"), args)
+	case "clipboard_read":
+		return b.termBlobRead(b.clipboards, p.str("block_id"), args)
+	case "download_begin":
+		return b.downloadBegin(ctx, c, p, pane)
+	case "list_dir":
+		return b.listDir(ctx, pane, args)
+	case "program_resume_records":
+		return map[string]any{"records": []any{}}, nil
+	case "modes":
+		return nil, rex.NewError(rex.CodeNotSupported, "Herdr does not expose terminal DEC/ANSI mode flags", 400)
+	case "input_mode":
+		return nil, rex.NewError(rex.CodeNotSupported, "Herdr does not expose terminal input mode details", 400)
 	case "write":
 		data := args.str("data")
 		b.unscroll(ctx, pane)
@@ -120,6 +136,106 @@ func hBlockMethod(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, e
 var terminalMethods = []string{
 	"format", "write", "title", "pwd", "size", "resize", "set_theme",
 	"process", "program_status", "clear", "reset", "upload_begin", "ports",
+	"blob_read", "clipboard_read", "download_begin", "list_dir",
+	"program_resume_records", "modes", "input_mode",
+}
+
+func (b *Bridge) termFormat(ctx context.Context, blockID, pane string, args P) (any, error) {
+	reqFmt := args.str("format")
+	herdrFmt := "text"
+	switch reqFmt {
+	case "", "text":
+		herdrFmt = "text"
+	case "vt", "html":
+		herdrFmt = "ansi"
+	default:
+		return nil, rex.NewError(rex.CodeBadRequest, "unsupported format "+reqFmt, 400)
+	}
+	maxBytes, hasMaxBytes, err := intArg(args, "max_bytes")
+	if err != nil {
+		return nil, err
+	}
+	if maxBytes < 0 {
+		return nil, rex.NewError(rex.CodeBadRequest, "max_bytes must not be negative", 400)
+	}
+	if maxBytes > maxBlobReadBytes {
+		maxBytes = maxBlobReadBytes
+	}
+
+	src := "recent"
+	var lines uint32 = 1000
+	if unwrap, _ := args["unwrap"].(bool); unwrap {
+		src = "recent_unwrapped"
+	}
+	if sb, ok := args["scrollback"].(bool); ok && !sb {
+		src, lines = "visible", 0
+	}
+	if area := args.str("area"); area == "screen" || area == "visible" {
+		src, lines = "visible", 0
+	}
+
+	r, err := b.H.PaneRead(ctx, jsonapi.PaneReadParams{
+		PaneID: pane,
+		Source: src,
+		Format: herdrFmt,
+		Lines:  lines,
+	})
+	if err != nil {
+		return nil, err
+	}
+	content := strings.ToValidUTF8(r.Text, "\uFFFD")
+	if trim, _ := args["trim"].(bool); trim {
+		content = trimTrailingSpaces(content)
+	}
+	if reqFmt == "html" {
+		content = ansiToHTML(content)
+	}
+
+	if hasMaxBytes && maxBytes > 0 {
+		chunk := cutJSONString(content, maxBytes)
+		eof := len(chunk) >= len(content)
+		out := map[string]any{
+			"content": chunk,
+			"eof":     eof,
+		}
+		if len(content) > 0 {
+			out["total"] = len(content)
+		}
+		if !eof {
+			id, ok := b.blobs.put(blockID, content)
+			if !ok {
+				return nil, rex.NewError(rex.CodeTooLarge, "formatted output exceeds blob store limit", 413)
+			}
+			out["id"] = id
+		}
+		return out, nil
+	}
+	return map[string]any{"content": content}, nil
+}
+
+func (b *Bridge) termBlobRead(store *blobStore, blockID string, args P) (any, error) {
+	id, _, err := intArg(args, "id")
+	if err != nil {
+		return nil, err
+	}
+	offset, _, err := intArg(args, "offset")
+	if err != nil {
+		return nil, err
+	}
+	maxBytes, _, err := intArg(args, "max_bytes")
+	if err != nil {
+		return nil, err
+	}
+	resolvedID, data, total, eof, err := store.read(blockID, id, offset, maxBytes)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"id":    resolvedID,
+		"data":  data,
+		"total": total,
+		"eof":   eof,
+	}, nil
 }
 
 // terminalMethod serves com.superlogical.terminal.<m> with either Rex's
@@ -202,9 +318,21 @@ func termProcess(ctx context.Context, b *Bridge, pane string) (any, error) {
 // hBlockEvent forwards keys, pastes, mouse and wheel events. Focus has no
 // Herdr counterpart for a single pane and is accepted without effect.
 func hBlockEvent(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, error) {
-	pane, err := b.herdrID(p.str("block_id"), "block")
+	sid := p.str("session_id")
+	if sid != "" {
+		if _, err := b.herdrID(sid, "session"); err != nil {
+			return nil, err
+		}
+	}
+	blockID := p.str("block_id")
+	pane, err := b.herdrID(blockID, "block")
 	if err != nil {
 		return nil, err
+	}
+	if sid != "" {
+		if _, err := b.checkBlockInSession(ctx, sid, blockID, pane); err != nil {
+			return nil, err
+		}
 	}
 	ev := p.obj("event")
 	switch ev.str("type") {
@@ -228,8 +356,7 @@ func hBlockEvent(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, er
 	case "focus":
 		return nil, nil
 	}
-	log.Printf("block.event %s payload=%v (not mapped)", ev.str("type"), ev["payload"])
-	return nil, nil
+	return nil, rex.NewError(rex.CodeBadRequest, "unsupported block event type "+ev.str("type"), 400)
 }
 
 var handlers map[string]handler
@@ -242,6 +369,11 @@ var since = map[string]int{
 	"focus_history.reverse":   19,
 	"client.undo_close":       20,
 	"session.transfer_window": 22,
+	"server.pairing.open":     30,
+	"server.pairing.confirm":  30,
+	"server.pairing.reject":   30,
+	"server.pairing.remove":   30,
+	"server.pairing.close":    30,
 }
 
 // idempotent methods take idempotency_key: a repeated key returns the
@@ -253,58 +385,82 @@ var idempotent = map[string]bool{
 
 func init() {
 	handlers = map[string]handler{
-		"server.status":                 hStatus,
-		"server.version":                hVersion,
-		"session.list":                  hList,
-		"session.view":                  hView,
-		"session.attach":                hAttach,
-		"session.attach_all":            hAttachAll,
-		"session.bootstrap":             hBootstrap,
-		"session.create":                hCreate,
-		"session.destroy":               hDestroy,
-		"session.set_label":             hSetLabel,
-		"session.new_window":            hNewWindow,
-		"session.close_window":          tabOp("tab.close", false),
-		"session.set_window_label":      tabOp("tab.rename", true),
-		"session.focus_window":          tabOp("tab.focus", false),
-		"session.focus_block":           hFocusBlock,
-		"session.new_split":             hNewSplit,
-		"session.set_block_label":       hSetBlockLabel,
-		"session.zoom_block":            hZoom,
-		"session.swap_blocks":           hSwap,
-		"session.resize_pane":           hResizePane,
-		"session.list_blocks":           hListBlocks,
-		"session.describe_block":        hDescribeBlock,
-		"block.close":                   hBlockClose,
-		"session.float_block":           hFloatBlock,
-		"session.resize_layer":          hResizeLayer,
-		"session.raise_layer":           restack(true),
-		"session.lower_layer":           restack(false),
-		"session.close_layer":           hCloseLayer,
-		"session.set_layer_state":       hSetLayerState,
-		"focus_history.reverse":         hFocusHistory,
-		"client.undo_close":             hUndoClose,
-		"session.transfer_window":       hTransferWindow,
-		"session.new_layer":             hNewLayer,
-		"session.move_block":            hMoveBlock,
-		"block.method":                  hBlockMethod,
-		"block.event":                   hBlockEvent,
-		"block_creator.list":            hCreators,
-		"target.resolve":                hResolve,
-		"target.complete":               hComplete,
-		"client.key":                    hClientKey,
-		"session.own_block":             hOwnBlock,
-		"hosts.list":                    hHostsList,
-		"client.keymap":                 hKeymap,
-		"session.disown_block":          hDisownBlock,
-		"session.focus_next_pane":       focusPane(1),
-		"session.focus_previous_pane":   focusPane(-1),
-		"session.focus_next_window":     focusWindow(1),
-		"session.focus_previous_window": focusWindow(-1),
-		"session.focus_direction":       hFocusDirection,
-		"session.move":                  hMove,
-		"session.move_window":           hMoveWindow,
-		"session.list_clients":          hListClients,
+		"server.status":                  hStatus,
+		"server.version":                 hVersion,
+		"session.list":                   hList,
+		"session.view":                   hView,
+		"session.attach":                 hAttach,
+		"session.attach_all":             hAttachAll,
+		"session.bootstrap":              hBootstrap,
+		"session.create":                 hCreate,
+		"session.destroy":                hDestroy,
+		"session.set_label":              hSetLabel,
+		"session.new_window":             hNewWindow,
+		"session.close_window":           tabOp("tab.close", false),
+		"session.set_window_label":       tabOp("tab.rename", true),
+		"session.focus_window":           tabOp("tab.focus", false),
+		"session.focus_block":            hFocusBlock,
+		"session.new_split":              hNewSplit,
+		"session.set_block_label":        hSetBlockLabel,
+		"session.zoom_block":             hZoom,
+		"session.swap_blocks":            hSwap,
+		"session.resize_pane":            hResizePane,
+		"session.list_blocks":            hListBlocks,
+		"session.describe_block":         hDescribeBlock,
+		"block.close":                    hBlockClose,
+		"session.float_block":            hFloatBlock,
+		"session.resize_layer":           hResizeLayer,
+		"session.raise_layer":            restack(true),
+		"session.lower_layer":            restack(false),
+		"session.close_layer":            hCloseLayer,
+		"session.set_layer_state":        hSetLayerState,
+		"focus_history.reverse":          hFocusHistory,
+		"client.undo_close":              hUndoClose,
+		"session.transfer_window":        hTransferWindow,
+		"session.new_layer":              hNewLayer,
+		"session.move_block":             hMoveBlock,
+		"block.method":                   hBlockMethod,
+		"block.event":                    hBlockEvent,
+		"block_creator.list":             hCreators,
+		"target.resolve":                 hResolve,
+		"target.complete":                hComplete,
+		"client.key":                     hClientKey,
+		"session.own_block":              hOwnBlock,
+		"hosts.list":                     hHostsList,
+		"client.keymap":                  hKeymap,
+		"session.disown_block":           hDisownBlock,
+		"session.focus_next_pane":        focusPane(1),
+		"session.focus_previous_pane":    focusPane(-1),
+		"session.focus_next_window":      focusWindow(1),
+		"session.focus_previous_window":  focusWindow(-1),
+		"session.focus_direction":        hFocusDirection,
+		"session.move":                   hMove,
+		"session.move_window":            hMoveWindow,
+		"session.list_clients":           hListClients,
+		"session.help":                   hSessionHelp,
+		"client.inspect":                 hClientInspect,
+		"client.perform":                 hClientPerform,
+		"client.reply":                   hClientReply,
+		"client.action":                  hClientAction,
+		"client.set_script":              hClientSetScript,
+		"server.config_reload":           hConfigReload,
+		"session.new_block":              hNewBlock,
+		"session.detach_block":           hDetachBlock,
+		"hosts.put":                      hHostsPut,
+		"hosts.remove":                   hHostsRemove,
+		"server.stop":                    hServerStop,
+		"server.apple.privacy_status":    notSupported("Herdrex does not manage macOS TCC permissions"),
+		"server.apple.grant_file_access": notSupported("Herdrex does not manage macOS file access"),
+		"server.pairing.open":            notSupported("Herdrex does not support Rex pairing"),
+		"server.pairing.confirm":         notSupported("Herdrex does not support Rex pairing"),
+		"server.pairing.reject":          notSupported("Herdrex does not support Rex pairing"),
+		"server.pairing.remove":          notSupported("Herdrex does not support Rex pairing"),
+		"server.pairing.close":           notSupported("Herdrex does not support Rex pairing"),
+		"server.tailscale.enable":        notSupported("Herdrex uses the host tailnet directly (--ts)"),
+		"server.tailscale.disable":       notSupported("Herdrex uses the host tailnet directly (--ts)"),
+		"server.tailscale.login":         notSupported("Herdrex uses the host tailnet directly (--ts)"),
+		"server.tailscale.logout":        notSupported("Herdrex uses the host tailnet directly (--ts)"),
+		"server.tailscale.rename":        notSupported("Herdrex uses the host tailnet directly (--ts)"),
 	}
 	for name, h := range handlers {
 		if focusMoving[name] {

@@ -110,10 +110,32 @@ func (st *UploadStream) Close(code int, reason string) {
 // returns, and the server closes the connection when it returns. The ticket
 // works once, within the same time as data.connect's.
 func (s *Server) UploadTicket(c *Client, sub string, serve func(ctx context.Context, st *UploadStream)) (string, int, error) {
+	return s.UploadTicketSession(c, "", sub, serve)
+}
+
+// UploadTicketSession issues a session-scoped upload ticket that is revoked
+// if c detaches from sid.
+func (s *Server) UploadTicketSession(c *Client, sid, sub string, serve func(ctx context.Context, st *UploadStream)) (string, int, error) {
 	if sub == "" {
 		return "", 0, errors.New("upload ticket needs a subprotocol")
 	}
-	t := s.newTicket(c, DataRequest{Subprotocol: sub}, nil, serve, sub)
+	t := s.newTicket(c, DataRequest{SessionID: sid, Subprotocol: sub}, nil, serve, sub)
+	return t.Ticket, t.ExpiresInMS, nil
+}
+
+// DownloadTicket issues a ticket for a server-to-client data connection, used
+// by methods such as com.superlogical.terminal.download_begin.
+func (s *Server) DownloadTicket(c *Client, sub string, serve func(ctx context.Context, st *DataStream)) (string, int, error) {
+	return s.DownloadTicketSession(c, "", sub, serve)
+}
+
+// DownloadTicketSession issues a session-scoped download ticket that is
+// revoked if c detaches from sid.
+func (s *Server) DownloadTicketSession(c *Client, sid, sub string, serve func(ctx context.Context, st *DataStream)) (string, int, error) {
+	if sub == "" {
+		return "", 0, errors.New("download ticket needs a subprotocol")
+	}
+	t := s.newTicket(c, DataRequest{SessionID: sid, Subprotocol: sub}, serve, nil, sub)
 	return t.Ticket, t.ExpiresInMS, nil
 }
 
@@ -195,11 +217,22 @@ func (s *Server) serveData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.CloseNow()
+	sub := conn.Subprotocol()
+	if sub != rex.DataProtocol && sub != rex.DataBytesProtocol {
+		reject(conn, termstream.RejectSubprotocol, websocket.StatusProtocolError)
+		return
+	}
 	hctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	typ, msg, err := conn.Read(hctx)
 	cancel()
 	hello, ok := termstream.ParseHello(msg)
 	if err != nil || typ != websocket.MessageBinary || !ok {
+		if err == nil && typ == websocket.MessageBinary {
+			if _, _, rok := termstream.ParseResume(msg); rok {
+				reject(conn, termstream.RejectUnknownTicket, websocket.StatusPolicyViolation)
+				return
+			}
+		}
 		reject(conn, termstream.RejectMalformed, websocket.StatusProtocolError)
 		return
 	}
@@ -208,7 +241,11 @@ func (s *Server) serveData(w http.ResponseWriter, r *http.Request) {
 		reject(conn, termstream.RejectUnknownTicket, websocket.StatusPolicyViolation)
 		return
 	}
-	if tk.sub != "" && conn.Subprotocol() != tk.sub {
+	if tk.client != nil && principalKey(principal(r)) != principalKey(tk.client.Principal()) {
+		reject(conn, termstream.RejectUnknownTicket, websocket.StatusPolicyViolation)
+		return
+	}
+	if tk.sub != "" && sub != tk.sub {
 		reject(conn, termstream.RejectSubprotocol, websocket.StatusProtocolError)
 		return
 	}

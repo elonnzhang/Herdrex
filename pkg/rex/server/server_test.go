@@ -6,12 +6,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -488,5 +490,242 @@ func TestRebindingHost(t *testing.T) {
 	t.Cleanup(func() { hs.Close() })
 	if got := handshake(t, "unix", ln.Addr().String(), "/api/control", rex.ControlProtocol, evil, "http://"+evil); got != http.StatusSwitchingProtocols {
 		t.Errorf("Unix socket, rebound name: %d, want %d", got, http.StatusSwitchingProtocols)
+	}
+}
+
+func TestDownloadTicketAndLLMsTxt(t *testing.T) {
+	s, url := newServer(t)
+	catalog := []byte(`{"methods":[{"name":"help.all","description":"List all"},{"name":"unregistered.method","description":"Hidden"}],"block_types":[{"creator":"com.example.x","flavors":["com.example.x.a"],"methods":[{"name":"m1","description":"Registered"},{"name":"m2","description":"Unregistered"}]}]}`)
+	if err := s.SetHelp(catalog); err != nil {
+		t.Fatal(err)
+	}
+	s.Handle("com.example.x.m1", func(context.Context, *rexsvr.Client, json.RawMessage) (any, error) { return nil, nil })
+	s.Handle("dl", func(ctx context.Context, c *rexsvr.Client, _ json.RawMessage) (any, error) {
+		tk, ttl, err := s.DownloadTicket(c, rex.DataBytesProtocol, func(ctx context.Context, st *rexsvr.DataStream) {
+			st.Send(ctx, []byte("hello world"))
+			st.Close(rex.CloseNormal, "")
+		})
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"ticket": tk, "expires_in_ms": ttl}, nil
+	})
+
+	// /llms.txt reflects only registered methods.
+	resp, err := http.Get(url + "/llms.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	rawBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(rawBody)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, "help.all") || strings.Contains(body, "unregistered.method") ||
+		!strings.Contains(body, "com.example.x.m1") || strings.Contains(body, "com.example.x.m2") {
+		t.Fatalf("/llms.txt (%d): %s", resp.StatusCode, body)
+	}
+
+	// DownloadTicket streams bytes over rex.data.bytes.v1.
+	c := dial(t, url, "")
+	var w struct {
+		Principal map[string]any `json:"principal"`
+		Account   string         `json:"account"`
+	}
+	if err := c.Call(ctx(t), "server.whoami", nil, &w); err != nil || w.Principal["kind"] != "anonymous" || w.Account == "" {
+		t.Fatalf("whoami = %+v %v", w, err)
+	}
+	var tk struct {
+		Ticket string `json:"ticket"`
+	}
+	if err := c.Call(ctx(t), "dl", nil, &tk); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(tk.Ticket)
+	if err != nil || len(raw) != 16 {
+		t.Fatalf("ticket %q: %v", tk.Ticket, err)
+	}
+	conn := dialData(t, url, rex.DataBytesProtocol, raw)
+	_, data, err := conn.Read(ctx(t))
+	if err != nil || string(data) != "hello world" {
+		t.Fatalf("download read = %q %v", data, err)
+	}
+}
+
+// client.perform runs asynchronously (like client.reply) with a 35s context
+// timeout so self-perform and mutual perform between two clients never deadlock.
+func TestClientPerformNonDeadlockAndTimeout(t *testing.T) {
+	s, url := newServer(t)
+
+	var mu sync.Mutex
+	pending := map[string]chan map[string]any{}
+	var performDeadlines []time.Duration
+	var normalDeadlines []time.Duration
+
+	s.Handle("x.normal", func(ctx context.Context, c *rexsvr.Client, _ json.RawMessage) (any, error) {
+		if dl, ok := ctx.Deadline(); ok {
+			mu.Lock()
+			normalDeadlines = append(normalDeadlines, time.Until(dl))
+			mu.Unlock()
+		}
+		return map[string]any{"ok": true}, nil
+	})
+	s.Handle("client.perform", func(ctx context.Context, c *rexsvr.Client, p json.RawMessage) (any, error) {
+		if dl, ok := ctx.Deadline(); ok {
+			mu.Lock()
+			performDeadlines = append(performDeadlines, time.Until(dl))
+			mu.Unlock()
+		}
+		var req struct {
+			ClientID string `json:"client_id"`
+			CallID   string `json:"call_id"`
+		}
+		if err := json.Unmarshal(p, &req); err != nil {
+			return nil, err
+		}
+		var target *rexsvr.Client
+		for _, cl := range s.Clients() {
+			if cl.ID == req.ClientID {
+				target = cl
+				break
+			}
+		}
+		if target == nil {
+			return nil, rex.NewError(rex.CodeNotFound, "no target", 404)
+		}
+		ch := make(chan map[string]any, 1)
+		mu.Lock()
+		pending[req.CallID] = ch
+		mu.Unlock()
+		target.SendEvent("client_perform", map[string]any{"call_id": req.CallID, "from": c.ID})
+		select {
+		case res := <-ch:
+			return res, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	})
+	s.Handle("client.reply", func(ctx context.Context, c *rexsvr.Client, p json.RawMessage) (any, error) {
+		var req struct {
+			CallID string         `json:"call_id"`
+			Result map[string]any `json:"result"`
+		}
+		if err := json.Unmarshal(p, &req); err != nil {
+			return nil, err
+		}
+		mu.Lock()
+		ch := pending[req.CallID]
+		delete(pending, req.CallID)
+		mu.Unlock()
+		if ch != nil {
+			ch <- req.Result
+		}
+		return map[string]any{}, nil
+	})
+
+	a := dial(t, url, "a")
+	b := dial(t, url, "b")
+
+	if err := a.Call(ctx(t), "x.normal", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Self-perform: A performs on A, replies to itself concurrently.
+	selfDone := make(chan error, 1)
+	go func() {
+		ev := next(t, a)
+		if ev.Type != "client_perform" {
+			selfDone <- errors.New("unexpected event " + ev.Type)
+			return
+		}
+		var body struct {
+			CallID string `json:"call_id"`
+		}
+		json.Unmarshal(ev.Payload, &body)
+		selfDone <- a.Call(ctx(t), "client.reply", map[string]any{
+			"call_id": body.CallID,
+			"result":  map[string]any{"echo": "self"},
+		}, nil)
+	}()
+	var selfRes map[string]any
+	if err := a.Call(ctx(t), "client.perform", map[string]any{
+		"client_id": a.Welcome.Client.ID,
+		"call_id":   "call-self",
+	}, &selfRes); err != nil {
+		t.Fatalf("self-perform: %v", err)
+	}
+	if err := <-selfDone; err != nil {
+		t.Fatalf("self-reply: %v", err)
+	}
+	if selfRes["echo"] != "self" {
+		t.Fatalf("self-perform result = %v", selfRes)
+	}
+
+	// 2. Mutual perform: A -> B and B -> A simultaneously.
+	var wg sync.WaitGroup
+	errCh := make(chan error, 2)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		var res map[string]any
+		if err := a.Call(ctx(t), "client.perform", map[string]any{
+			"client_id": b.Welcome.Client.ID,
+			"call_id":   "call-a-to-b",
+		}, &res); err != nil {
+			errCh <- err
+			return
+		}
+		if res["by"] != "b" {
+			errCh <- errors.New("wrong reply to A")
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		var res map[string]any
+		if err := b.Call(ctx(t), "client.perform", map[string]any{
+			"client_id": a.Welcome.Client.ID,
+			"call_id":   "call-b-to-a",
+		}, &res); err != nil {
+			errCh <- err
+			return
+		}
+		if res["by"] != "a" {
+			errCh <- errors.New("wrong reply to B")
+		}
+	}()
+
+	// Wait until BOTH client_perform events have arrived before either replies,
+	// guaranteeing both client.perform calls are in-flight at the same time.
+	evA := next(t, a)
+	evB := next(t, b)
+	var bodyA, bodyB struct {
+		CallID string `json:"call_id"`
+	}
+	json.Unmarshal(evA.Payload, &bodyA)
+	json.Unmarshal(evB.Payload, &bodyB)
+	if err := a.Call(ctx(t), "client.reply", map[string]any{
+		"call_id": bodyA.CallID, "result": map[string]any{"by": "a"},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Call(ctx(t), "client.reply", map[string]any{
+		"call_id": bodyB.CallID, "result": map[string]any{"by": "b"},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatal(err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(normalDeadlines) == 0 || normalDeadlines[0] > 16*time.Second {
+		t.Fatalf("normal method timeout = %v, want <= 16s", normalDeadlines)
+	}
+	if len(performDeadlines) == 0 || performDeadlines[0] < 30*time.Second {
+		t.Fatalf("client.perform timeout = %v, want >= 30s (35s)", performDeadlines)
 	}
 }
