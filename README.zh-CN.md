@@ -9,7 +9,8 @@ Herdrex 把一个 Herdr server 当作 Rex host 提供出去。Rex.app 和 `rex` 
 ## 依赖
 
 - [Rex](https://www.superlogical.com/rex/docs):下载 [macOS 版 Rex.app](https://blob.superlogical.com/download/rex-app/preview/latest.dmg);Linux 只有 server,见 [Linux 安装](https://www.superlogical.com/rex/docs/linux/installation)。
-- [Herdr](https://herdr.dev/)
+- [herdr](https://herdr.dev/)
+- [hc: herdr-core](https://herdr.dev/core/)
 - 用 `herdrex ssh` 时,本机要有 `ssh`,另一台机器上要有正在运行的 Herdr。
 
 ## 安装

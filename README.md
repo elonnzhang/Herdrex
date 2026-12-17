@@ -9,7 +9,8 @@ Herdrex serves a Herdr server as a Rex host. Rex.app and the `rex` CLI connect t
 ## Requirements
 
 - [Rex](https://www.superlogical.com/rex/docs): download [Rex.app for macOS](https://blob.superlogical.com/download/rex-app/preview/latest.dmg). Linux has only the server: see [Linux installation](https://www.superlogical.com/rex/docs/linux/installation).
-- [Herdr](https://herdr.dev/)
+- [herdr](https://herdr.dev/)
+- [hc: herdr-core](https://herdr.dev/core/)
 - For `herdrex ssh`: `ssh` on this machine, and Herdr running on the other one.
 
 ## Install
