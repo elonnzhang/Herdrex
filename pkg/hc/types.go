@@ -363,6 +363,28 @@ type DocSetResult struct {
 	Version uint64 `json:"version"`
 }
 
+// ExecParams are arguments to machine.exec.
+type ExecParams struct {
+	On      string            `json:"on,omitempty"`
+	Line    string            `json:"line,omitempty"`
+	Argv    []string          `json:"argv,omitempty"`
+	CWD     string            `json:"cwd,omitempty"`
+	Env     map[string]string `json:"env,omitempty"`
+	Input   string            `json:"input,omitempty"`
+	Timeout float64           `json:"timeout,omitempty"`
+}
+
+// ExecResult is returned by machine.exec.
+type ExecResult struct {
+	Stdout    []byte `json:"stdout"`
+	Stderr    []byte `json:"stderr"`
+	Code      *int   `json:"code,omitempty"`
+	Signal    *int   `json:"signal,omitempty"`
+	Truncated bool   `json:"truncated"`
+	TimedOut  bool   `json:"timed_out"`
+	MS        uint64 `json:"ms"`
+}
+
 // RPCError is a JSON-RPC 2.0 error returned by herdr-core.
 type RPCError struct {
 	Code    int             `json:"code"`

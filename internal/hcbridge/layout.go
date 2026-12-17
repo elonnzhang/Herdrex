@@ -230,10 +230,11 @@ func swapLeaves(n *layoutNode, a, b string) bool {
 
 // windowState holds bridge-owned layout state for one ResolvedWindow.
 type windowState struct {
-	Tree       *layoutNode   `json:"tree,omitempty"`
-	Focused    string        `json:"focused,omitempty"`
-	ZoomedAddr string        `json:"zoomed_addr,omitempty"`
-	Floats     []model.Float `json:"floats,omitempty"`
+	Tree          *layoutNode   `json:"tree,omitempty"`
+	Focused       string        `json:"focused,omitempty"`
+	ZoomedAddr    string        `json:"zoomed_addr,omitempty"`
+	FloatZoomAddr string        `json:"float_zoom_addr,omitempty"`
+	Floats        []model.Float `json:"floats,omitempty"`
 }
 
 func (ws *windowState) clone() *windowState {
@@ -241,10 +242,11 @@ func (ws *windowState) clone() *windowState {
 		return nil
 	}
 	return &windowState{
-		Tree:       ws.Tree.clone(),
-		Focused:    ws.Focused,
-		ZoomedAddr: ws.ZoomedAddr,
-		Floats:     slices.Clone(ws.Floats),
+		Tree:          ws.Tree.clone(),
+		Focused:       ws.Focused,
+		ZoomedAddr:    ws.ZoomedAddr,
+		FloatZoomAddr: ws.FloatZoomAddr,
+		Floats:        slices.Clone(ws.Floats),
 	}
 }
 
@@ -255,6 +257,117 @@ func (ws *windowState) isFloating(addr string) bool {
 		}
 	}
 	return false
+}
+
+func (ws *windowState) isMinimizedFloat(addr string) bool {
+	for _, f := range ws.Floats {
+		if f.PaneID == addr {
+			return f.Minimized
+		}
+	}
+	return false
+}
+
+// focusAddrLocked moves window focus to addr while maintaining Rex 1.0.1
+// dual-zoom and floating layer invariants. Callers must hold Bridge.mu.
+func (ws *windowState) focusAddrLocked(addr string) bool {
+	if addr == "" {
+		return false
+	}
+	changed := false
+	floatIdx := -1
+	for i, f := range ws.Floats {
+		if f.PaneID == addr {
+			floatIdx = i
+			break
+		}
+	}
+	if floatIdx >= 0 {
+		f := ws.Floats[floatIdx]
+		if f.Minimized {
+			f.Minimized = false
+			ws.Floats[floatIdx].Minimized = false
+			changed = true
+		}
+		if floatIdx != len(ws.Floats)-1 {
+			ws.Floats = append(ws.Floats[:floatIdx], ws.Floats[floatIdx+1:]...)
+			ws.Floats = append(ws.Floats, f)
+			changed = true
+		}
+		if ws.FloatZoomAddr != "" && ws.FloatZoomAddr != addr {
+			ws.FloatZoomAddr = ""
+			changed = true
+		}
+		if ws.Focused != addr {
+			ws.Focused = addr
+			changed = true
+		}
+		return changed
+	}
+	if ws.FloatZoomAddr != "" {
+		ws.FloatZoomAddr = ""
+		changed = true
+	}
+	if ws.ZoomedAddr != "" && ws.ZoomedAddr != addr {
+		ws.ZoomedAddr = ""
+		changed = true
+	}
+	if ws.Focused != addr {
+		ws.Focused = addr
+		changed = true
+	}
+	return changed
+}
+
+// afterCloseLocked removes addr from ws after it has been killed and keeps
+// zoom and minimized-float focus invariants intact. Callers must hold Bridge.mu.
+func (ws *windowState) afterCloseLocked(win *ResolvedWindow, addr string) {
+	ws.Floats = slices.DeleteFunc(ws.Floats, func(f model.Float) bool {
+		return f.PaneID == addr
+	})
+	ws.Tree = removeLeaf(ws.Tree, addr)
+	if ws.FloatZoomAddr == addr {
+		ws.FloatZoomAddr = ""
+	}
+	if ws.ZoomedAddr == addr {
+		ws.ZoomedAddr = ""
+	}
+	var remWin *ResolvedWindow
+	var live map[string]bool
+	if win != nil {
+		rem := &ResolvedWindow{
+			Key:        win.Key,
+			SessionKey: win.SessionKey,
+			Machine:    win.Machine,
+			Label:      win.Label,
+		}
+		live = make(map[string]bool, len(win.Blocks))
+		for _, blk := range win.Blocks {
+			if blk.Addr == addr {
+				continue
+			}
+			rem.Blocks = append(rem.Blocks, blk)
+			live[blk.Addr] = true
+		}
+		remWin = rem
+	}
+	nextVis := ws.visibleOrder(remWin)
+	if len(nextVis) == 0 {
+		for i := len(ws.Floats) - 1; i >= 0; i-- {
+			if ws.Floats[i].Minimized && (live == nil || live[ws.Floats[i].PaneID]) {
+				ws.Floats[i].Minimized = false
+				ws.Focused = ws.Floats[i].PaneID
+				return
+			}
+		}
+		if ws.Focused == addr {
+			ws.Focused = ""
+		}
+		return
+	}
+	if ws.Focused == addr || ws.Focused == "" || ws.isMinimizedFloat(ws.Focused) {
+		ws.focusAddrLocked(nextVis[0])
+	}
 }
 
 func (ws *windowState) visibleOrder(w *ResolvedWindow) []string {
@@ -269,7 +382,8 @@ func (ws *windowState) visibleOrder(w *ResolvedWindow) []string {
 			live[blk.Addr] = true
 		}
 	}
-	var out []string
+	var tiled []string
+	zoomInTiled := false
 	for _, addr := range ws.Tree.leaves(nil) {
 		if floating[addr] {
 			continue
@@ -277,7 +391,16 @@ func (ws *windowState) visibleOrder(w *ResolvedWindow) []string {
 		if live != nil && !live[addr] {
 			continue
 		}
-		out = append(out, addr)
+		tiled = append(tiled, addr)
+		if addr == ws.ZoomedAddr {
+			zoomInTiled = true
+		}
+	}
+	var out []string
+	if ws.ZoomedAddr != "" && !floating[ws.ZoomedAddr] && (live == nil || live[ws.ZoomedAddr]) && (zoomInTiled || ws.Tree == nil) {
+		out = append(out, ws.ZoomedAddr)
+	} else {
+		out = append(out, tiled...)
 	}
 	for _, f := range ws.Floats {
 		if f.Minimized {
@@ -345,13 +468,29 @@ func (ws *windowState) reconcileAt(w *ResolvedWindow, asked time.Duration, addrB
 	if ws.ZoomedAddr != "" && (!keep[ws.ZoomedAddr] || ws.isFloating(ws.ZoomedAddr)) {
 		ws.ZoomedAddr = ""
 	}
-	if ws.Focused == "" || !keep[ws.Focused] {
-		vis := ws.visibleOrder(w)
+	if ws.FloatZoomAddr != "" && (!keep[ws.FloatZoomAddr] || !ws.isFloating(ws.FloatZoomAddr) || ws.isMinimizedFloat(ws.FloatZoomAddr)) {
+		ws.FloatZoomAddr = ""
+	}
+	vis := ws.visibleOrder(w)
+	if len(vis) == 0 {
+		for i := len(ws.Floats) - 1; i >= 0; i-- {
+			if ws.Floats[i].Minimized && live[ws.Floats[i].PaneID] {
+				ws.Floats[i].Minimized = false
+				ws.Focused = ws.Floats[i].PaneID
+				vis = ws.visibleOrder(w)
+				break
+			}
+		}
+	}
+	if ws.Focused == "" || !keep[ws.Focused] || (ws.isMinimizedFloat(ws.Focused) && len(vis) > 0) {
 		if len(vis) > 0 {
 			ws.Focused = vis[0]
 		} else {
 			ws.Focused = w.Primary
 		}
+	}
+	if ws.FloatZoomAddr != "" && ws.FloatZoomAddr != ws.Focused {
+		ws.FloatZoomAddr = ""
 	}
 }
 
@@ -424,12 +563,24 @@ func (ws *windowState) buildRexWindow(ids *model.IDs, w *ResolvedWindow, owners 
 			rw.FocusedBlockID = &f
 		}
 	}
+	var tiledZoomID string
 	if ws.ZoomedAddr != "" && !floating[ws.ZoomedAddr] {
 		if rb, ok := byAddr[ws.ZoomedAddr]; ok {
-			z := rb.BlockID
-			rw.ZoomedBlockID = &z
+			tiledZoomID = rb.BlockID
+			z := tiledZoomID
 			rw.TiledZoomedBlockID = &z
 		}
+	}
+	if ws.Focused != "" && floating[ws.Focused] {
+		if ws.FloatZoomAddr == ws.Focused && !ws.isMinimizedFloat(ws.Focused) {
+			if rb, ok := byAddr[ws.FloatZoomAddr]; ok {
+				fz := rb.BlockID
+				rw.ZoomedBlockID = &fz
+			}
+		}
+	} else if tiledZoomID != "" {
+		z := tiledZoomID
+		rw.ZoomedBlockID = &z
 	}
 	return rw
 }

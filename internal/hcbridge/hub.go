@@ -51,6 +51,7 @@ type termHub struct {
 	size     termSize
 	refs     int // open Rex data streams
 	mouse    mouseModeTracker
+	osc52    osc52Parser
 	idle     *time.Timer
 	closed   bool
 	lastUse  time.Time
@@ -233,7 +234,11 @@ func (h *termHub) drain() {
 		case hc.KindData:
 			h.mu.Lock()
 			h.mouse.feed(ev.Data)
+			clips := h.osc52.feed(ev.Data)
 			h.mu.Unlock()
+			for _, b64 := range clips {
+				h.b.emitClipboard(h.addr, h.block, b64)
+			}
 			h.markPrimed()
 		case hc.KindResize:
 			h.mu.Lock()
@@ -383,6 +388,7 @@ func (h *termHub) reportsBracketedPaste() bool {
 func (h *termHub) resetModes() {
 	h.mu.Lock()
 	h.mouse.reset()
+	h.osc52.reset()
 	h.mu.Unlock()
 }
 
@@ -411,6 +417,7 @@ func (b *Bridge) closeAllHubs() {
 		h.mu.Unlock()
 		_ = h.stream.Close()
 	}
+	b.closeBlobStores()
 }
 
 func (b *Bridge) displayFor(block string, sz termSize) *hc.Display {

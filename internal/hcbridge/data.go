@@ -19,7 +19,7 @@ func (b *Bridge) dataSource(ctx context.Context, c *rexsvr.Client, r rexsvr.Data
 	if r.DataRefID != "terminal" {
 		return nil, rex.NewError("not_found", "block has no data source "+r.DataRefID, 404)
 	}
-	addr, err := b.hcID(r.BlockID, "block")
+	addr, _, err := b.checkBlockInSession(ctx, r.SessionID, r.BlockID)
 	if err != nil {
 		return nil, err
 	}

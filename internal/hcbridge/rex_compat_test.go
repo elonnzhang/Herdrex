@@ -140,7 +140,8 @@ func TestRexHelpParity(t *testing.T) {
 	}
 	for _, h := range []doc{control, httpHelp} {
 		if !slices.ContainsFunc(h.Methods, func(m method) bool { return m.Name == "help.all" }) ||
-			slices.ContainsFunc(h.Methods, func(m method) bool { return m.Name == "server.stop" }) {
+			!slices.ContainsFunc(h.Methods, func(m method) bool { return m.Name == "server.stop" }) ||
+			!slices.ContainsFunc(h.Methods, func(m method) bool { return m.Name == "client.perform" }) {
 			t.Fatal("help.all did not match registered control methods")
 		}
 		if len(h.BlockTypes) != 1 || h.BlockTypes[0].Creator != rex.TerminalCreator {
@@ -416,6 +417,9 @@ func TestHardenedLayoutOpsHistoryAndTargets(t *testing.T) {
 	// 4. focus_history.reverse omits cursor when reversed=false (no history yet for wildSID).
 	wildSK := w.SessOf[tWild]
 	wildSID := b.IDs.Rex("session", wildSK)
+	if err := c.Call(t.Context(), "session.attach", map[string]any{"session_id": wildSID}, nil); err != nil {
+		t.Fatal(err)
+	}
 	var rev0 map[string]any
 	if err := c.Call(t.Context(), "focus_history.reverse", map[string]any{"session_id": wildSID}, &rev0); err != nil {
 		t.Fatal(err)

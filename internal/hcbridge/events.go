@@ -492,12 +492,14 @@ func (b *Bridge) forgetClosed(prev, cur *World, destroyed []string) {
 		return
 	}
 	labelsChanged := false
+	var deadBlocks []string
 	b.mu.Lock()
 	for addr := range prev.ByAddr {
 		if cur.ByAddr[addr] != nil {
 			continue
 		}
 		block := b.IDs.Rex("block", addr)
+		deadBlocks = append(deadBlocks, block)
 		delete(b.procs, block)
 		delete(b.themes, block)
 		delete(b.owners, block)
@@ -514,6 +516,9 @@ func (b *Bridge) forgetClosed(prev, cur *World, destroyed []string) {
 		}
 	}
 	b.mu.Unlock()
+	for _, block := range deadBlocks {
+		b.forgetBlockBlobs(block)
+	}
 	if labelsChanged {
 		b.scheduleDocSave()
 	}

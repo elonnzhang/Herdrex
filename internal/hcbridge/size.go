@@ -105,6 +105,47 @@ func (b *Bridge) release(c *rexsvr.Client) {
 	}
 }
 
+func (b *Bridge) releaseSession(c *rexsvr.Client, sid string) {
+	if c == nil || sid == "" {
+		return
+	}
+	sk, err := b.hcID(sid, "session")
+	if err != nil {
+		return
+	}
+	type released struct {
+		id, addr string
+	}
+	b.mu.Lock()
+	w := b.world
+	var gone []released
+	if w != nil {
+		for id, o := range b.owners {
+			if o != c.ID {
+				continue
+			}
+			addr, ok := b.IDs.Herdr(id)
+			if !ok || w.SessOf[addr] != sk {
+				continue
+			}
+			delete(b.owners, id)
+			gone = append(gone, released{id: id, addr: addr})
+		}
+	}
+	b.mu.Unlock()
+	for _, g := range gone {
+		b.srv.SessionEvent(sid, "block_owner_changed", map[string]any{
+			"block_id": g.id,
+			"previous": c.ID,
+			"reason":   "disown",
+		})
+		b.applyOwnerSize(sid, g.id, g.addr)
+	}
+	if len(gone) > 0 {
+		b.bump(sk)
+	}
+}
+
 func (b *Bridge) recordDesired(block, client string, s termSize) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -206,7 +247,7 @@ func hOwnBlock(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, erro
 	var ids []string
 	for _, x := range raw {
 		id, _ := x.(string)
-		if _, err := b.hcID(id, "block"); err != nil {
+		if _, _, err := b.checkBlockInSession(ctx, sid, id); err != nil {
 			return nil, err
 		}
 		ids = append(ids, id)
@@ -216,11 +257,19 @@ func hOwnBlock(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, erro
 		if err != nil {
 			return nil, err
 		}
-		if s := w.BySess[sk]; s != nil {
-			for _, win := range s.Windows {
-				for _, blk := range win.Blocks {
-					ids = append(ids, b.IDs.Rex("block", blk.Addr))
-				}
+		if w == nil || w.BySess[sk] == nil {
+			if err := b.Refresh(ctx); err != nil {
+				return nil, err
+			}
+			w = b.snapshot()
+		}
+		s := w.BySess[sk]
+		if s == nil {
+			return nil, rex.NewError(rex.CodeSessionNotFound, "unknown session "+sid, 404)
+		}
+		for _, win := range s.Windows {
+			for _, blk := range win.Blocks {
+				ids = append(ids, b.IDs.Rex("block", blk.Addr))
 			}
 		}
 	}
@@ -245,7 +294,11 @@ func hOwnBlock(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, erro
 				b.applyOwnerSize(sid, id, addr)
 			}
 		}
-		out = append(out, map[string]any{"block_id": id, "owner": owner})
+		item := map[string]any{"block_id": id}
+		if owner != "" {
+			item["owner"] = owner
+		}
+		out = append(out, item)
 	}
 	if changed {
 		b.bump(sk)
@@ -260,13 +313,19 @@ func hDisownBlock(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, e
 		return nil, err
 	}
 	if !c.Attached(sid) {
-		return nil, rex.NewError("bad_request", "connection is not attached to this session", 400)
+		return nil, rex.NewError(rex.CodeBadRequest, "connection is not attached to this session", 400)
 	}
 	raw, _ := p["block_ids"].([]any)
 	var ids []string
 	for _, x := range raw {
 		id, _ := x.(string)
 		if _, err := b.hcID(id, "block"); err != nil {
+			return nil, err
+		}
+		if _, _, err := b.checkBlockInSession(ctx, sid, id); err != nil {
+			if re, ok := err.(*rex.Error); ok && re.Code == rex.CodeNotFound {
+				return nil, rex.NewError(rex.CodeBadRequest, "block "+id+" is not in session "+sid, 400)
+			}
 			return nil, err
 		}
 		ids = append(ids, id)
@@ -276,11 +335,19 @@ func hDisownBlock(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, e
 		if err != nil {
 			return nil, err
 		}
-		if s := w.BySess[sk]; s != nil {
-			for _, win := range s.Windows {
-				for _, blk := range win.Blocks {
-					ids = append(ids, b.IDs.Rex("block", blk.Addr))
-				}
+		if w == nil || w.BySess[sk] == nil {
+			if err := b.Refresh(ctx); err != nil {
+				return nil, err
+			}
+			w = b.snapshot()
+		}
+		s := w.BySess[sk]
+		if s == nil {
+			return nil, rex.NewError(rex.CodeSessionNotFound, "unknown session "+sid, 404)
+		}
+		for _, win := range s.Windows {
+			for _, blk := range win.Blocks {
+				ids = append(ids, b.IDs.Rex("block", blk.Addr))
 			}
 		}
 	}

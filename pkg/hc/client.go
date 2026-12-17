@@ -22,12 +22,12 @@ const (
 	creditStep          uint32 = 256 << 10 // replenish after 256 KiB consumed
 	maxPutBytes                = 8 << 20   // herdr-core terminal.put 8 MiB raw limit
 	maxHelloLine               = 1 << 20   // 1 MiB cap on initial hello JSON line
-	maxSlotBytes        = 4 << 20   // 4 MiB buffered per stream channel
-	maxSlotFrames       = 4096      // max queued frames per stream channel
-	maxCoalesceBytes    = 64 << 10  // coalesce small adjacent KindData chunks up to 64 KiB
-	maxUnclaimedSlots   = 64        // cap on pre-created unclaimed slots during opening
-	maxClosedChEntries  = 4096      // cap on closed-channel tombstones
-	defaultWriteTimeout = 10 * time.Second
+	maxSlotBytes               = 4 << 20   // 4 MiB buffered per stream channel
+	maxSlotFrames              = 4096      // max queued frames per stream channel
+	maxCoalesceBytes           = 64 << 10  // coalesce small adjacent KindData chunks up to 64 KiB
+	maxUnclaimedSlots          = 64        // cap on pre-created unclaimed slots during opening
+	maxClosedChEntries         = 4096      // cap on closed-channel tombstones
+	defaultWriteTimeout        = 10 * time.Second
 )
 
 // Dialer opens a raw bidirectional stream to herdr-core (a Unix socket or
@@ -1094,6 +1094,40 @@ func (c *Client) DocSet(ctx context.Context, p DocSetParams) (DocSetResult, erro
 	var r DocSetResult
 	err := c.Call(ctx, "doc.set", p, &r)
 	return r, err
+}
+
+// Exec runs one program locally or on a remote machine (p.On) without a
+// terminal, decoding base64 stdout/stderr per herdr-core's machine.exec schema.
+func (c *Client) Exec(ctx context.Context, p ExecParams) (ExecResult, error) {
+	var wire struct {
+		Stdout    string `json:"stdout"`
+		Stderr    string `json:"stderr"`
+		Code      *int   `json:"code"`
+		Signal    *int   `json:"signal"`
+		Truncated bool   `json:"truncated"`
+		TimedOut  bool   `json:"timed_out"`
+		MS        uint64 `json:"ms"`
+	}
+	if err := c.Call(ctx, "machine.exec", p, &wire); err != nil {
+		return ExecResult{}, err
+	}
+	stdout, err := base64.StdEncoding.DecodeString(wire.Stdout)
+	if err != nil {
+		return ExecResult{}, fmt.Errorf("hc machine.exec stdout decode: %w", err)
+	}
+	stderr, err := base64.StdEncoding.DecodeString(wire.Stderr)
+	if err != nil {
+		return ExecResult{}, fmt.Errorf("hc machine.exec stderr decode: %w", err)
+	}
+	return ExecResult{
+		Stdout:    stdout,
+		Stderr:    stderr,
+		Code:      wire.Code,
+		Signal:    wire.Signal,
+		Truncated: wire.Truncated,
+		TimedOut:  wire.TimedOut,
+		MS:        wire.MS,
+	}, nil
 }
 
 // Attach opens a live terminal stream channel on the framed connection.

@@ -305,6 +305,39 @@ func (b *Bridge) ensureWindowStateLocked(winKey string) *windowState {
 	return ws
 }
 
+func (b *Bridge) checkBlockInSession(ctx context.Context, sid, blockID string) (string, *World, error) {
+	addr, err := b.hcID(blockID, "block")
+	if err != nil {
+		return "", nil, err
+	}
+	sk := ""
+	if sid != "" {
+		if sk, err = b.hcID(sid, "session"); err != nil {
+			return "", nil, err
+		}
+	}
+	w, err := b.current(ctx)
+	if err != nil {
+		return "", nil, err
+	}
+	if w == nil || w.ByAddr[addr] == nil || (sk != "" && (w.BySess[sk] == nil || w.SessOf[addr] != sk)) {
+		if err := b.Refresh(ctx); err != nil {
+			return "", nil, err
+		}
+		w = b.snapshot()
+	}
+	if sk != "" && (w == nil || w.BySess[sk] == nil) {
+		return "", nil, rex.NewError(rex.CodeSessionNotFound, "unknown session "+sid, 404)
+	}
+	if w == nil || w.ByAddr[addr] == nil {
+		return "", nil, rex.NewError(rex.CodeNotFound, "block not found", 404)
+	}
+	if sk != "" && w.SessOf[addr] != sk {
+		return "", nil, rex.NewError(rex.CodeNotFound, "block is not in the session", 404)
+	}
+	return addr, w, nil
+}
+
 func (b *Bridge) focusedAddr(ctx context.Context, sid, wid string) (string, error) {
 	w, err := b.current(ctx)
 	if err != nil {
@@ -333,6 +366,9 @@ func (b *Bridge) focusedAddr(ctx context.Context, sid, wid string) (string, erro
 	}
 	win := w.ByWin[wk]
 	if win == nil || win.SessionKey != sk {
+		if wid != "" {
+			return "", rex.NewError(rex.CodeNotFound, "window is not in the session", 404)
+		}
 		return "", rex.NewError("conflict", "session has no active window", 409)
 	}
 	b.mu.Lock()
@@ -342,27 +378,23 @@ func (b *Bridge) focusedAddr(ctx context.Context, sid, wid string) (string, erro
 		focused = ws.Focused
 	}
 	b.mu.Unlock()
-	if focused != "" && w.ByAddr[focused] != nil {
+	if focused != "" && w.ByAddr[focused] != nil && w.WinOf[focused] == wk {
 		return focused, nil
 	}
 	return win.Primary, nil
 }
 
 func (b *Bridge) blockOrFocused(ctx context.Context, p P) (*ResolvedBlock, *World, error) {
-	w, err := b.current(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
 	if bid := p.str("block_id"); bid != "" {
-		addr, err := b.hcID(bid, "block")
+		addr, w, err := b.checkBlockInSession(ctx, p.str("session_id"), bid)
 		if err != nil {
 			return nil, nil, err
 		}
-		blk := w.ByAddr[addr]
-		if blk == nil {
-			return nil, nil, rex.NewError("not_found", "block is not in any window", 404)
-		}
-		return blk, w, nil
+		return w.ByAddr[addr], w, nil
+	}
+	w, err := b.current(ctx)
+	if err != nil {
+		return nil, nil, err
 	}
 	addr, err := b.focusedAddr(ctx, p.str("session_id"), p.str("window_id"))
 	if err != nil {
@@ -865,8 +897,17 @@ func hFocusWindow(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, e
 	if err != nil {
 		return nil, err
 	}
+	if w == nil || w.BySess[sk] == nil || w.ByWin[wk] == nil || w.ByWin[wk].SessionKey != sk {
+		if err := b.Refresh(ctx); err != nil {
+			return nil, err
+		}
+		w = b.snapshot()
+	}
+	if w == nil || w.BySess[sk] == nil {
+		return nil, rex.NewError(rex.CodeSessionNotFound, "unknown session", 404)
+	}
 	if w.ByWin[wk] == nil || w.ByWin[wk].SessionKey != sk {
-		return nil, rex.NewError("not_found", "window not in session", 404)
+		return nil, rex.NewError(rex.CodeNotFound, "window not in session", 404)
 	}
 	b.mu.Lock()
 	changed := b.active[sk] != wk
@@ -893,9 +934,8 @@ func hFocusBlock(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, er
 	wk := w.WinOf[blk.Addr]
 	b.mu.Lock()
 	ws := b.ensureWindowStateLocked(wk)
-	changed := ws.Focused != blk.Addr || b.active[sk] != wk
-	ws.Focused = blk.Addr
 	winChanged := b.active[sk] != wk
+	changed := ws.focusAddrLocked(blk.Addr) || winChanged
 	b.active[sk] = wk
 	if winChanged {
 		b.emittedActive[sk] = wk
@@ -980,7 +1020,7 @@ func hNewSplit(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, erro
 	ws := b.ensureWindowStateLocked(wk)
 	ws.Tree, _ = insertSplit(ws.Tree, anchor.Addr, newAddr, dir, side, ratio)
 	if focus {
-		ws.Focused = newAddr
+		ws.focusAddrLocked(newAddr)
 	}
 	b.markBornLocked(sk, wk, newAddr)
 	b.mu.Unlock()
@@ -1052,23 +1092,33 @@ func (b *Bridge) pinWindowSiblings(ctx context.Context, win *ResolvedWindow, exc
 }
 
 func hBlockClose(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, error) {
+	if p.str("block_id") != "" && p.str("window_id") != "" {
+		return nil, rex.NewError(rex.CodeBadRequest, "send block_id or window_id, not both", 400)
+	}
 	blk, w, err := b.blockOrFocused(ctx, p)
 	if err != nil {
 		return nil, err
 	}
 	sk := w.SessOf[blk.Addr]
 	wk := w.WinOf[blk.Addr]
+	win := w.ByWin[wk]
 	if keepLast, _ := p["keep_last"].(bool); keepLast {
-		if win := w.ByWin[wk]; win != nil && len(win.Blocks) <= 1 {
+		if win != nil && len(win.Blocks) <= 1 {
 			return nil, rex.NewError(rex.CodeConflict, "cannot close last block in window when keep_last is true", 409)
 		}
 	}
-	if err := b.pinWindowSiblings(ctx, w.ByWin[wk], blk.Addr); err != nil {
+	if err := b.pinWindowSiblings(ctx, win, blk.Addr); err != nil {
 		return nil, err
 	}
 	if err := b.HC.Kill(ctx, blk.Addr); err != nil {
 		return nil, hcError(err)
 	}
+	b.mu.Lock()
+	if ws := b.wins[wk]; ws != nil {
+		ws.afterCloseLocked(win, blk.Addr)
+	}
+	b.mu.Unlock()
+	b.scheduleDocSave()
 	return map[string]any{
 		"block_id": b.IDs.Rex("block", blk.Addr),
 		"revision": b.settle(ctx, sk),
@@ -1092,6 +1142,9 @@ func hSetBlockLabel(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any,
 }
 
 func hZoomBlock(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, error) {
+	if p.str("block_id") != "" && p.str("window_id") != "" {
+		return nil, rex.NewError(rex.CodeBadRequest, "send block_id or window_id, not both", 400)
+	}
 	blk, w, err := b.blockOrFocused(ctx, p)
 	if err != nil {
 		return nil, err
@@ -1099,44 +1152,64 @@ func hZoomBlock(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, err
 	sk, wk := w.SessOf[blk.Addr], w.WinOf[blk.Addr]
 	b.mu.Lock()
 	ws := b.ensureWindowStateLocked(wk)
-	if ws.isFloating(blk.Addr) {
-		b.mu.Unlock()
-		return nil, rex.NewError("bad_request", "cannot zoom a floating block", 400)
+	winChanged := p.str("block_id") != "" && b.active[sk] != wk
+	if winChanged {
+		b.active[sk] = wk
+		b.emittedActive[sk] = wk
 	}
-	ws.Focused = blk.Addr
-	if z, ok := p["zoom"].(bool); ok {
-		if z {
+	var zoomed, changed bool
+	if ws.isFloating(blk.Addr) {
+		wasZoomed := ws.FloatZoomAddr == blk.Addr
+		focusChanged := ws.focusAddrLocked(blk.Addr)
+		wantZoom := !wasZoomed
+		if z, ok := p["zoom"].(bool); ok {
+			wantZoom = z
+		}
+		if wantZoom {
+			ws.FloatZoomAddr = blk.Addr
+		} else if wasZoomed {
+			ws.FloatZoomAddr = ""
+		}
+		zoomed = ws.FloatZoomAddr == blk.Addr
+		changed = winChanged || focusChanged || (wantZoom != wasZoomed)
+	} else {
+		wasZoomed := ws.ZoomedAddr == blk.Addr
+		focusChanged := ws.focusAddrLocked(blk.Addr)
+		wantZoom := !wasZoomed
+		if z, ok := p["zoom"].(bool); ok {
+			wantZoom = z
+		}
+		if wantZoom {
 			ws.ZoomedAddr = blk.Addr
 		} else if ws.ZoomedAddr == blk.Addr {
 			ws.ZoomedAddr = ""
 		}
-	} else {
-		if ws.ZoomedAddr == blk.Addr {
-			ws.ZoomedAddr = ""
-		} else {
-			ws.ZoomedAddr = blk.Addr
-		}
+		zoomed = ws.ZoomedAddr == blk.Addr
+		changed = winChanged || focusChanged || (wantZoom != wasZoomed)
 	}
-	zoomed := ws.ZoomedAddr == blk.Addr
+	rev := b.revs[sk]
 	b.mu.Unlock()
-	b.scheduleDocSave()
+	if winChanged {
+		b.srv.SessionEvent(b.IDs.Rex("session", sk), "active_window_changed", map[string]any{"window_id": b.IDs.Rex("window", wk)})
+	}
+	if changed {
+		b.scheduleDocSave()
+		rev = b.bump(sk)
+	}
 	return map[string]any{
 		"block_id": b.IDs.Rex("block", blk.Addr),
 		"zoomed":   zoomed,
-		"revision": b.bump(sk),
+		"revision": rev,
 	}, nil
 }
 
 func hSwapBlocks(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, error) {
-	a, err := b.hcID(p.str("block_id"), "block")
+	sid := p.str("session_id")
+	a, _, err := b.checkBlockInSession(ctx, sid, p.str("block_id"))
 	if err != nil {
 		return nil, err
 	}
-	o, err := b.hcID(p.str("other_block_id"), "block")
-	if err != nil {
-		return nil, err
-	}
-	w, err := b.current(ctx)
+	o, w, err := b.checkBlockInSession(ctx, sid, p.str("other_block_id"))
 	if err != nil {
 		return nil, err
 	}
@@ -1161,11 +1234,12 @@ func hSwapBlocks(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, er
 }
 
 func hResizePane(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, error) {
-	before, err := b.hcID(p.str("before_block_id"), "block")
+	sid := p.str("session_id")
+	before, _, err := b.checkBlockInSession(ctx, sid, p.str("before_block_id"))
 	if err != nil {
 		return nil, err
 	}
-	after, err := b.hcID(p.str("after_block_id"), "block")
+	after, w, err := b.checkBlockInSession(ctx, sid, p.str("after_block_id"))
 	if err != nil {
 		return nil, err
 	}
@@ -1173,10 +1247,6 @@ func hResizePane(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, er
 	dir := p.str("direction")
 	if before == after || math.IsNaN(ratio) || math.IsInf(ratio, 0) || ratio <= 0 || ratio >= 1 || (dir != "horizontal" && dir != "vertical") {
 		return nil, rex.NewError("bad_request", "need two different blocks, direction, and 0 < ratio < 1", 400)
-	}
-	w, err := b.current(ctx)
-	if err != nil {
-		return nil, err
 	}
 	wk := w.WinOf[before]
 	if wk == "" || wk != w.WinOf[after] {
@@ -1195,11 +1265,12 @@ func hResizePane(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, er
 }
 
 func hMoveBlock(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, error) {
-	blkAddr, err := b.hcID(p.str("block_id"), "block")
+	sid := p.str("session_id")
+	blkAddr, _, err := b.checkBlockInSession(ctx, sid, p.str("block_id"))
 	if err != nil {
 		return nil, err
 	}
-	anchorAddr, err := b.hcID(p.str("anchor_block_id"), "block")
+	anchorAddr, w, err := b.checkBlockInSession(ctx, sid, p.str("anchor_block_id"))
 	if err != nil {
 		return nil, err
 	}
@@ -1221,10 +1292,6 @@ func hMoveBlock(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, err
 			return nil, rex.NewError("bad_request", "ratio must be between 0 and 1", 400)
 		}
 		ratio = r
-	}
-	w, err := b.current(ctx)
-	if err != nil {
-		return nil, err
 	}
 	srcWK, dstWK := w.WinOf[blkAddr], w.WinOf[anchorAddr]
 	sk := w.SessOf[blkAddr]
@@ -1255,13 +1322,16 @@ func hMoveBlock(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, err
 		if ws.ZoomedAddr == blkAddr {
 			ws.ZoomedAddr = ""
 		}
+		if ws.FloatZoomAddr == blkAddr {
+			ws.FloatZoomAddr = ""
+		}
 		nextTree, ok := insertSplit(ws.Tree, anchorAddr, blkAddr, dir, side, ratio)
 		if !ok {
 			b.mu.Unlock()
 			return nil, rex.NewError("bad_request", "cannot move block onto anchor", 400)
 		}
 		ws.Tree = nextTree
-		ws.Focused = blkAddr
+		ws.focusAddrLocked(blkAddr)
 		dstFloating := make(map[string]bool, len(ws.Floats))
 		for _, f := range ws.Floats {
 			dstFloating[f.PaneID] = true
@@ -1323,24 +1393,14 @@ func hMoveBlock(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, err
 	b.mu.Lock()
 	srcWS = b.ensureWindowStateLocked(srcWK)
 	dstWS = b.ensureWindowStateLocked(dstWK)
-	srcWS.Floats = slices.DeleteFunc(srcWS.Floats, func(f model.Float) bool { return f.PaneID == blkAddr })
-	if srcWS.ZoomedAddr == blkAddr {
-		srcWS.ZoomedAddr = ""
-	}
-	srcWS.Tree = removeLeaf(srcWS.Tree, blkAddr)
-	if srcWS.Focused == blkAddr {
-		srcWS.Focused = ""
-		if rem := srcWS.visibleOrder(nil); len(rem) > 0 {
-			srcWS.Focused = rem[0]
-		}
-	}
+	srcWS.afterCloseLocked(w.ByWin[srcWK], blkAddr)
 	dstWS.Floats = slices.DeleteFunc(dstWS.Floats, func(f model.Float) bool { return f.PaneID == blkAddr })
 	if !dstWS.isFloating(anchorAddr) {
 		if nextTree, ok := insertSplit(dstWS.Tree, anchorAddr, blkAddr, dir, side, ratio); ok {
 			dstWS.Tree = nextTree
 		}
 	}
-	dstWS.Focused = blkAddr
+	dstWS.focusAddrLocked(blkAddr)
 	b.active[sk] = dstWK
 	b.markBornLocked(sk, dstWK, blkAddr)
 	dstFloating := make(map[string]bool, len(dstWS.Floats))
@@ -1402,18 +1462,11 @@ func hListBlocks(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, er
 }
 
 func hDescribeBlock(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, error) {
-	addr, err := b.hcID(p.str("block_id"), "block")
-	if err != nil {
-		return nil, err
-	}
-	w, err := b.current(ctx)
+	addr, w, err := b.checkBlockInSession(ctx, p.str("session_id"), p.str("block_id"))
 	if err != nil {
 		return nil, err
 	}
 	blk := w.ByAddr[addr]
-	if blk == nil {
-		return nil, rex.NewError("not_found", "block not found", 404)
-	}
 	return map[string]any{
 		"block": b.placement(w, *blk),
 		"api":   b.IDs.CreatorInfo()["api"],
@@ -1509,6 +1562,7 @@ func hFloatBlock(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, er
 	if ws.ZoomedAddr == blk.Addr {
 		ws.ZoomedAddr = ""
 	}
+	ws.FloatZoomAddr = ""
 	ws.Floats = append(ws.Floats, model.Float{LayerID: lid, PaneID: blk.Addr, Bounds: bounds})
 	ws.Focused = blk.Addr
 	b.mu.Unlock()
@@ -1569,11 +1623,20 @@ func hNewLayer(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, erro
 	b.mu.Lock()
 	ws := b.ensureWindowStateLocked(wk)
 	ws.Floats = append(ws.Floats, model.Float{LayerID: lid, PaneID: addr, Bounds: bounds})
+	winChanged := false
 	if focus, _ := p["focus"].(bool); focus {
-		ws.Focused = addr
+		ws.focusAddrLocked(addr)
+		if b.active[sk] != wk {
+			b.active[sk] = wk
+			b.emittedActive[sk] = wk
+			winChanged = true
+		}
 	}
 	b.markBornLocked(sk, wk, addr)
 	b.mu.Unlock()
+	if winChanged {
+		b.srv.SessionEvent(p.str("session_id"), "active_window_changed", map[string]any{"window_id": b.IDs.Rex("window", wk)})
+	}
 	blocks, _, err := b.fillLayout(ctx, s.Machine, wk, labels, addr, layout, sp0.cwd)
 	if err != nil {
 		return nil, err
@@ -1707,18 +1770,26 @@ func hCloseLayer(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, er
 	if err != nil {
 		return nil, err
 	}
+	w, err := b.current(ctx)
+	if err != nil {
+		return nil, err
+	}
 	b.mu.Lock()
-	_, ws, idx := b.findLayerLocked(sk, p.str("layer_id"))
+	wk, ws, idx := b.findLayerLocked(sk, p.str("layer_id"))
 	if idx < 0 {
 		b.mu.Unlock()
 		return nil, rex.NewError("not_found", "layer not found", 404)
 	}
 	addr := ws.Floats[idx].PaneID
-	ws.Floats = append(ws.Floats[:idx], ws.Floats[idx+1:]...)
 	b.mu.Unlock()
 	if err := b.HC.Kill(ctx, addr); err != nil {
 		return nil, hcError(err)
 	}
+	b.mu.Lock()
+	if curWS := b.wins[wk]; curWS != nil {
+		curWS.afterCloseLocked(w.ByWin[wk], addr)
+	}
+	b.mu.Unlock()
 	b.scheduleDocSave()
 	return map[string]any{"revision": b.settle(ctx, sk)}, nil
 }
@@ -1748,6 +1819,8 @@ func hSetLayerState(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any,
 	}
 	win := w.ByWin[wk]
 	winChanged := false
+	changed := false
+	paneAddr := ws.Floats[idx].PaneID
 	if state == "minimized" {
 		if !ws.Floats[idx].Minimized {
 			vis := ws.visibleOrder(win)
@@ -1756,33 +1829,44 @@ func hSetLayerState(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any,
 				return nil, rex.NewError(rex.CodeConflict, "cannot minimize the last visible pane", 409)
 			}
 			ws.Floats[idx].Minimized = true
-			if ws.Focused == ws.Floats[idx].PaneID {
+			changed = true
+			if ws.FloatZoomAddr == paneAddr {
+				ws.FloatZoomAddr = ""
+			}
+			if ws.Focused == paneAddr {
 				nextVis := ws.visibleOrder(win)
 				if len(nextVis) > 0 {
-					ws.Focused = nextVis[0]
+					ws.focusAddrLocked(nextVis[0])
 				}
 			}
 		}
 	} else {
-		ws.Floats[idx].Minimized = false
+		if ws.Floats[idx].Minimized {
+			ws.Floats[idx].Minimized = false
+			changed = true
+		}
 		if focus {
-			f := ws.Floats[idx]
-			ws.Floats = append(ws.Floats[:idx], ws.Floats[idx+1:]...)
-			ws.Floats = append(ws.Floats, f)
-			ws.Focused = f.PaneID
+			if ws.focusAddrLocked(paneAddr) {
+				changed = true
+			}
 			if b.active[sk] != wk {
 				b.active[sk] = wk
 				b.emittedActive[sk] = wk
 				winChanged = true
+				changed = true
 			}
 		}
 	}
+	rev := b.revs[sk]
 	b.mu.Unlock()
 	if winChanged {
 		b.srv.SessionEvent(p.str("session_id"), "active_window_changed", map[string]any{"window_id": b.IDs.Rex("window", wk)})
 	}
-	b.scheduleDocSave()
-	return map[string]any{"revision": b.bump(sk)}, nil
+	if changed {
+		b.scheduleDocSave()
+		rev = b.bump(sk)
+	}
+	return map[string]any{"revision": rev}, nil
 }
 
 // Focus navigation & ordering.
@@ -1825,9 +1909,9 @@ func hFocusPaneCycle(delta int) handler {
 		}
 		wrap, _ := p["wrap"].(bool)
 		next := stepIdx(cur, delta, len(order), wrap)
-		changed := len(order) > 0 && order[next] != ws.Focused
-		if changed {
-			ws.Focused = order[next]
+		changed := false
+		if len(order) > 0 && order[next] != ws.Focused {
+			changed = ws.focusAddrLocked(order[next])
 		}
 		rev := b.revs[sk]
 		b.mu.Unlock()
@@ -1903,9 +1987,9 @@ func hFocusDirection(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any
 	wk := cmp.Or(b.active[sk], s.Windows[0].Key)
 	ws := b.ensureWindowStateLocked(wk)
 	target := ws.neighborInDirection(ws.Focused, dir, wrap)
-	changed := target != "" && target != ws.Focused
-	if changed {
-		ws.Focused = target
+	changed := false
+	if target != "" && target != ws.Focused {
+		changed = ws.focusAddrLocked(target)
 	}
 	rev := b.revs[sk]
 	b.mu.Unlock()

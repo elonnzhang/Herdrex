@@ -3,19 +3,28 @@ package hc
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
+)
+
+const (
+	maxFakeExecStdout = 8 << 20
+	maxFakeExecStderr = 1 << 20
 )
 
 var validHCName = regexp.MustCompile(`^[a-z0-9_-]{1,32}$`)
@@ -71,6 +80,8 @@ type FakeServer struct {
 	tempDir string
 	coreID  string
 	ln      net.Listener
+	ctx     context.Context
+	cancel  context.CancelFunc
 
 	mu       sync.Mutex
 	nextTerm map[string]int // machine -> counter
@@ -112,11 +123,14 @@ func NewFakeServer(dir string) (*FakeServer, error) {
 		}
 		return nil, err
 	}
+	ctx, cancel := context.WithCancel(context.Background())
 	fs := &FakeServer{
 		sock:     sock,
 		tempDir:  tempDir,
 		coreID:   "core-test-0001",
 		ln:       ln,
+		ctx:      ctx,
+		cancel:   cancel,
 		nextTerm: map[string]int{},
 		nextCh:   1,
 		terms:    map[string]*fakeTerm{},
@@ -133,6 +147,7 @@ func (fs *FakeServer) Socket() string { return fs.sock }
 func (fs *FakeServer) CoreID() string { return fs.coreID }
 
 func (fs *FakeServer) Close() error {
+	fs.cancel()
 	fs.mu.Lock()
 	fs.closed = true
 	for nc := range fs.conns {
@@ -403,7 +418,7 @@ func (fs *FakeServer) serveConn(nc net.Conn) {
 		Result: mustJSON(HelloResult{
 			Generation: 1,
 			Core:       CoreInfo{ID: fs.coreID, Name: "fake-core", Version: "0.1.23"},
-			Methods:    []string{"terminal.list", "terminal.get", "terminal.run", "terminal.kill", "terminal.label", "terminal.read", "terminal.attach", "terminal.put", "machine.list", "events.subscribe", "doc.get", "doc.set"},
+			Methods:    []string{"terminal.list", "terminal.get", "terminal.run", "terminal.kill", "terminal.label", "terminal.read", "terminal.attach", "terminal.put", "machine.list", "machine.exec", "events.subscribe", "doc.get", "doc.set"},
 			Features:   []string{"attach", "events", "status", "resize_notifications", "automatic_input", "put_chunks"},
 		}),
 	})
@@ -575,6 +590,9 @@ func (fs *FakeServer) handleRPC(fc *fakeConn, payload []byte) {
 		machines := fs.machinesLocked()
 		fs.mu.Unlock()
 		sendOK(MachinesResult{Machines: machines})
+
+	case "machine.exec":
+		go fs.handleExec(req.Params, sendOK, sendErr)
 
 	case "terminal.get":
 		var p struct {
@@ -946,3 +964,146 @@ func DrainUntil(timeout time.Duration, pred func() bool) bool {
 }
 
 var _ = io.EOF
+
+type cappedBuffer struct {
+	limit     int
+	buf       []byte
+	truncated bool
+}
+
+func (w *cappedBuffer) Write(p []byte) (int, error) {
+	rem := w.limit - len(w.buf)
+	if rem > 0 {
+		n := min(rem, len(p))
+		w.buf = append(w.buf, p[:n]...)
+		if n < len(p) {
+			w.truncated = true
+		}
+	} else if len(p) > 0 {
+		w.truncated = true
+	}
+	return len(p), nil
+}
+
+func (fs *FakeServer) handleExec(raw json.RawMessage, sendOK func(any), sendErr func(int, string, string)) {
+	var p ExecParams
+	if err := json.Unmarshal(raw, &p); err != nil {
+		sendErr(-32602, "invalid_params", err.Error())
+		return
+	}
+	if p.On != "" {
+		fs.mu.Lock()
+		_, ok := fs.machines[p.On]
+		fs.mu.Unlock()
+		if !ok {
+			sendErr(-32004, "machine_unknown", "unknown machine: "+p.On)
+			return
+		}
+	}
+	if len(p.Argv) == 0 && p.Line == "" {
+		sendErr(-32602, "invalid_params", "missing argv or line")
+		return
+	}
+	if len(p.Argv) > 0 && p.Line != "" {
+		sendErr(-32602, "invalid_params", "cannot specify both argv and line")
+		return
+	}
+	if p.Timeout < 0 {
+		sendErr(-32602, "invalid_params", "timeout must not be negative")
+		return
+	}
+	var stdinBytes []byte
+	if p.Input != "" {
+		var err error
+		stdinBytes, err = base64.StdEncoding.DecodeString(p.Input)
+		if err != nil {
+			sendErr(-32602, "invalid_params", "input is not base64")
+			return
+		}
+		if len(stdinBytes) > maxPutBytes {
+			sendErr(-32602, "invalid_params", "input too large")
+			return
+		}
+	}
+	timeout := 60 * time.Second
+	if p.Timeout > 0 {
+		sec := min(p.Timeout, 600.0)
+		timeout = time.Duration(sec * float64(time.Second))
+		if timeout <= 0 {
+			timeout = time.Millisecond
+		}
+	}
+	ctx, cancel := context.WithTimeout(fs.ctx, timeout)
+	defer cancel()
+
+	var cmd *exec.Cmd
+	if len(p.Argv) > 0 {
+		cmd = exec.CommandContext(ctx, p.Argv[0], p.Argv[1:]...)
+	} else {
+		cmd = exec.CommandContext(ctx, "/bin/sh", "-c", p.Line)
+	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process != nil {
+			return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		}
+		return nil
+	}
+	cmd.WaitDelay = 200 * time.Millisecond
+	if p.CWD != "" {
+		cmd.Dir = p.CWD
+	}
+	if len(p.Env) > 0 {
+		env := os.Environ()
+		for k, v := range p.Env {
+			env = append(env, k+"="+v)
+		}
+		cmd.Env = env
+	}
+	if len(stdinBytes) > 0 {
+		cmd.Stdin = bytes.NewReader(stdinBytes)
+	}
+	stdoutBuf := &cappedBuffer{limit: maxFakeExecStdout}
+	stderrBuf := &cappedBuffer{limit: maxFakeExecStderr}
+	cmd.Stdout = stdoutBuf
+	cmd.Stderr = stderrBuf
+
+	start := time.Now()
+	err := cmd.Run()
+	ms := uint64(time.Since(start).Milliseconds())
+
+	if fs.ctx.Err() != nil {
+		return
+	}
+	timedOut := errors.Is(ctx.Err(), context.DeadlineExceeded)
+	if err != nil && !timedOut {
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) {
+			sendErr(-32000, "spawn_failed", err.Error())
+			return
+		}
+	}
+	var code *int
+	var signal *int
+	if cmd.ProcessState != nil {
+		if ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+			s := int(ws.Signal())
+			signal = &s
+		} else {
+			c := cmd.ProcessState.ExitCode()
+			code = &c
+		}
+	} else if !timedOut {
+		c := 0
+		code = &c
+	}
+	sendOK(map[string]any{
+		"stdout":    base64.StdEncoding.EncodeToString(stdoutBuf.buf),
+		"stderr":    base64.StdEncoding.EncodeToString(stderrBuf.buf),
+		"code":      code,
+		"signal":    signal,
+		"truncated": stdoutBuf.truncated || stderrBuf.truncated,
+		"timed_out": timedOut,
+		"ms":        ms,
+	})
+}

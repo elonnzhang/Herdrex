@@ -35,7 +35,7 @@ const watchSettle = 8 * time.Millisecond
 type Bridge struct {
 	HC           *hc.Client
 	IDs          *model.IDs
-	ScopeMachine string           // "" unified, "local", or specific remote machine name
+	ScopeMachine string // "" unified, "local", or specific remote machine name
 	Notify       bool
 	PersistDoc   bool             // best-effort save/load layout overlay via hc doc.get/doc.set ("herdrex")
 	Listeners    []map[string]any // listener descriptions reported by server.status
@@ -75,6 +75,7 @@ type Bridge struct {
 	themes         map[string]map[string]any // block_id -> last set_theme
 	procs          map[string]procState      // block_id -> last process_changed
 	statuses       map[string]statusState    // addr -> last OSC 7501 status
+	configGen      int                       // server.config_reload generation counter
 	docVer         uint64
 	docGen         uint64
 	docDirty       bool
@@ -87,6 +88,10 @@ type Bridge struct {
 
 	upMu    sync.Mutex
 	uploads map[string]*uploadBatch
+
+	performMu     sync.Mutex
+	performCalls  map[string]*pendingPerform
+	performQueues map[string]chan struct{}
 
 	nextRev  int
 	instance string
@@ -102,38 +107,41 @@ func New(hcClient *hc.Client, coreID, scopeMachine string) *Bridge {
 	hostKey := "hc/" + coreID + "/" + cmp.Or(scopeMachine, "all")
 	home, _ := os.UserHomeDir()
 	b := &Bridge{
-		HC:           hcClient,
-		IDs:          model.NewIDs(hostKey),
-		ScopeMachine: scopeMachine,
-		Notify:       true,
-		PersistDoc:   true,
-		srv:          rexsvr.New(),
-		home:         home,
-		git:          newGitCache(),
-		kick:         make(chan struct{}, 1),
-		epoch:        time.Now(),
-		sigs:         map[string]string{},
-		revs:         map[string]int{},
-		wins:         map[string]*windowState{},
+		HC:            hcClient,
+		IDs:           model.NewIDs(hostKey),
+		ScopeMachine:  scopeMachine,
+		Notify:        true,
+		PersistDoc:    true,
+		srv:           rexsvr.New(),
+		home:          home,
+		git:           newGitCache(),
+		kick:          make(chan struct{}, 1),
+		epoch:         time.Now(),
+		sigs:          map[string]string{},
+		revs:          map[string]int{},
+		wins:          map[string]*windowState{},
 		active:        map[string]string{},
 		emittedActive: map[string]string{},
 		clientSess:    map[string]string{},
 		creatingSess:  map[string]int{},
 		addrBorn:      map[string]time.Duration{},
-		winBorn:      map[string]time.Duration{},
-		sessBorn:     map[string]time.Duration{},
-		customLabels: map[string]string{},
-		winOrd:       map[string][]string{},
-		owners:       map[string]string{},
-		desired:      map[string][]desiredSize{},
-		themes:       map[string]map[string]any{},
-		procs:        map[string]procState{},
-		statuses:     map[string]statusState{},
-		hubs:         map[string]*termHub{},
-		hubTurns:     map[string]chan struct{}{},
-		uploads:      map[string]*uploadBatch{},
-		nextRev:      max(int(time.Now().UnixMilli()), 1),
-		instance:     uuid.NewString(),
+		winBorn:       map[string]time.Duration{},
+		sessBorn:      map[string]time.Duration{},
+		customLabels:  map[string]string{},
+		winOrd:        map[string][]string{},
+		owners:        map[string]string{},
+		desired:       map[string][]desiredSize{},
+		themes:        map[string]map[string]any{},
+		procs:         map[string]procState{},
+		statuses:      map[string]statusState{},
+		configGen:     1,
+		hubs:          map[string]*termHub{},
+		hubTurns:      map[string]chan struct{}{},
+		uploads:       map[string]*uploadBatch{},
+		performCalls:  map[string]*pendingPerform{},
+		performQueues: map[string]chan struct{}{},
+		nextRev:       max(int(time.Now().UnixMilli()), 1),
+		instance:      uuid.NewString(),
 	}
 	b.srv.Trace = os.Getenv("HERDREX_TRACE") != ""
 	b.srv.Data = b.dataSource
@@ -141,6 +149,14 @@ func New(hcClient *hc.Client, coreID, scopeMachine string) *Bridge {
 		b.forgetClient(c.ID)
 		b.release(c)
 		b.dropUploads(c.ID)
+		b.failPerformFor(c.ID)
+	}
+	b.srv.OnDetach = func(c *rexsvr.Client, sid string) {
+		b.releaseSession(c, sid)
+		if sk, err := b.hcID(sid, "session"); err == nil {
+			b.dropSessionUploads(c.ID, sk)
+			b.clearClientSess(c.ID, sk)
+		}
 	}
 	for name, h := range handlers {
 		if idempotent[name] {

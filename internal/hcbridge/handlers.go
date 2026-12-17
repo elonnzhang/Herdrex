@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
+	"maps"
 	"os"
 	"os/user"
 	"runtime"
@@ -58,6 +58,11 @@ var since = map[string]int{
 	"focus_history.reverse":   19,
 	"client.undo_close":       20,
 	"session.transfer_window": 22,
+	"server.pairing.open":     30,
+	"server.pairing.confirm":  30,
+	"server.pairing.reject":   30,
+	"server.pairing.remove":   30,
+	"server.pairing.close":    30,
 }
 
 var idempotent = map[string]bool{
@@ -68,6 +73,8 @@ var idempotent = map[string]bool{
 var terminalMethods = []string{
 	"format", "write", "title", "pwd", "size", "resize", "set_theme",
 	"process", "program_status", "clear", "reset", "upload_begin", "ports",
+	"program_resume_records", "modes", "input_mode",
+	"blob_read", "clipboard_read", "list_dir", "download_begin",
 }
 
 var focusMoving = map[string]bool{
@@ -76,6 +83,69 @@ var focusMoving = map[string]bool{
 	"session.focus_next_window": true, "session.focus_previous_window": true,
 	"session.new_split": true, "session.new_window": true, "session.new_layer": true,
 	"session.set_layer_state": true, "session.swap_blocks": true, "session.move_block": true,
+	"session.zoom_block": true, "block.close": true, "session.close_window": true, "session.close_layer": true,
+}
+
+func (b *Bridge) setClientSess(clientID, sk string) {
+	if clientID == "" || sk == "" {
+		return
+	}
+	b.mu.Lock()
+	b.clientSess[clientID] = sk
+	b.mu.Unlock()
+}
+
+func (b *Bridge) clientSession(clientID string) string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.clientSess[clientID]
+}
+
+func (b *Bridge) clearClientSess(clientID, sk string) {
+	if clientID == "" || sk == "" {
+		return
+	}
+	b.mu.Lock()
+	if b.clientSess[clientID] == sk {
+		delete(b.clientSess, clientID)
+	}
+	b.mu.Unlock()
+}
+
+// verifyBlockInSession resolves blockID to its hc terminal address and, when
+// sid != "", validates that sid names a live session and that the block belongs
+// to it (returning 404 session_not_found or 404 not_found on mismatch).
+func (b *Bridge) verifyBlockInSession(ctx context.Context, sid, blockID string) (string, error) {
+	var sk string
+	if sid != "" {
+		var err error
+		if sk, err = b.hcID(sid, "session"); err != nil {
+			return "", err
+		}
+	}
+	addr, err := b.hcID(blockID, "block")
+	if err != nil {
+		return "", err
+	}
+	if sid == "" {
+		return addr, nil
+	}
+	w, err := b.current(ctx)
+	if err != nil {
+		return "", err
+	}
+	if w == nil || w.BySess[sk] == nil || w.ByAddr[addr] == nil {
+		if rerr := b.Refresh(ctx); rerr == nil {
+			w = b.snapshot()
+		}
+	}
+	if w == nil || w.BySess[sk] == nil {
+		return "", rex.NewError(rex.CodeSessionNotFound, "unknown session "+sid, 404)
+	}
+	if w.ByAddr[addr] == nil || w.SessOf[addr] != sk {
+		return "", rex.NewError(rex.CodeNotFound, "block is not in the session", 404)
+	}
+	return addr, nil
 }
 
 func trackFocus(h handler) handler {
@@ -143,58 +213,82 @@ func (b *Bridge) placeIn(w *World, sk string) (rexsvr.Place, bool) {
 
 func init() {
 	handlers = map[string]handler{
-		"server.status":                 hStatus,
-		"server.version":                hVersion,
-		"session.list":                  hList,
-		"session.view":                  hView,
-		"session.attach":                hAttach,
-		"session.attach_all":            hAttachAll,
-		"session.bootstrap":             hBootstrap,
-		"session.create":                hCreate,
-		"session.destroy":               hDestroy,
-		"session.set_label":             hSetLabel,
-		"session.new_window":            hNewWindow,
-		"session.close_window":          hCloseWindow,
-		"session.set_window_label":      hSetWindowLabel,
-		"session.focus_window":          hFocusWindow,
-		"session.focus_block":           hFocusBlock,
-		"session.new_split":             hNewSplit,
-		"session.set_block_label":       hSetBlockLabel,
-		"session.zoom_block":            hZoomBlock,
-		"session.swap_blocks":           hSwapBlocks,
-		"session.resize_pane":           hResizePane,
-		"session.list_blocks":           hListBlocks,
-		"session.describe_block":        hDescribeBlock,
-		"block.close":                   hBlockClose,
-		"session.float_block":           hFloatBlock,
-		"session.resize_layer":          hResizeLayer,
-		"session.raise_layer":           hRestackLayer(true),
-		"session.lower_layer":           hRestackLayer(false),
-		"session.close_layer":           hCloseLayer,
-		"session.set_layer_state":       hSetLayerState,
-		"focus_history.reverse":         hFocusHistoryReverse,
-		"client.undo_close":             hUndoClose,
-		"session.transfer_window":       hTransferWindow,
-		"session.new_layer":             hNewLayer,
-		"session.move_block":            hMoveBlock,
-		"block.method":                  hBlockMethod,
-		"block.event":                   hBlockEvent,
-		"block_creator.list":            hCreators,
-		"target.resolve":                hResolve,
-		"target.complete":               hComplete,
-		"client.key":                    hClientKey,
-		"session.own_block":             hOwnBlock,
-		"session.disown_block":          hDisownBlock,
-		"hosts.list":                    hHostsList,
-		"client.keymap":                 hKeymap,
-		"session.focus_next_pane":       hFocusPaneCycle(1),
-		"session.focus_previous_pane":   hFocusPaneCycle(-1),
-		"session.focus_next_window":     hFocusWindowCycle(1),
-		"session.focus_previous_window": hFocusWindowCycle(-1),
-		"session.focus_direction":       hFocusDirection,
-		"session.move":                  hMoveSession,
-		"session.move_window":           hMoveWindow,
-		"session.list_clients":          hListClients,
+		"server.status":                  hStatus,
+		"server.version":                 hVersion,
+		"session.list":                   hList,
+		"session.view":                   hView,
+		"session.attach":                 hAttach,
+		"session.attach_all":             hAttachAll,
+		"session.bootstrap":              hBootstrap,
+		"session.create":                 hCreate,
+		"session.destroy":                hDestroy,
+		"session.set_label":              hSetLabel,
+		"session.new_window":             hNewWindow,
+		"session.close_window":           hCloseWindow,
+		"session.set_window_label":       hSetWindowLabel,
+		"session.focus_window":           hFocusWindow,
+		"session.focus_block":            hFocusBlock,
+		"session.new_split":              hNewSplit,
+		"session.set_block_label":        hSetBlockLabel,
+		"session.zoom_block":             hZoomBlock,
+		"session.swap_blocks":            hSwapBlocks,
+		"session.resize_pane":            hResizePane,
+		"session.list_blocks":            hListBlocks,
+		"session.describe_block":         hDescribeBlock,
+		"block.close":                    hBlockClose,
+		"session.float_block":            hFloatBlock,
+		"session.resize_layer":           hResizeLayer,
+		"session.raise_layer":            hRestackLayer(true),
+		"session.lower_layer":            hRestackLayer(false),
+		"session.close_layer":            hCloseLayer,
+		"session.set_layer_state":        hSetLayerState,
+		"focus_history.reverse":          hFocusHistoryReverse,
+		"client.undo_close":              hUndoClose,
+		"session.transfer_window":        hTransferWindow,
+		"session.new_layer":              hNewLayer,
+		"session.move_block":             hMoveBlock,
+		"block.method":                   hBlockMethod,
+		"block.event":                    hBlockEvent,
+		"block_creator.list":             hCreators,
+		"target.resolve":                 hResolve,
+		"target.complete":                hComplete,
+		"client.key":                     hClientKey,
+		"session.own_block":              hOwnBlock,
+		"session.disown_block":           hDisownBlock,
+		"hosts.list":                     hHostsList,
+		"client.keymap":                  hKeymap,
+		"session.focus_next_pane":        hFocusPaneCycle(1),
+		"session.focus_previous_pane":    hFocusPaneCycle(-1),
+		"session.focus_next_window":      hFocusWindowCycle(1),
+		"session.focus_previous_window":  hFocusWindowCycle(-1),
+		"session.focus_direction":        hFocusDirection,
+		"session.move":                   hMoveSession,
+		"session.move_window":            hMoveWindow,
+		"session.list_clients":           hListClients,
+		"session.help":                   hSessionHelp,
+		"client.inspect":                 hClientInspect,
+		"client.perform":                 hClientPerform,
+		"client.reply":                   hClientReply,
+		"client.action":                  hClientAction,
+		"client.set_script":              hClientSetScript,
+		"server.config_reload":           hConfigReload,
+		"session.new_block":              hNewBlock,
+		"session.detach_block":           hDetachBlock,
+		"hosts.put":                      hHostsPut,
+		"hosts.remove":                   hHostsRemove,
+		"server.stop":                    hServerStop,
+		"server.apple.privacy_status":    notSupported("Herdrex does not manage macOS TCC permissions"),
+		"server.apple.grant_file_access": notSupported("Herdrex does not manage macOS file access"),
+		"server.pairing.open":            notSupported("Herdrex does not support Rex pairing"),
+		"server.pairing.confirm":         notSupported("Herdrex does not support Rex pairing"),
+		"server.pairing.reject":          notSupported("Herdrex does not support Rex pairing"),
+		"server.pairing.remove":          notSupported("Herdrex does not support Rex pairing"),
+		"server.pairing.close":           notSupported("Herdrex does not support Rex pairing"),
+		"server.tailscale.enable":        notSupported("Herdrex uses the host tailnet directly (--ts)"),
+		"server.tailscale.disable":       notSupported("Herdrex uses the host tailnet directly (--ts)"),
+		"server.tailscale.login":         notSupported("Herdrex uses the host tailnet directly (--ts)"),
+		"server.tailscale.logout":        notSupported("Herdrex uses the host tailnet directly (--ts)"),
+		"server.tailscale.rename":        notSupported("Herdrex uses the host tailnet directly (--ts)"),
 	}
 	for name, h := range handlers {
 		if focusMoving[name] {
@@ -220,7 +314,7 @@ func (b *Bridge) status() map[string]any {
 		"api_revision":     rex.APIRevision,
 		"api_min_revision": rex.APIMinRevision,
 		"tailscale":        map[string]any{"state": "disabled", "allow_tailnet_members": false},
-		"config":           map[string]any{"generation": 1, "hash": ""},
+		"config":           map[string]any{"generation": b.configGeneration(), "hash": ""},
 	}
 	if len(b.Listeners) > 0 {
 		out["listeners"] = b.Listeners
@@ -277,6 +371,11 @@ func (b *Bridge) attach(ctx context.Context, c *rexsvr.Client, ids []string) ([]
 			return nil, err
 		}
 		b.srv.Attach(c, sid)
+		if c != nil {
+			if sk, err := b.hcID(sid, "session"); err == nil {
+				b.setClientSess(c.ID, sk)
+			}
+		}
 		out = append(out, map[string]any{
 			"session": map[string]any{"session_id": sid, "label": v.Label},
 			"view":    v,
@@ -487,22 +586,82 @@ func hCreators(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, erro
 }
 
 func hHostsList(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, error) {
-	return map[string]any{"hosts": []any{}, "hash": ""}, nil
+	return map[string]any{"hosts": []any{}, "hash": "", "diagnostics": []any{}}, nil
 }
 
 func hKeymap(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, error) {
-	return map[string]any{
+	declared := map[string]bool{}
+	if raw, ok := p["actions"]; ok && raw != nil {
+		items, ok := raw.([]any)
+		if !ok {
+			return nil, rex.NewError(rex.CodeBadRequest, "actions must be an array", 400)
+		}
+		parsed := make([]map[string]any, 0, len(items))
+		for _, item := range items {
+			m, ok := item.(map[string]any)
+			if !ok {
+				return nil, rex.NewError(rex.CodeBadRequest, "actions entries must be objects", 400)
+			}
+			name, _ := m["name"].(string)
+			if name == "" {
+				return nil, rex.NewError(rex.CodeBadRequest, "action name is required", 400)
+			}
+			declared[name] = true
+			parsed = append(parsed, maps.Clone(m))
+		}
+		c.SetActions(parsed)
+	}
+	serverActions := []any{}
+	if sa := p.str("server_actions"); sa != "configured" && sa != "none" {
+		serverActions = b.serverBlockActions(declared)
+	}
+	out := map[string]any{
 		"bindings":    []any{},
 		"diagnostics": []any{},
-		"actions":     []any{},
 		"config": map[string]any{
 			"path":        "",
 			"exists":      false,
-			"generation":  1,
+			"generation":  b.configGeneration(),
 			"instance_id": b.instance,
 			"hash":        "",
 		},
-	}, nil
+	}
+	if len(serverActions) > 0 {
+		out["actions"] = serverActions
+	}
+	return out, nil
+}
+
+func (b *Bridge) serverBlockActions(skip map[string]bool) []any {
+	info := b.IDs.CreatorInfo()
+	api, _ := info["api"].(map[string]any)
+	methods, _ := api["methods"].(map[string]any)
+	names := slices.Sorted(maps.Keys(methods))
+	out := make([]any, 0, len(names))
+	for _, mname := range names {
+		full := rex.TerminalCreator + "." + mname
+		if skip[full] {
+			continue
+		}
+		m, _ := methods[mname].(map[string]any)
+		item := map[string]any{"name": full, "kind": "block"}
+		if desc, _ := m["description"].(string); desc != "" {
+			item["description"] = desc
+		}
+		if acts, _ := m["actions"].([]any); len(acts) > 0 {
+			if a, ok := acts[0].(map[string]any); ok {
+				for _, k := range []string{"title", "description", "category", "keywords"} {
+					if v, _ := a[k].(string); v != "" {
+						item[k] = v
+					}
+				}
+			}
+		} else if in, ok := m["input_schema"]; ok {
+			item["args"] = in
+		}
+		out = append(out, item)
+	}
+	return out
 }
 
 func hListClients(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, error) {
@@ -556,21 +715,31 @@ func hFocusHistoryReverse(ctx context.Context, b *Bridge, c *rexsvr.Client, p P)
 	if f.SessionID != "" && w.BySess[reqSK] == nil {
 		return nil, rex.NewError(rex.CodeSessionNotFound, "unknown session "+f.SessionID, 404)
 	}
+	if f.SessionID != "" && c != nil && !c.Attached(f.SessionID) {
+		return nil, rex.NewError(rex.CodeConflict, "connection is not attached to this session", 409)
+	}
 	var current rexsvr.Place
+	var haveCurrent bool
 	if reqSK != "" {
-		current, _ = b.placeIn(w, reqSK)
-	} else {
-		var lastSK string
-		if c != nil {
-			b.mu.Lock()
-			lastSK = b.clientSess[c.ID]
-			b.mu.Unlock()
+		current, haveCurrent = b.placeIn(w, reqSK)
+	}
+	if !haveCurrent && c != nil {
+		if lastSK := b.clientSession(c.ID); lastSK != "" && w.BySess[lastSK] != nil {
+			current, haveCurrent = b.placeIn(w, lastSK)
 		}
-		if lastSK != "" && w.BySess[lastSK] != nil {
-			current, _ = b.placeIn(w, lastSK)
-		} else if len(w.Sessions) > 0 {
-			current, _ = b.placeIn(w, w.Sessions[0].Key)
+	}
+	if !haveCurrent && c != nil {
+		for _, s := range w.Sessions {
+			if c.Attached(b.IDs.Rex("session", s.Key)) {
+				current, haveCurrent = b.placeIn(w, s.Key)
+				if haveCurrent {
+					break
+				}
+			}
 		}
+	}
+	if !haveCurrent && len(w.Sessions) > 0 {
+		current, _ = b.placeIn(w, w.Sessions[0].Key)
 	}
 	exists := func(at rexsvr.Place) bool {
 		addr, ok1 := b.IDs.Herdr(at.BlockID)
@@ -592,12 +761,11 @@ func hFocusHistoryReverse(ctx context.Context, b *Bridge, c *rexsvr.Client, p P)
 	b.mu.Lock()
 	ws := b.ensureWindowStateLocked(wk)
 	winChanged := b.active[sk] != wk
-	changed := winChanged || ws.Focused != addr
+	changed := winChanged || ws.focusAddrLocked(addr)
 	b.active[sk] = wk
 	if winChanged {
 		b.emittedActive[sk] = wk
 	}
-	ws.Focused = addr
 	if c != nil {
 		b.clientSess[c.ID] = sk
 	}
@@ -658,22 +826,28 @@ func (b *Bridge) writeTerminalPaste(ctx context.Context, addr, block, text strin
 
 func hBlockMethod(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, error) {
 	block := p.str("block_id")
-	addr, err := b.hcID(block, "block")
+	addr, err := b.verifyBlockInSession(ctx, p.str("session_id"), block)
 	if err != nil {
 		return nil, err
 	}
 	args := p.obj("args")
 	switch strings.TrimPrefix(p.str("method"), rex.TerminalCreator+".") {
+	case "program_resume_records":
+		return map[string]any{"records": []any{}}, nil
+	case "modes":
+		return nil, rex.NewError(rex.CodeNotSupported, "herdr-core does not expose terminal DEC/ANSI mode flags", 400)
+	case "input_mode":
+		return nil, rex.NewError(rex.CodeNotSupported, "herdr-core does not expose terminal input mode details", 400)
 	case "format":
-		lines := 0
-		if v, _ := args["scrollback"].(bool); v {
-			lines = 1000
-		}
-		text, err := b.HC.Read(ctx, addr, lines)
-		if err != nil {
-			return nil, hcError(err)
-		}
-		return map[string]any{"content": text, "format": args.str("format")}, nil
+		return b.termFormat(ctx, block, addr, args)
+	case "blob_read":
+		return b.termBlobRead(block, false, args)
+	case "clipboard_read":
+		return b.termBlobRead(block, true, args)
+	case "list_dir":
+		return b.listDir(ctx, addr, args)
+	case "download_begin":
+		return b.downloadBegin(ctx, c, p.str("session_id"), addr, args)
 	case "write":
 		data := args.str("data")
 		if err := b.writeTerminalInput(ctx, addr, block, []byte(data)); err != nil {
@@ -820,7 +994,7 @@ func (b *Bridge) termProcess(ctx context.Context, addr string) (any, error) {
 
 func hBlockEvent(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, error) {
 	block := p.str("block_id")
-	addr, err := b.hcID(block, "block")
+	addr, err := b.verifyBlockInSession(ctx, p.str("session_id"), block)
 	if err != nil {
 		return nil, err
 	}
@@ -869,25 +1043,44 @@ func hBlockEvent(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, er
 		}
 		return nil, nil
 	}
-	log.Printf("hc block.event %s (not mapped)", ev.str("type"))
-	return nil, nil
+	return nil, rex.NewError(rex.CodeBadRequest, "unsupported block event type "+ev.str("type"), 400)
 }
 
 func hClientKey(ctx context.Context, b *Bridge, c *rexsvr.Client, p P) (any, error) {
+	sid := p.str("session_id")
 	block := p.str("block_id")
 	var addr string
 	var err error
 	if block != "" {
-		addr, err = b.hcID(block, "block")
+		addr, err = b.verifyBlockInSession(ctx, sid, block)
 		if err != nil {
 			return nil, err
 		}
 	} else {
-		addr, err = b.focusedAddr(ctx, p.str("session_id"), "")
-		if err != nil || addr == "" {
+		addr, err = b.focusedAddr(ctx, sid, "")
+		if err != nil {
+			return nil, err
+		}
+		if addr == "" {
 			return map[string]any{"handled": false}, nil
 		}
 		block = b.IDs.Rex("block", addr)
+	}
+	if prefix, ok := p["prefix"].([]any); ok {
+		for _, raw := range prefix {
+			var data []byte
+			switch pk := raw.(type) {
+			case string:
+				data = encodeKeyChord(pk)
+			case map[string]any:
+				data = encodeRexKey(P(pk))
+			}
+			if len(data) > 0 {
+				if err := b.writeTerminalInput(ctx, addr, block, data); err != nil {
+					return map[string]any{"handled": false}, err
+				}
+			}
+		}
 	}
 	if data := encodeRexKey(p.obj("key")); len(data) > 0 {
 		if err := b.writeTerminalInput(ctx, addr, block, data); err != nil {

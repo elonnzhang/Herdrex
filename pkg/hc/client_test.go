@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -434,5 +435,92 @@ func TestClientPingReconnectsDeadCachedConn(t *testing.T) {
 	h2, err := c.Ping(ctx)
 	if err != nil || h2.Core.ID != h1.Core.ID {
 		t.Fatalf("second Ping after drop: %+v, %v", h2, err)
+	}
+}
+
+func TestClientMachineExec(t *testing.T) {
+	fs, err := NewFakeServer(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fs.Close()
+	fs.AddMachine(Machine{Name: "vps", Connected: true})
+
+	c := NewSocketClient(fs.Socket())
+	defer c.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	// Argv with binary/NUL stdout on remote machine.
+	res, err := c.Exec(ctx, ExecParams{
+		On:   "vps",
+		Argv: []string{"/bin/sh", "-c", `printf 'a\0b'`},
+	})
+	if err != nil {
+		t.Fatalf("Exec argv: %v", err)
+	}
+	if res.Code == nil || *res.Code != 0 || !bytes.Equal(res.Stdout, []byte{'a', 0, 'b'}) || res.Truncated || res.TimedOut {
+		t.Fatalf("unexpected argv result: %+v stdout=%x", res, res.Stdout)
+	}
+
+	// Line with CWD, Env, base64 Input, stderr, and non-zero exit code.
+	workDir := t.TempDir()
+	realWorkDir, err := filepath.EvalSymlinks(workDir)
+	if err != nil {
+		realWorkDir = workDir
+	}
+	res2, err := c.Exec(ctx, ExecParams{
+		Line:  `printf '%s|%s|' "$PWD" "$FOO"; cat; printf 'err-msg' >&2; exit 7`,
+		CWD:   workDir,
+		Env:   map[string]string{"FOO": "bar"},
+		Input: base64.StdEncoding.EncodeToString([]byte("stdin-data")),
+	})
+	if err != nil {
+		t.Fatalf("Exec line: %v", err)
+	}
+	if res2.Code == nil || *res2.Code != 7 {
+		t.Fatalf("exit code = %v, want 7", res2.Code)
+	}
+	wantOut := realWorkDir + "|bar|stdin-data"
+	if string(res2.Stdout) != wantOut {
+		t.Fatalf("stdout = %q, want %q", string(res2.Stdout), wantOut)
+	}
+	if string(res2.Stderr) != "err-msg" {
+		t.Fatalf("stderr = %q, want err-msg", string(res2.Stderr))
+	}
+
+	// Unknown remote machine -> RPCError machine_unknown.
+	var re *RPCError
+	if _, err := c.Exec(ctx, ExecParams{On: "nope", Argv: []string{"true"}}); !errors.As(err, &re) || re.Kind != "machine_unknown" {
+		t.Fatalf("unknown machine err = %v, want machine_unknown", err)
+	}
+
+	// Invalid params (missing argv & line).
+	if _, err := c.Exec(ctx, ExecParams{}); !errors.As(err, &re) || re.Kind != "invalid_params" {
+		t.Fatalf("empty exec err = %v, want invalid_params", err)
+	}
+
+	// Timeout.
+	resTO, err := c.Exec(ctx, ExecParams{
+		Line:    "sleep 5",
+		Timeout: 0.15,
+	})
+	if err != nil {
+		t.Fatalf("Exec timeout: %v", err)
+	}
+	if !resTO.TimedOut {
+		t.Fatalf("expected TimedOut=true, got %+v", resTO)
+	}
+
+	// 8 MiB stdout truncation cap.
+	resBig, err := c.Exec(ctx, ExecParams{
+		Argv: []string{"/bin/sh", "-c", "dd if=/dev/zero bs=65536 count=130 2>/dev/null"},
+	})
+	if err != nil {
+		t.Fatalf("Exec big: %v", err)
+	}
+	if !resBig.Truncated || len(resBig.Stdout) != maxFakeExecStdout {
+		t.Fatalf("big exec: truncated=%v len=%d, want true and %d", resBig.Truncated, len(resBig.Stdout), maxFakeExecStdout)
 	}
 }

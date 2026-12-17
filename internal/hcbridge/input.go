@@ -260,6 +260,89 @@ func encodeRexKey(k P) []byte {
 	return out
 }
 
+// encodeKeyChord converts a Rex key chord string (such as "ctrl+b", "alt+x",
+// "escape", "arrow_up", "delete", "ctrl++") into raw VT/xterm bytes.
+func encodeKeyChord(chord string) []byte {
+	chord = strings.TrimSpace(chord)
+	if chord == "" {
+		return nil
+	}
+	var rawParts []string
+	var keyToken string
+	switch {
+	case chord == "+":
+		keyToken = "+"
+	case strings.HasSuffix(chord, "++"):
+		rawParts = strings.Split(chord[:len(chord)-2], "+")
+		keyToken = "+"
+	default:
+		parts := strings.Split(chord, "+")
+		rawParts = parts[:len(parts)-1]
+		keyToken = parts[len(parts)-1]
+	}
+	mods := map[string]bool{}
+	for _, m := range rawParts {
+		switch strings.ToLower(strings.TrimSpace(m)) {
+		case "ctrl", "control":
+			mods["ctrl"] = true
+		case "alt", "opt", "option":
+			mods["alt"] = true
+		case "shift":
+			mods["shift"] = true
+		case "super", "cmd", "meta":
+			mods["super"] = true
+		}
+	}
+	if mods["super"] {
+		return nil
+	}
+	trimmed := strings.TrimSpace(keyToken)
+	name := strings.ToLower(trimmed)
+	if name == "" {
+		return nil
+	}
+	switch name {
+	case "esc":
+		name = "escape"
+	case "return":
+		name = "enter"
+	case "bs":
+		name = "backspace"
+	case "del":
+		name = "delete"
+	case "up":
+		name = "arrow_up"
+	case "down":
+		name = "arrow_down"
+	case "left":
+		name = "arrow_left"
+	case "right":
+		name = "arrow_right"
+	}
+	var modList []string
+	for _, m := range []string{"ctrl", "alt", "shift"} {
+		if mods[m] {
+			modList = append(modList, m)
+		}
+	}
+	k := P{
+		"key":  name,
+		"mods": strings.Join(modList, "+"),
+	}
+	if utf8.RuneCountInString(trimmed) == 1 {
+		r, _ := utf8.DecodeRuneInString(trimmed)
+		text := trimmed
+		if mods["shift"] && r >= 'a' && r <= 'z' {
+			text = strings.ToUpper(trimmed)
+		}
+		k["text"] = text
+		k["unshifted_codepoint"] = float64(r)
+	} else if strings.HasPrefix(name, "key_") && len(name) == 5 && mods["shift"] {
+		k["text"] = strings.ToUpper(name[4:])
+	}
+	return encodeRexKey(k)
+}
+
 func mouseCoords(p P) (col, row int) {
 	var x, y float64
 	if _, ok := p["x"]; ok {

@@ -27,14 +27,15 @@ const (
 )
 
 type uploadBatch struct {
-	key    string
-	client string
-	addr   string
-	block  string
-	files  []*uploadFile
-	seen   time.Time
-	done   <-chan struct{}
-	stop   context.CancelFunc
+	key     string
+	client  string
+	sessKey string
+	addr    string
+	block   string
+	files   []*uploadFile
+	seen    time.Time
+	done    <-chan struct{}
+	stop    context.CancelFunc
 }
 
 type uploadFile struct {
@@ -85,6 +86,15 @@ func parseUpload(args P) (uploadSpec, error) {
 
 func (b *Bridge) uploadBegin(ctx context.Context, c *rexsvr.Client, p P, addr, block string) (any, error) {
 	sid := p.str("session_id")
+	checkedAddr, w, err := b.checkBlockInSession(ctx, sid, block)
+	if err != nil {
+		return nil, err
+	}
+	addr = checkedAddr
+	sk := ""
+	if w != nil {
+		sk = w.SessOf[addr]
+	}
 	if !c.Attached(sid) {
 		return nil, rex.NewError(rex.CodeConflict, "connection is not attached to this session", 409)
 	}
@@ -113,7 +123,7 @@ func (b *Bridge) uploadBegin(ctx context.Context, c *rexsvr.Client, p P, addr, b
 	u := b.uploads[key]
 	if u == nil {
 		doneCtx, stop := context.WithCancel(context.Background())
-		u = &uploadBatch{key: key, client: c.ID, addr: addr, block: block, files: make([]*uploadFile, count), done: doneCtx.Done(), stop: stop}
+		u = &uploadBatch{key: key, client: c.ID, sessKey: sk, addr: addr, block: block, files: make([]*uploadFile, count), done: doneCtx.Done(), stop: stop}
 		b.uploads[key] = u
 	}
 	if u.addr != addr || u.client != c.ID || len(u.files) != count {
@@ -301,6 +311,16 @@ func (b *Bridge) dropUploads(client string) {
 	defer b.upMu.Unlock()
 	for _, u := range b.uploads {
 		if u.client == client {
+			b.dropUploadLocked(u)
+		}
+	}
+}
+
+func (b *Bridge) dropSessionUploads(clientID, sk string) {
+	b.upMu.Lock()
+	defer b.upMu.Unlock()
+	for _, u := range b.uploads {
+		if u.client == clientID && u.sessKey == sk {
 			b.dropUploadLocked(u)
 		}
 	}
