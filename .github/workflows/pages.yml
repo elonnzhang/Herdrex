@@ -10,8 +10,6 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
@@ -19,6 +17,10 @@ concurrency:
 
 jobs:
   deploy:
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -33,3 +35,51 @@ jobs:
           path: web
       - id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  sync-org-pages:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Sync web/ to herdrex/herdrex.github.io
+        env:
+          DEPLOY_KEY: ${{ secrets.HERDREX_PAGES_DEPLOY_KEY }}
+        run: |
+          set -eu
+          if [ -z "$DEPLOY_KEY" ]; then
+            echo "HERDREX_PAGES_DEPLOY_KEY is not set" >&2
+            exit 1
+          fi
+
+          workdir=$(mktemp -d)
+          target="$workdir/site"
+          trap 'rm -rf "$workdir" ~/.ssh/deploy_key' EXIT
+
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >> ~/.ssh/known_hosts
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+
+          if ! git clone --depth 1 --branch main git@github.com:herdrex/herdrex.github.io.git "$target" 2>/dev/null; then
+            rm -rf "$target"
+            git init -b main "$target"
+            git -C "$target" remote add origin git@github.com:herdrex/herdrex.github.io.git
+          fi
+
+          rsync -a --delete --exclude='.git' web/ "$target/"
+          : > "$target/.nojekyll"
+
+          git -C "$target" add -A
+          if git -C "$target" diff --cached --quiet; then
+            echo "No changes to sync."
+            exit 0
+          fi
+
+          short_sha=$(printf '%.7s' "$GITHUB_SHA")
+          git -C "$target" \
+            -c user.name="github-actions[bot]" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -m "Deploy web/ from elonnzhang/Herdrex@${short_sha}"
+          git -C "$target" push -u origin main
