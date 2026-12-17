@@ -183,3 +183,20 @@ function setLanguage(chinese) {
 
 language.addEventListener('click', () => setLanguage(document.documentElement.lang === 'en'))
 setLanguage(navigator.language.startsWith('zh'))
+
+function syncHash(instant) {
+  if (location.hash === '#how-to-work') {
+    history.replaceState(null, '', '#how-it-works')
+  } else if (!instant) {
+    return
+  }
+  if (location.hash.length > 1) {
+    document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView({
+      behavior: instant ? 'instant' : 'auto'
+    })
+  }
+}
+
+window.addEventListener('hashchange', () => syncHash(false))
+syncHash(true)
+requestAnimationFrame(() => { document.documentElement.dataset.ready = '' })

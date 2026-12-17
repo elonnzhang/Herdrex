@@ -376,55 +376,63 @@
 
     <section id="how-it-works" class="overview block">
       <div class="copy">
-        <h2 data-zh="工作原理">How Herdrex works</h2>
+        <h2><a class="section-anchor" href="#how-it-works" data-zh="工作原理">How Herdrex works</a></h2>
         <p data-zh="Rex.app 和 rex 命令行把 Herdrex 当作一台 Rex 主机。Herdrex 把操作转给后端，再将布局变化和终端画面传回 Rex。进程始终在后端运行。">Rex.app and the rex CLI see Herdrex as a Rex host. Herdrex forwards your actions to the backend and sends layout changes and terminal output back to Rex. Your processes run on the backend.</p>
         <div class="backends" role="group" aria-label="Backend" data-label="选择后端">
           <button data-source="herdr" aria-pressed="true">Herdr TUI</button>
           <button data-source="hc" aria-pressed="false">hc (herdr-core)</button>
         </div>
-        <div data-for="herdr">
-          <p data-zh="Herdrex 和 Herdr TUI 连接同一个 Herdr 服务。你在 Rex 里拆分窗格，TUI 会显示新的布局。在 TUI 里重命名标签页，Rex 里的窗口也会跟着改名。">Herdrex connects to the same server as the Herdr TUI. Split a pane in Rex and the split appears in the TUI. Rename a tab in the TUI and the window in Rex gets the new name.</p>
-          <p data-zh="Herdrex 根据服务的 socket 路径和对象原有的 ID 生成 Rex ID。用相同路径重启桥接后，Rex 依然能认出原来的会话、窗口和 Block。">Herdrex derives Rex IDs from the server’s socket path and the original object IDs. Restart the bridge on the same path and Rex recognizes the same objects.</p>
-        </div>
-        <div data-for="hc">
-          <p data-zh="Herdrex 直接连接 Herdr App 使用的 hc 服务。默认将本机和非临时远端机器合并到一个主机，远端会话带上机器名，例如 @vps/service-api。使用 --multi-host 可为各台机器分配独立主机。">Herdrex connects directly to hc, the core behind Herdr App. One host covers local and non-temporary remote machines. Remote sessions include the machine name, as in @vps/service-api. Use --multi-host for a host per machine.</p>
-          <p data-zh="会话优先按 rex.session 或 herdr.space 标签分组，否则取本地仓库名或启动目录名。窗口优先按 rex.window 或 herdr.tab 分组，否则根终端和它的各级子终端共享一个窗口。">Session grouping uses rex.session, then herdr.space, then the local repository or launch directory. Windows use rex.window or herdr.tab. By default a root terminal shares a window with all its descendants.</p>
+        <div class="tab-panels">
+          <div data-for="herdr">
+            <p data-zh="Herdrex 和 Herdr TUI 连接同一个 Herdr 服务。你在 Rex 里拆分窗格，TUI 会显示新的布局。在 TUI 里重命名标签页，Rex 里的窗口也会跟着改名。">Herdrex connects to the same server as the Herdr TUI. Split a pane in Rex and the split appears in the TUI. Rename a tab in the TUI and the window in Rex gets the new name.</p>
+            <p data-zh="Herdrex 根据服务的 socket 路径和对象原有的 ID 生成 Rex ID。用相同路径重启桥接后，Rex 依然能认出原来的会话、窗口和 Block。">Herdrex derives Rex IDs from the server’s socket path and the original object IDs. Restart the bridge on the same path and Rex recognizes the same objects.</p>
+          </div>
+          <div data-for="hc">
+            <p data-zh="Herdrex 直接连接 Herdr App 使用的 hc 服务。默认将本机和非临时远端机器合并到一个主机，远端会话带上机器名，例如 @vps/service-api。使用 --multi-host 可为各台机器分配独立主机。">Herdrex connects directly to hc, the core behind Herdr App. One host covers local and non-temporary remote machines. Remote sessions include the machine name, as in @vps/service-api. Use --multi-host for a host per machine.</p>
+            <p data-zh="会话优先按 rex.session 或 herdr.space 标签分组，否则取本地仓库名或启动目录名。窗口优先按 rex.window 或 herdr.tab 分组，否则根终端和它的各级子终端共享一个窗口。">Session grouping uses rex.session, then herdr.space, then the local repository or launch directory. Windows use rex.window or herdr.tab. By default a root terminal shares a window with all its descendants.</p>
+          </div>
         </div>
       </div>
       <div class="mapping">
         <h3 data-zh="拓扑映射">Topology mapping</h3>
         <div class="logos">
-          <a data-for="herdr" href="https://herdr.dev/tui/"><img src="assets/herdr.png" alt="">Herdr TUI</a>
-          <a data-for="hc" href="https://herdr.dev/core/"><img src="assets/herdr.png" alt="">hc</a>
+          <div class="tab-panels">
+            <a data-for="herdr" href="https://herdr.dev/tui/"><img src="assets/herdr.png" alt="">Herdr TUI</a>
+            <a data-for="hc" href="https://herdr.dev/core/"><img src="assets/herdr.png" alt="">hc</a>
+          </div>
           <img src="assets/herdrex.svg" alt="Herdrex">
           <a href="https://www.superlogical.com/rex"><img src="assets/rex.webp" alt="">Rex</a>
         </div>
-        <dl data-for="herdr">
-          <div><dt>Server<small>herdr.sock</small></dt><dd>Host<small>herdr</small></dd></div>
-          <div><dt>Workspace<small>storefront</small></dt><dd>Session<small>storefront</small></dd></div>
-          <div><dt>Tab<small>Dev server</small></dt><dd>Window<small>Dev server</small></dd></div>
-          <div><dt>Pane<small>vite</small></dt><dd>Block<small>vite</small></dd></div>
-        </dl>
-        <dl data-for="hc">
-          <div><dt>Machine<small>vps</small></dt><dd>Host<small>hc</small></dd></div>
-          <div><dt><span data-zh="启动目录">Launch directory</span><small>/srv/service-api</small></dt><dd>Session<small>@vps/service-api</small></dd></div>
-          <div><dt><span data-zh="根终端">Root terminal</span><small>vps/t7</small></dt><dd>Window<small>server</small></dd></div>
-          <div><dt><span data-zh="根终端与子终端">Root and child</span><small>vps/t7 · vps/t8</small></dt><dd>Blocks<small>server · logs</small></dd></div>
-        </dl>
+        <div class="tab-panels">
+          <dl data-for="herdr">
+            <div><dt>Server<small>herdr.sock</small></dt><dd>Host<small>herdr</small></dd></div>
+            <div><dt>Workspace<small>storefront</small></dt><dd>Session<small>storefront</small></dd></div>
+            <div><dt>Tab<small>Dev server</small></dt><dd>Window<small>Dev server</small></dd></div>
+            <div><dt>Pane<small>vite</small></dt><dd>Block<small>vite</small></dd></div>
+          </dl>
+          <dl data-for="hc">
+            <div><dt>Machine<small>vps</small></dt><dd>Host<small>hc</small></dd></div>
+            <div><dt><span data-zh="启动目录">Launch directory</span><small>/srv/service-api</small></dt><dd>Session<small>@vps/service-api</small></dd></div>
+            <div><dt><span data-zh="根终端">Root terminal</span><small>vps/t7</small></dt><dd>Window<small>server</small></dd></div>
+            <div><dt><span data-zh="根终端与子终端">Root and child</span><small>vps/t7 · vps/t8</small></dt><dd>Blocks<small>server · logs</small></dd></div>
+          </dl>
+        </div>
       </div>
     </section>
 
     <section id="protocol" class="protocol block">
       <div class="copy">
-        <h2 data-zh="协议映射">Protocol mapping</h2>
+        <h2><a class="section-anchor" href="#protocol" data-zh="协议映射">Protocol mapping</a></h2>
         <p data-zh="Rex 通过两个 WebSocket 端点与 Herdrex 通信。控制通道传递调用、按键和事件。数据通道根据子协议传输终端画面或文件。">Rex connects to two WebSocket endpoints. Control carries requests, keystrokes and events. The data endpoint uses separate subprotocols for terminal output and files.</p>
         <dl class="channels">
           <div><dt>/api/control</dt><dd>rex.control.v1</dd></div>
           <div><dt>/api/data</dt><dd>rex.data.terminal.v1</dd></div>
           <div><dt>/api/data</dt><dd>rex.data.bytes.v1</dd></div>
         </dl>
-        <p data-for="herdr" data-zh="Herdr 端使用两个 Unix socket。默认的 herdr.sock 提供 JSON API，herdr-client.sock 通过直连终端协议传输画面帧。">Herdr uses two Unix sockets. By default, herdr.sock serves the JSON API and herdr-client.sock carries screen frames over the direct terminal protocol.</p>
-        <p data-for="hc" data-zh="hc 通过 Unix socket 或 hc connect 复用一条连接。通道 0 处理 JSON-RPC 2.0 调用，其他通道传输终端字节或事件。">hc multiplexes a Unix socket or hc connect stream. Channel 0 carries JSON-RPC 2.0 calls. Other channels carry terminal bytes or events.</p>
+        <div class="tab-panels">
+          <p data-for="herdr" data-zh="Herdr 端使用两个 Unix socket。默认的 herdr.sock 提供 JSON API，herdr-client.sock 通过直连终端协议传输画面帧。">Herdr uses two Unix sockets. By default, herdr.sock serves the JSON API and herdr-client.sock carries screen frames over the direct terminal protocol.</p>
+          <p data-for="hc" data-zh="hc 通过 Unix socket 或 hc connect 复用一条连接。通道 0 处理 JSON-RPC 2.0 调用，其他通道传输终端字节或事件。">hc multiplexes a Unix socket or hc connect stream. Channel 0 carries JSON-RPC 2.0 calls. Other channels carry terminal bytes or events.</p>
+        </div>
       </div>
       <div class="routes">
         <div class="route-header">
@@ -440,17 +448,21 @@
             <code data-for="herdr">session.snapshot</code><code data-for="hc">terminal.list</code>
             <span aria-hidden="true">→</span><code>session.view</code>
           </summary>
-          <p data-for="herdr" data-zh="Herdrex 从最近的工作区快照生成 Rex 视图，把窗格的拆分方向、顺序和比例转换成窗口布局。">Herdrex builds the Rex view from the latest workspace snapshot, translating the direction, order and proportions of pane splits into a window layout.</p>
-          <p data-for="hc" data-zh="Herdrex 用终端列表重建层级，将根终端放在主区域，子孙终端平铺在旁边。用户调整的分屏比例会优先应用。">Herdrex derives the layout from the terminal list. The root takes the main area and descendants stack beside it. User-adjusted split ratios take precedence.</p>
+          <div class="tab-panels">
+            <p data-for="herdr" data-zh="Herdrex 从最近的工作区快照生成 Rex 视图，把窗格的拆分方向、顺序和比例转换成窗口布局。">Herdrex builds the Rex view from the latest workspace snapshot, translating the direction, order and proportions of pane splits into a window layout.</p>
+            <p data-for="hc" data-zh="Herdrex 用终端列表重建层级，将根终端放在主区域，子孙终端平铺在旁边。用户调整的分屏比例会优先应用。">Herdrex derives the layout from the terminal list. The root takes the main area and descendants stack beside it. User-adjusted split ratios take precedence.</p>
+          </div>
         </details>
-        <details open>
+        <details>
           <summary>
             <span data-zh="拆分窗格">Split a pane</span>
             <code data-for="herdr">pane.split</code><code data-for="hc">terminal.run</code>
             <span aria-hidden="true">←</span><code>session.new_split</code>
           </summary>
-          <p data-for="herdr" data-zh="Herdrex 根据 Block ID 找到对应的窗格，调用 Herdr 拆分它，再读取新布局。Rex 收到 block_created 和 session_view_changed 事件后显示新窗格。">Herdrex resolves the block ID to a pane, asks Herdr to split it and reads the new layout. Rex receives block_created and session_view_changed and shows the new pane.</p>
-          <p data-for="hc" data-zh="Herdrex 在同一台机器启动独立终端，沿用原窗口的标签并记录分屏比例。两个终端可以分别关闭。">Herdrex starts an independent terminal on the same machine, reuses the window labels and records the split ratio. Each terminal can be closed independently.</p>
+          <div class="tab-panels">
+            <p data-for="herdr" data-zh="Herdrex 根据 Block ID 找到对应的窗格，调用 Herdr 拆分它，再读取新布局。Rex 收到 block_created 和 session_view_changed 事件后显示新窗格。">Herdrex resolves the block ID to a pane, asks Herdr to split it and reads the new layout. Rex receives block_created and session_view_changed and shows the new pane.</p>
+            <p data-for="hc" data-zh="Herdrex 在同一台机器启动独立终端，沿用原窗口的标签并记录分屏比例。两个终端可以分别关闭。">Herdrex starts an independent terminal on the same machine, reuses the window labels and records the split ratio. Each terminal can be closed independently.</p>
+          </div>
         </details>
         <details>
           <summary>
@@ -458,8 +470,10 @@
             <code data-for="herdr">pane.send_keys</code><code data-for="hc">DATA</code>
             <span aria-hidden="true">←</span><code>block.event</code>
           </summary>
-          <p data-for="herdr" data-zh="普通文字通过 pane.send_text 写入。Enter 等命名按键通过 pane.send_keys 发送到目标窗格。">Plain text goes through pane.send_text. Named keys such as Enter go to the target pane through pane.send_keys.</p>
-          <p data-for="hc" data-zh="Herdrex 把按键编码成终端字节，通过 terminal.attach 打开的控制流写入 DATA 帧。">Herdrex encodes the key as terminal bytes and sends a DATA frame on the controlling stream opened by terminal.attach.</p>
+          <div class="tab-panels">
+            <p data-for="herdr" data-zh="普通文字通过 pane.send_text 写入。Enter 等命名按键通过 pane.send_keys 发送到目标窗格。">Plain text goes through pane.send_text. Named keys such as Enter go to the target pane through pane.send_keys.</p>
+            <p data-for="hc" data-zh="Herdrex 把按键编码成终端字节，通过 terminal.attach 打开的控制流写入 DATA 帧。">Herdrex encodes the key as terminal bytes and sends a DATA frame on the controlling stream opened by terminal.attach.</p>
+          </div>
         </details>
         <details>
           <summary>
@@ -468,16 +482,20 @@
             <span aria-hidden="true">→</span><code>/api/data</code>
           </summary>
           <p data-zh="Rex 可通过 data.connect 获取一次性票据，再连接 /api/data。">Rex can request a single-use ticket with data.connect and redeem it on /api/data.</p>
-          <p data-for="herdr" data-zh="Herdrex 读取目标窗格的直连画面帧，将终端尺寸和绘制内容发给 Rex。">Herdrex reads the pane’s direct screen frames and sends the terminal size and redraws to Rex.</p>
-          <p data-for="hc" data-zh="Herdrex 为每个查看端附加观察流，转发该终端的历史输出、后续字节和尺寸变化。">Herdrex opens an observer stream for each viewer, forwarding terminal history, new output bytes and size changes.</p>
+          <div class="tab-panels">
+            <p data-for="herdr" data-zh="Herdrex 读取目标窗格的直连画面帧，将终端尺寸和绘制内容发给 Rex。">Herdrex reads the pane’s direct screen frames and sends the terminal size and redraws to Rex.</p>
+            <p data-for="hc" data-zh="Herdrex 为每个查看端附加观察流，转发该终端的历史输出、后续字节和尺寸变化。">Herdrex opens an observer stream for each viewer, forwarding terminal history, new output bytes and size changes.</p>
+          </div>
         </details>
-        <details>
+        <details open>
           <summary>
             <span data-zh="同步变化">Sync changes</span>
             <code>events.subscribe</code><span aria-hidden="true">→</span><code>/api/control</code>
           </summary>
-          <p data-for="herdr" data-zh="收到 Herdr 事件时，Herdrex 重新读取 session.snapshot，比较前后两份快照，只把变化转换成 Rex 事件。">An event prompts Herdrex to read session.snapshot again. It compares the two snapshots and translates the differences into Rex events.</p>
-          <p data-for="hc" data-zh="收到 hc 事件时，Herdrex 刷新终端列表，重新计算拓扑，再通过控制通道通知 Rex 哪些会话、窗口或 Block 发生了变化。">An hc event triggers a terminal list refresh. Herdrex recomputes the topology and tells Rex which sessions, windows or blocks changed.</p>
+          <div class="tab-panels">
+            <p data-for="herdr" data-zh="收到 Herdr 事件时，Herdrex 重新读取 session.snapshot，比较前后两份快照，只把变化转换成 Rex 事件。">An event prompts Herdrex to read session.snapshot again. It compares the two snapshots and translates the differences into Rex events.</p>
+            <p data-for="hc" data-zh="收到 hc 事件时，Herdrex 刷新终端列表，重新计算拓扑，再通过控制通道通知 Rex 哪些会话、窗口或 Block 发生了变化。">An hc event triggers a terminal list refresh. Herdrex recomputes the topology and tells Rex which sessions, windows or blocks changed.</p>
+          </div>
         </details>
         <details>
           <summary>
@@ -485,15 +503,17 @@
             <code data-for="herdr" data-zh="临时文件">Temporary file</code><code data-for="hc">terminal.put</code>
             <span aria-hidden="true">←</span><code>upload_begin</code>
           </summary>
-          <p data-for="herdr" data-zh="Herdrex 通过 rex.data.bytes.v1 接收文件，写入目标终端所在机器的临时目录，再将路径粘贴进窗格。使用 herdrex ssh 时，文件经同一条 SSH 连接传到远端。">Herdrex receives the file over rex.data.bytes.v1, stores it in a temporary directory and pastes its path into the pane. With herdrex ssh, the file travels over the same SSH connection to the remote machine.</p>
-          <p data-for="hc" data-zh="Herdrex 通过 rex.data.bytes.v1 接收文件，再用 terminal.put 将文件写到终端所在的机器。远端单个文件上限为 8 MiB。">Herdrex receives the file over rex.data.bytes.v1 and uses terminal.put to write it on the terminal’s machine. Remote uploads support up to 8 MiB per file.</p>
+          <div class="tab-panels">
+            <p data-for="herdr" data-zh="Herdrex 通过 rex.data.bytes.v1 接收文件，写入目标终端所在机器的临时目录，再将路径粘贴进窗格。使用 herdrex ssh 时，文件经同一条 SSH 连接传到远端。">Herdrex receives the file over rex.data.bytes.v1, stores it in a temporary directory and pastes its path into the pane. With herdrex ssh, the file travels over the same SSH connection to the remote machine.</p>
+            <p data-for="hc" data-zh="Herdrex 通过 rex.data.bytes.v1 接收文件，再用 terminal.put 将文件写到终端所在的机器。远端单个文件上限为 8 MiB。">Herdrex receives the file over rex.data.bytes.v1 and uses terminal.put to write it on the terminal’s machine. Remote uploads support up to 8 MiB per file.</p>
+          </div>
         </details>
       </div>
     </section>
 
     <section id="install" class="block">
       <div class="copy">
-        <h2 data-zh="安装 Herdrex">Install Herdrex</h2>
+        <h2><a class="section-anchor" href="#install" data-zh="安装 Herdrex">Install Herdrex</a></h2>
         <p data-zh="在 macOS 或 Linux 上安装 Herdrex。连接前，请准备好 Rex，并启动 Herdr 或 herdr-core。">Install on macOS or Linux. To connect, you'll need Rex and a running Herdr or herdr-core server.</p>
         <a class="text-link" href="https://github.com/elonnzhang/Herdrex/releases"><span data-zh="下载预编译版本">Download binaries</span><svg class="external" aria-hidden="true"><use href="#external"/></svg></a>
       </div>
@@ -527,9 +547,11 @@ brew install elonnzhang/tap/herdrex</code>
           <code hidden>herdrex hc --add-host</code>
           <code hidden>herdrex ssh HOST</code>
         </div>
-        <p data-zh="同时为 rex 命令行注册 herdr 主机。在另一个终端运行 rex -S herdr ls 查看工作区。">This also registers the herdr host for the CLI. Run rex -S herdr ls in a second terminal to list workspaces.</p>
-        <p hidden data-zh="将 herdr-core 管理的本机和已挂载的非临时远端机器合并到 hc 主机。在另一个终端运行 rex -S hc ls 查看会话。">Local and persistent remote machines managed by herdr-core share the hc host. Run rex -S hc ls in a second terminal to list sessions.</p>
-        <p hidden data-zh="把 HOST 换成 SSH 别名或 user@host。Herdrex 将远端运行中的 Herdr 转发到本机。">Replace HOST with an SSH alias or user@host. Herdrex forwards the remote Herdr server to this machine.</p>
+        <div class="tab-panels">
+          <p data-zh="同时为 rex 命令行注册 herdr 主机。在另一个终端运行 rex -S herdr ls 查看工作区。">This also registers the herdr host for the CLI. Run rex -S herdr ls in a second terminal to list workspaces.</p>
+          <p hidden data-zh="将 herdr-core 管理的本机和已挂载的非临时远端机器合并到 hc 主机。在另一个终端运行 rex -S hc ls 查看会话。">Local and persistent remote machines managed by herdr-core share the hc host. Run rex -S hc ls in a second terminal to list sessions.</p>
+          <p hidden data-zh="把 HOST 换成 SSH 别名或 user@host。Herdrex 将远端运行中的 Herdr 转发到本机。">Replace HOST with an SSH alias or user@host. Herdrex forwards the remote Herdr server to this machine.</p>
+        </div>
       </div>
     </section>
 
@@ -553,6 +575,9 @@ brew install elonnzhang/tap/herdrex</code>
   </main>
   <footer>
     <a href="#top"><img src="assets/herdrex.svg" alt="" width="28" height="28">Herdrex</a>
+    <a href="#how-it-works" data-zh="工作原理">How it works</a>
+    <a href="#protocol" data-zh="协议">Protocol</a>
+    <a href="#install" data-zh="安装">Install</a>
     <a class="docs" href="https://github.com/elonnzhang/Herdrex#usage" data-zh="文档">Docs</a>
     <a href="https://github.com/elonnzhang/Herdrex">GitHub</a>
     <a href="https://github.com/elonnzhang/Herdrex/blob/main/LICENSE">MIT</a>
