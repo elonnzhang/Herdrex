@@ -84,6 +84,11 @@ func (c *CLI) StartServer(ctx context.Context) (*Server, error) {
 	}
 	go func() {
 		s.err = s.cmd.Wait()
+		if errors.Is(s.err, exec.ErrWaitDelay) {
+			// The server exited 0, but a process it started, such as a
+			// pane's shell, kept stderr open past waitDelay.
+			s.err = nil
+		}
 		close(s.done)
 	}()
 	if err := s.waitRunning(ctx); err != nil {

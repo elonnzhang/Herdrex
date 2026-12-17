@@ -272,6 +272,16 @@ func TestStopStubborn(t *testing.T) {
 	waitGone(t, pid)
 }
 
+func TestStopHeldOutput(t *testing.T) {
+	setTiming(t, &waitDelay, 200*time.Millisecond)
+	f := newFake(t)
+	f.write("held", "")
+	s := start(t, f.server())
+	if err := s.Stop(t.Context()); err != nil {
+		t.Errorf("Stop = %v, want the exit 0", err)
+	}
+}
+
 func TestStopAfterExit(t *testing.T) {
 	f := newFake(t)
 	s := start(t, f.server())

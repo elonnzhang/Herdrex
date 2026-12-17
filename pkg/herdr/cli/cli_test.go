@@ -59,7 +59,15 @@ server)
 	fi
 	echo $$ >"$d/server.pid"
 	echo $$ >"$pidfile"
-	if [ -f "$d/stubborn" ]; then trap '' TERM; else trap 'rm -f "$pidfile"; exit 0' TERM; fi
+	if [ -f "$d/stubborn" ]; then
+		trap '' TERM
+	elif [ -f "$d/held" ]; then
+		# Exits 0 while a background child, like a pane's shell, keeps
+		# stderr open for 2s.
+		trap 'rm -f "$pidfile"; sleep 2 & exit 0' TERM
+	else
+		trap 'rm -f "$pidfile"; exit 0' TERM
+	fi
 	while :; do sleep 0.1; done
 	;;
 server_stop)
