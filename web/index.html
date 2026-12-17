@@ -1,0 +1,567 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Use Herdr TUI workspaces and hc (herdr-core) terminals in Rex. Explore the topology and protocol mappings, then connect your first host.">
+  <title>Herdrex — Herdr TUI and hc (herdr-core) in Rex</title>
+  <link rel="icon" type="image/svg+xml" href="assets/herdrex.svg">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="preview.css">
+  <script src="site.js" defer></script>
+</head>
+<body id="top" data-backend="herdr">
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="github" viewBox="0 0 24 24">
+      <path fill="currentColor" stroke="none" d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.82-.26.82-.57v-2.24c-3.34.73-4.04-1.42-4.04-1.42-.55-1.39-1.34-1.76-1.34-1.76-1.1-.74.08-.73.08-.73 1.2.09 1.84 1.24 1.84 1.24 1.07 1.84 2.81 1.31 3.5 1 .11-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.46-2.38 1.24-3.22-.13-.31-.54-1.53.12-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6.02 0c2.29-1.55 3.3-1.23 3.3-1.23.66 1.65.25 2.87.12 3.18a4.64 4.64 0 0 1 1.24 3.22c0 4.61-2.81 5.62-5.48 5.92.43.37.81 1.1.81 2.22v3.31c0 .31.22.68.83.57A12 12 0 0 0 12 .3Z"/>
+    </symbol>
+    <symbol id="globe" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4" ry="9.5"/><path d="M3 9.2h18M3 14.8h18"/>
+    </symbol>
+    <symbol id="external" viewBox="0 0 24 24"><path d="M5 19 19 5M5 5h14v14"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="M12 3v18M4 13l8 8 8-8"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24">
+      <rect x="8" y="8" width="12" height="13" rx="2"/><path d="M5 16a2 2 0 0 1-2-2V5c0-1.1.9-2 2-2h9a2 2 0 0 1 2 2"/>
+    </symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+    <symbol id="mac" viewBox="0 0 24 24">
+      <path fill="currentColor" stroke="none" d="M17.1.5c.15 1.46-.53 2.89-1.36 3.86-.91 1.07-2.38 1.92-3.8 1.8-.2-1.44.52-2.93 1.37-3.9.92-1.05 2.48-1.83 3.79-1.76Zm3.95 7.67a5.3 5.3 0 0 0-2.54 4.47 5.19 5.19 0 0 0 3.12 4.81c-.4 1.21-1.01 2.46-1.81 3.6-1.07 1.54-2.16 2.85-3.84 2.85-1.53 0-2.07-.95-3.97-.95-1.88 0-2.53.97-4.01.97-1.52 0-2.73-1.51-3.81-3.05C1.96 17.64.44 11.61 2.8 8.45c1.07-1.53 2.8-2.46 4.69-2.46 1.56 0 3.01 1.01 3.98 1.01.89 0 2.71-1.21 4.57-1.08 1.57.05 3.65.54 5.01 2.25Z"/>
+    </symbol>
+    <symbol id="linux" viewBox="0 0 24 24">
+      <path fill="currentColor" stroke="none" fill-rule="evenodd" d="M11.9.5c-3.6 0-4.5 2.6-4.5 6.2 0 2.9-2.7 4.7-3.2 8.4L3.8 17C1 17.3 2 19 1 20.6c-.6 1.7 2.9 1.5 5.7 2.6 1.7.7 2.6-.2 3-1.1h4.6c.4 1 1.3 1.8 3 1.1 2.7-1.1 6.3-1 5.7-2.6-1-1.6 0-3.3-2.8-3.6l-.5-2c-.4-3.6-3.1-5.4-3.1-8.3 0-3.6-1-6.2-4.7-6.2ZM8 16.9c-.3-2.6 1.4-5.6 2.2-6.9l1.8.8 1.8-.8c.8 1.3 2.5 4.3 2.2 6.9-1.9.3-1.6 2.2-2 3.3H10c-.4-1.1-.1-3-2-3.3Zm1.4-9.6c-1-2.9 2.3-3.7 2.2-.7Zm3-.7c-.1-3 3.2-2.2 2.2.7Zm-2.9 1.6L12 7.1l2.5 1.1L12 9.7Z"/>
+    </symbol>
+    <symbol id="screen" viewBox="0 0 24 24">
+      <rect x="2" y="4" width="20" height="13.5" rx="2"/><path d="M8 21h8m-4-3v3"/>
+    </symbol>
+    <symbol id="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="split" viewBox="0 0 24 24">
+      <rect x="2" y="4" width="20" height="16" rx="2"/><path d="M12 4v16"/>
+    </symbol>
+  </svg>
+
+  <main>
+    <section class="hero" aria-labelledby="headline">
+      <div class="intro">
+        <nav>
+          <a href="https://github.com/elonnzhang/Herdrex">
+            <svg aria-hidden="true"><use href="#github"/></svg>GitHub<svg class="external" aria-hidden="true"><use href="#external"/></svg>
+          </a>
+          <a href="#how-it-works" data-zh="工作原理">How it works</a>
+          <button id="language" aria-label="切换到中文">
+            <svg aria-hidden="true"><use href="#globe"/></svg><span lang="zh-CN">中文</span>
+          </button>
+        </nav>
+        <div class="headline">
+          <img class="app-icon" src="assets/herdrex.svg" width="80" height="80" alt="">
+          <h1 id="headline">
+            <span data-zh="Herdrex">Meet Herdrex.</span>
+            <span class="muted" data-zh="在 Rex 里使用 Herdr TUI 和 hc。">Herdr TUI and hc inside Rex.</span>
+          </h1>
+          <div class="actions">
+            <a class="pill primary" href="#install"><svg aria-hidden="true"><use href="#down"/></svg><span data-zh="安装">Install</span></a>
+            <a class="pill secondary docs" href="https://github.com/elonnzhang/Herdrex#usage">
+              <span data-zh="文档">Docs</span><svg class="external" aria-hidden="true"><use href="#external"/></svg>
+            </a>
+          </div>
+          <div class="systems">
+            <span><svg aria-hidden="true"><use href="#mac"/></svg>macOS</span>
+            <span><svg aria-hidden="true"><use href="#linux"/></svg>Linux</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="preview" data-view="herdr" role="group" aria-label="Interactive workspace preview" data-label="工作区交互演示">
+        <div class="app-panel wallpaper" role="group" aria-label="Herdr App">
+          <div class="herdr-app">
+            <div class="app-sidebar">
+              <div class="app-name"><span class="lights"></span><img src="assets/herdr.png" alt="">Herdr</div>
+              <p>Spaces</p>
+              <small>This computer</small>
+              <button data-workspace="website"><i>W</i>website<small>main</small></button>
+              <button data-workspace="core"><i>C</i>core<small>master</small></button>
+              <button data-workspace="plugins"><i>P</i>plugins<small>main</small></button>
+              <small>macbook</small>
+              <button data-workspace="@macbook/extensions"><i>E</i>extensions</button>
+              <small>vps</small>
+              <button data-workspace="@vps/service-api"><i>S</i>service-api</button>
+              <p>Agents</p>
+              <div class="agent-list"></div>
+            </div>
+            <div class="app-bar">
+              <div class="app-tabs"></div>
+              <button class="expand" aria-haspopup="dialog" aria-controls="app-detail" aria-label="Enlarge Herdr App" data-label="放大 Herdr App">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m8 0h4v-4"/></svg>
+              </button>
+            </div>
+            <div class="app-panes">
+              <div class="pane">
+                <div class="pane-title"><strong class="pane-name"></strong><span class="directory"></span></div>
+                <div class="terminal"></div>
+                <div class="input-line" aria-hidden="true">❯ <i></i></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <dialog id="app-detail" aria-label="Herdr App">
+          <button aria-label="Close" data-label="关闭">×</button>
+          <div class="app-zoom"></div>
+        </dialog>
+        <div class="desktop wallpaper">
+          <div class="window">
+            <div class="tui-title" aria-hidden="true">
+              <span class="lights"></span>
+              herdr — <span class="directory">~/code/storefront</span>
+            </div>
+            <div class="toolbar">
+              <span class="lights" aria-hidden="true"></span>
+              <div class="connection">
+                <svg data-for="herdr" aria-hidden="true"><use href="#screen"/></svg>
+                <img data-for="hc" src="assets/rex.webp" alt="Rex">
+                <div><strong class="project">storefront</strong><small><span data-for="hc">Rex · </span><span class="host">herdr</span></small></div>
+                <select data-for="hc" class="rex-project" aria-label="Rex session" data-label="切换 Rex 会话"></select>
+              </div>
+              <div class="tabs"></div>
+            </div>
+            <div class="panes">
+              <div class="tree">
+                <p>spaces</p>
+                <button data-workspace="storefront">storefront<small>main</small></button>
+                <button data-workspace="api">api<small>feat/health</small></button>
+                <button data-workspace="infra">infra<small>staging</small></button>
+                <p>agents</p>
+                <button data-pane="claude">storefront<small>claude</small></button>
+                <button data-pane="codex">api<small>codex</small></button>
+              </div>
+              <div class="pane">
+                <div class="pane-title">
+                  <strong class="pane-name">Claude Code</strong>
+                  <span class="directory">~/code/storefront</span>
+                  <span class="pane-tools" aria-hidden="true"><svg><use href="#split"/></svg> ⤢ ×</span>
+                </div>
+                <div class="terminal" aria-live="polite" aria-atomic="true">
+                  <div id="claude">
+                    <div class="agent"><i class="spark" aria-hidden="true"></i> Claude Code</div>
+                    <p class="prompt">Add a dark mode toggle to the navbar.</p>
+                    <p>I'll check the theme provider and wire the toggle into the existing navigation.</p>
+                    <p class="step"><b>Read</b> src/components/Navbar.tsx<br><span class="output">└ Read 68 lines</span></p>
+                    <p class="step"><b>Read</b> src/hooks/useTheme.ts<br><span class="output">└ Read 32 lines</span></p>
+                    <p class="step"><b>Update</b> src/components/Navbar.tsx<br><span class="output">└ Added 3 lines</span></p>
+                    <pre class="diff">  21    &lt;nav className="flex items-center"&gt;
+  22      &lt;Logo /&gt;
+<ins>  23 +    &lt;ThemeToggle
+  24 +      onClick={toggleTheme}
+  25 +    /&gt;</ins>
+  26    &lt;/nav&gt;</pre>
+                    <p class="step"><b>Bash</b> pnpm test<br><span class="output">└ </span><span class="green">✓ 24 tests passed</span> <span class="output">(1.2s)</span></p>
+                  </div>
+                  <div id="vite" hidden>
+                    <p class="prompt">pnpm dev</p>
+                    <p>storefront@1.0.0 dev<br>vite --host</p>
+                    <p><b class="green">VITE</b> ready in 214 ms</p>
+                    <p>➜ &nbsp;Local &nbsp; <span class="cyan">http://localhost:5173/</span><br>➜ &nbsp;press h + enter to show help</p>
+                    <p class="green">[vite] hot updated /src/Navbar.tsx<br>[vite] hot updated /src/theme.css</p>
+                  </div>
+                  <div id="tests" hidden>
+                    <p class="prompt">pnpm test</p>
+                    <p><b class="purple">RUN</b> &nbsp;~/code/storefront</p>
+                    <pre class="green">✓ src/theme.test.ts      (6 tests)
+✓ src/navbar.test.tsx    (8 tests)
+✓ src/cart.test.ts       (6 tests)
+✓ src/checkout.test.ts   (4 tests)</pre>
+                    <p>Test Files &nbsp; <b class="green">4 passed</b> (4)<br>Tests &nbsp;&nbsp;&nbsp;&nbsp;&nbsp; <b class="green">24 passed</b> (24)<br>Duration &nbsp;&nbsp; 1.2s</p>
+                  </div>
+                  <div id="codex" hidden>
+                    <div class="agent">›_ Codex</div>
+                    <p class="prompt">Add a health endpoint for the API.</p>
+                    <p class="step"><b>Explored</b> server and routing<br><span class="output">└ Read server.go, routes.go</span></p>
+                    <p class="step"><b>Edited</b> routes.go</p>
+                    <pre class="diff">  17    router.Get("/orders", orders)
+<ins>  18 +  router.Get("/health", health)</ins></pre>
+                    <p class="step"><b>Ran</b> go test ./...<br><span class="output">└ </span><span class="green">ok &nbsp; api/server &nbsp; 0.438s</span></p>
+                    <p>GET /health returns 200. All tests passed.</p>
+                  </div>
+                  <div id="server" hidden>
+                    <p class="prompt">go run ./cmd/api</p>
+                    <p>Listening on <span class="cyan">127.0.0.1:8080</span></p>
+                    <pre><span class="green">200</span>    GET /health        1 ms
+<span class="green">200</span>    GET /orders       17 ms
+<span class="green">201</span>   POST /orders       32 ms
+<span class="green">200</span>    GET /orders/42     6 ms</pre>
+                  </div>
+                  <div id="database" hidden>
+                    <p class="prompt">psql orders</p>
+                    <p>Type "help" for help.</p>
+                    <p>orders=# <span class="purple">SELECT</span> id, total <span class="purple">FROM</span> orders<br> &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; <span class="purple">ORDER BY</span> id <span class="purple">DESC LIMIT</span> 3;</p>
+                    <pre> id  | total
+-----+--------
+ 42  |  38.00
+ 41  |  42.50
+ 40  |  91.20
+
+(3 rows)</pre>
+                  </div>
+                  <div id="docker" hidden>
+                    <p class="prompt">docker compose up -d</p>
+                    <p><b class="green">[+] Running 3/3</b></p>
+                    <pre class="green">✓ Container db       Healthy
+✓ Container api      Started
+✓ Container web      Started</pre>
+                  </div>
+                  <div id="deploy" hidden>
+                    <p class="prompt">pnpm run deploy</p>
+                    <p>Building for production…</p>
+                    <p class="green">✓ 267 modules transformed.<br>✓ built in 1.4s</p>
+                    <p>Uploading assets…<br><span class="green">✓ Deployed to staging</span></p>
+                  </div>
+                  <div id="pricing" hidden>
+                    <p>I'll read the pricing section first.</p>
+                    <p class="step"><b>Read</b> src/pages/index.astro<br><span class="output">└ Read 214 lines</span></p>
+                    <p class="step"><b>Update</b> src/pages/index.astro</p>
+                    <pre class="diff"><del>− Herdr is free for individuals.</del>
+<ins>+ Free for individuals. Forever.</ins></pre>
+                    <p>Updated the pricing copy.</p>
+                    <p class="prompt">Same rules for the FAQ below it.</p>
+                  </div>
+                  <div id="tags" hidden>
+                    <p class="prompt">Add Open Graph tags to the pricing page.</p>
+                    <p class="step"><b>Read</b> src/layouts/Base.astro</p>
+                    <pre class="diff"><ins>+ &lt;meta property="og:title" content={title} /&gt;</ins></pre>
+                    <p class="green">✓ Social preview updated</p>
+                  </div>
+                  <div id="blog" hidden>
+                    <div class="agent">›_ Codex</div>
+                    <p class="prompt">Check the links in the latest blog post.</p>
+                    <p class="step"><b>Explored</b> src/content/blog</p>
+                    <p class="green">✓ All 14 links resolved</p>
+                  </div>
+                  <div id="navigation" hidden>
+                    <p class="prompt">Group the API pages in the sidebar.</p>
+                    <p class="step"><b>Read</b> src/docs/navigation.ts</p>
+                    <p>Should the CLI reference stay under Getting started?</p>
+                  </div>
+                  <div id="comments" hidden>
+                    <p class="prompt">Document the terminal events.</p>
+                    <p class="step"><b>Read</b> docs/protocol.md</p>
+                    <p class="step"><b>Update</b> docs/events.md</p>
+                    <p class="green">✓ Added terminal lifecycle examples</p>
+                  </div>
+                  <div id="readme" hidden>
+                    <div class="agent">›_ Codex</div>
+                    <p class="prompt">Add the install steps to the README.</p>
+                    <p class="step"><b>Edited</b> README.md</p>
+                    <p class="green">✓ Checked the installation example</p>
+                  </div>
+                  <div id="service" hidden>
+                    <p class="prompt">go run ./cmd/server</p>
+                    <p>Listening on <span class="cyan">127.0.0.1:8080</span></p>
+                    <p class="green">200 GET /health &nbsp; 1 ms</p>
+                  </div>
+                  <div id="extensions" hidden>
+                    <p class="prompt">pnpm test</p>
+                    <p class="green">✓ Commands registered<br>✓ Keyboard shortcuts resolved</p>
+                    <p>All extension tests passed.</p>
+                  </div>
+                </div>
+                <div class="input-line" aria-hidden="true">❯ <i></i></div>
+              </div>
+              <div class="pane pricing-review">
+                <div class="pane-title"><strong>Codex</strong> ~/code/website</div>
+                <div class="terminal">
+                  <div class="agent">›_ Codex</div>
+                  <p class="prompt">Find unused CSS selectors and remove five of them.</p>
+                  <p class="step"><b>Explored</b><br><span class="cyan">Read</span> site.css<br><span class="cyan">Read</span> index.astro</p>
+                  <p class="output">Working…</p>
+                </div>
+              </div>
+              <div class="side-panes" aria-hidden="true">
+                <div class="pane">
+                  <div class="pane-title"><b>⌁</b> <strong>Shell</strong> <span class="directory">~/code/storefront</span></div>
+                  <div class="terminal">
+                    <span class="cyan directory">~/code/storefront</span> <span class="purple">main</span>
+                    <p>❯ git status</p>
+                    <p>On branch main<br>Changes to be committed</p>
+                    <pre class="green">  modified:   Navbar.tsx
+  modified:   theme.css
+  new file:   ThemeToggle.tsx</pre>
+                  </div>
+                </div>
+                <div class="pane">
+                  <div class="pane-title"><strong>Git log</strong> <span class="directory">~/code/storefront</span></div>
+                  <div class="terminal">
+                    <p>❯ git log --oneline</p>
+                    <p><span class="purple">2fa7e2c</span> Update theme<br><span class="purple">6ac128f</span> Add tests<br><span class="purple">7315fb1</span> Fix header<br><span class="purple">cf2a942</span> Refactor layout</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="tui-status" aria-hidden="true">
+              <b>herdr</b> <span class="project">storefront</span>
+              <span>ctrl+b ?</span> help
+            </div>
+          </div>
+          <div class="dock">
+            <button data-view="herdr" aria-pressed="true"><i class="terminal-icon" aria-hidden="true">&gt;_</i>Herdr TUI</button>
+            <button data-view="hc" aria-pressed="false"><img src="assets/herdr.png" alt="">Herdr App <span>(hc)</span></button>
+            <button data-view="rex" aria-pressed="false"><img src="assets/rex.webp" alt="">Rex</button>
+          </div>
+        </div>
+
+        <div class="mobile wallpaper" role="group" aria-label="Rex Mobile">
+          <div class="phone">
+            <div class="status-bar" aria-hidden="true">
+              <b>9:41</b><i></i>
+              <svg viewBox="0 0 51 12">
+                <path d="M1 10V8m3 2V6m3 4V4m3 6V2M15 4q5-5 11 0m-9 2.5q3.5-3.5 7 0m-5 2.5q1.5-1 3 0" stroke-width="2.3"/>
+                <rect x="31" y="2" width="17" height="8" rx="2" stroke-width=".8"/><rect x="32.5" y="3.5" width="14" height="5" rx="1" fill="currentColor" stroke="none"/><path d="M50 5v2"/>
+              </svg>
+            </div>
+            <div class="phone-header">
+              <img src="assets/rex.webp" alt="">
+              <b data-for="herdr">Rex</b><b data-for="hc">Rex Mobile</b>
+              <span aria-hidden="true">•••</span>
+            </div>
+            <div class="sessions" data-for="herdr">
+              <section>
+                <h2>storefront</h2>
+                <button data-pane="claude" aria-pressed="true"><i class="tile claude" aria-hidden="true"><i class="spark"></i></i><span>Claude Code</span></button>
+                <button data-pane="vite"><i class="tile vite" aria-hidden="true">ϟ</i><span>Dev server</span></button>
+                <button data-pane="tests"><i class="tile tests" aria-hidden="true">✓</i><span>Tests</span></button>
+              </section>
+              <section>
+                <h2>api</h2>
+                <button data-pane="codex"><i class="tile codex" aria-hidden="true">›_</i><span>Codex</span></button>
+                <button data-pane="server"><i class="tile server" aria-hidden="true">Go</i><span>API server</span></button>
+                <button data-pane="database"><i class="tile database" aria-hidden="true">pg</i><span>Postgres</span></button>
+              </section>
+              <section>
+                <h2>infra</h2>
+                <button data-pane="docker"><i class="tile docker" aria-hidden="true">▦</i><span>Docker</span></button>
+                <button data-pane="deploy"><i class="tile deploy" aria-hidden="true">▲</i><span>Deploy</span></button>
+              </section>
+            </div>
+            <div class="sessions" data-for="hc">
+              <section>
+                <h2>website</h2>
+                <button data-pane="pricing" data-title="Claude Code"><i class="tile claude" aria-hidden="true"><i class="spark"></i></i><span>pricing page</span></button>
+                <button data-pane="tags" data-title="Claude Code"><i class="tile claude" aria-hidden="true"><i class="spark"></i></i><span>og tags</span></button>
+                <button data-pane="blog" data-title="Codex"><i class="tile codex" aria-hidden="true">›_</i><span>blog pass</span></button>
+                <button data-pane="navigation" data-title="Claude Code"><i class="tile claude" aria-hidden="true"><i class="spark"></i></i><span>docs nav</span></button>
+              </section>
+              <section>
+                <h2>core</h2>
+                <button data-pane="comments" data-title="Claude Code"><i class="tile claude" aria-hidden="true"><i class="spark"></i></i><span>doc comments</span></button>
+              </section>
+              <section>
+                <h2>plugins</h2>
+                <button data-pane="readme" data-title="Codex"><i class="tile codex" aria-hidden="true">›_</i><span>readme</span></button>
+              </section>
+              <section data-directory="~/code/extensions">
+                <h2>@macbook/extensions</h2>
+                <button data-pane="extensions"><i class="tile tests" aria-hidden="true">✓</i><span>Tests</span></button>
+              </section>
+              <section data-directory="/srv/service-api">
+                <h2>@vps/service-api</h2>
+                <button data-pane="service"><i class="tile server" aria-hidden="true">Go</i><span>server</span></button>
+              </section>
+            </div>
+            <div class="phone-footer">
+              <svg aria-hidden="true"><use href="#screen"/></svg>
+              <span class="host">herdr</span>
+              <svg aria-hidden="true"><use href="#chevron"/></svg>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="how-it-works" class="overview block">
+      <div class="copy">
+        <h2 data-zh="工作原理">How Herdrex works</h2>
+        <p data-zh="Rex.app 和 rex 命令行把 Herdrex 当作一台 Rex 主机。Herdrex 把操作转给后端，再将布局变化和终端画面传回 Rex。进程始终在后端运行。">Rex.app and the rex CLI see Herdrex as a Rex host. Herdrex forwards your actions to the backend and sends layout changes and terminal output back to Rex. Your processes run on the backend.</p>
+        <div class="backends" role="group" aria-label="Backend" data-label="选择后端">
+          <button data-source="herdr" aria-pressed="true">Herdr TUI</button>
+          <button data-source="hc" aria-pressed="false">hc (herdr-core)</button>
+        </div>
+        <div data-for="herdr">
+          <p data-zh="Herdrex 和 Herdr TUI 连接同一个 Herdr 服务。你在 Rex 里拆分窗格，TUI 会显示新的布局。在 TUI 里重命名标签页，Rex 里的窗口也会跟着改名。">Herdrex connects to the same server as the Herdr TUI. Split a pane in Rex and the split appears in the TUI. Rename a tab in the TUI and the window in Rex gets the new name.</p>
+          <p data-zh="Herdrex 根据服务的 socket 路径和对象原有的 ID 生成 Rex ID。用相同路径重启桥接后，Rex 依然能认出原来的会话、窗口和 Block。">Herdrex derives Rex IDs from the server’s socket path and the original object IDs. Restart the bridge on the same path and Rex recognizes the same objects.</p>
+        </div>
+        <div data-for="hc">
+          <p data-zh="Herdrex 直接连接 Herdr App 使用的 hc 服务。默认将本机和非临时远端机器合并到一个主机，远端会话带上机器名，例如 @vps/service-api。使用 --multi-host 可为各台机器分配独立主机。">Herdrex connects directly to hc, the core behind Herdr App. One host covers local and non-temporary remote machines. Remote sessions include the machine name, as in @vps/service-api. Use --multi-host for a host per machine.</p>
+          <p data-zh="会话优先按 rex.session 或 herdr.space 标签分组，否则取本地仓库名或启动目录名。窗口优先按 rex.window 或 herdr.tab 分组，否则根终端和它的各级子终端共享一个窗口。">Session grouping uses rex.session, then herdr.space, then the local repository or launch directory. Windows use rex.window or herdr.tab. By default a root terminal shares a window with all its descendants.</p>
+        </div>
+      </div>
+      <div class="mapping">
+        <h3 data-zh="拓扑映射">Topology mapping</h3>
+        <div class="logos">
+          <a data-for="herdr" href="https://herdr.dev/tui/"><img src="assets/herdr.png" alt="">Herdr TUI</a>
+          <a data-for="hc" href="https://herdr.dev/core/"><img src="assets/herdr.png" alt="">hc</a>
+          <img src="assets/herdrex.svg" alt="Herdrex">
+          <a href="https://www.superlogical.com/rex"><img src="assets/rex.webp" alt="">Rex</a>
+        </div>
+        <dl data-for="herdr">
+          <div><dt>Server<small>herdr.sock</small></dt><dd>Host<small>herdr</small></dd></div>
+          <div><dt>Workspace<small>storefront</small></dt><dd>Session<small>storefront</small></dd></div>
+          <div><dt>Tab<small>Dev server</small></dt><dd>Window<small>Dev server</small></dd></div>
+          <div><dt>Pane<small>vite</small></dt><dd>Block<small>vite</small></dd></div>
+        </dl>
+        <dl data-for="hc">
+          <div><dt>Machine<small>vps</small></dt><dd>Host<small>hc</small></dd></div>
+          <div><dt><span data-zh="启动目录">Launch directory</span><small>/srv/service-api</small></dt><dd>Session<small>@vps/service-api</small></dd></div>
+          <div><dt><span data-zh="根终端">Root terminal</span><small>vps/t7</small></dt><dd>Window<small>server</small></dd></div>
+          <div><dt><span data-zh="根终端与子终端">Root and child</span><small>vps/t7 · vps/t8</small></dt><dd>Blocks<small>server · logs</small></dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <section id="protocol" class="protocol block">
+      <div class="copy">
+        <h2 data-zh="协议映射">Protocol mapping</h2>
+        <p data-zh="Rex 通过两个 WebSocket 端点与 Herdrex 通信。控制通道传递调用、按键和事件。数据通道根据子协议传输终端画面或文件。">Rex connects to two WebSocket endpoints. Control carries requests, keystrokes and events. The data endpoint uses separate subprotocols for terminal output and files.</p>
+        <dl class="channels">
+          <div><dt>/api/control</dt><dd>rex.control.v1</dd></div>
+          <div><dt>/api/data</dt><dd>rex.data.terminal.v1</dd></div>
+          <div><dt>/api/data</dt><dd>rex.data.bytes.v1</dd></div>
+        </dl>
+        <p data-for="herdr" data-zh="Herdr 端使用两个 Unix socket。默认的 herdr.sock 提供 JSON API，herdr-client.sock 通过直连终端协议传输画面帧。">Herdr uses two Unix sockets. By default, herdr.sock serves the JSON API and herdr-client.sock carries screen frames over the direct terminal protocol.</p>
+        <p data-for="hc" data-zh="hc 通过 Unix socket 或 hc connect 复用一条连接。通道 0 处理 JSON-RPC 2.0 调用，其他通道传输终端字节或事件。">hc multiplexes a Unix socket or hc connect stream. Channel 0 carries JSON-RPC 2.0 calls. Other channels carry terminal bytes or events.</p>
+      </div>
+      <div class="routes">
+        <div class="route-header">
+          <div class="backends" role="group" aria-label="Protocol backend" data-label="选择协议后端">
+            <button data-source="herdr" aria-pressed="true">Herdr TUI</button>
+            <button data-source="hc" aria-pressed="false">hc (herdr-core)</button>
+          </div>
+          <span>Rex <img src="assets/rex.webp" alt=""></span>
+        </div>
+        <details>
+          <summary>
+            <span data-zh="读取布局">Read the layout</span>
+            <code data-for="herdr">session.snapshot</code><code data-for="hc">terminal.list</code>
+            <span aria-hidden="true">→</span><code>session.view</code>
+          </summary>
+          <p data-for="herdr" data-zh="Herdrex 从最近的工作区快照生成 Rex 视图，把窗格的拆分方向、顺序和比例转换成窗口布局。">Herdrex builds the Rex view from the latest workspace snapshot, translating the direction, order and proportions of pane splits into a window layout.</p>
+          <p data-for="hc" data-zh="Herdrex 用终端列表重建层级，将根终端放在主区域，子孙终端平铺在旁边。用户调整的分屏比例会优先应用。">Herdrex derives the layout from the terminal list. The root takes the main area and descendants stack beside it. User-adjusted split ratios take precedence.</p>
+        </details>
+        <details open>
+          <summary>
+            <span data-zh="拆分窗格">Split a pane</span>
+            <code data-for="herdr">pane.split</code><code data-for="hc">terminal.run</code>
+            <span aria-hidden="true">←</span><code>session.new_split</code>
+          </summary>
+          <p data-for="herdr" data-zh="Herdrex 根据 Block ID 找到对应的窗格，调用 Herdr 拆分它，再读取新布局。Rex 收到 block_created 和 session_view_changed 事件后显示新窗格。">Herdrex resolves the block ID to a pane, asks Herdr to split it and reads the new layout. Rex receives block_created and session_view_changed and shows the new pane.</p>
+          <p data-for="hc" data-zh="Herdrex 在同一台机器启动独立终端，沿用原窗口的标签并记录分屏比例。两个终端可以分别关闭。">Herdrex starts an independent terminal on the same machine, reuses the window labels and records the split ratio. Each terminal can be closed independently.</p>
+        </details>
+        <details>
+          <summary>
+            <span data-zh="发送按键">Send a keystroke</span>
+            <code data-for="herdr">pane.send_keys</code><code data-for="hc">DATA</code>
+            <span aria-hidden="true">←</span><code>block.event</code>
+          </summary>
+          <p data-for="herdr" data-zh="普通文字通过 pane.send_text 写入。Enter 等命名按键通过 pane.send_keys 发送到目标窗格。">Plain text goes through pane.send_text. Named keys such as Enter go to the target pane through pane.send_keys.</p>
+          <p data-for="hc" data-zh="Herdrex 把按键编码成终端字节，通过 terminal.attach 打开的控制流写入 DATA 帧。">Herdrex encodes the key as terminal bytes and sends a DATA frame on the controlling stream opened by terminal.attach.</p>
+        </details>
+        <details>
+          <summary>
+            <span data-zh="接收终端画面">Stream output</span>
+            <code data-for="herdr">herdr-client.sock</code><code data-for="hc">terminal.attach</code>
+            <span aria-hidden="true">→</span><code>/api/data</code>
+          </summary>
+          <p data-zh="Rex 可通过 data.connect 获取一次性票据，再连接 /api/data。">Rex can request a single-use ticket with data.connect and redeem it on /api/data.</p>
+          <p data-for="herdr" data-zh="Herdrex 读取目标窗格的直连画面帧，将终端尺寸和绘制内容发给 Rex。">Herdrex reads the pane’s direct screen frames and sends the terminal size and redraws to Rex.</p>
+          <p data-for="hc" data-zh="Herdrex 为每个查看端附加观察流，转发该终端的历史输出、后续字节和尺寸变化。">Herdrex opens an observer stream for each viewer, forwarding terminal history, new output bytes and size changes.</p>
+        </details>
+        <details>
+          <summary>
+            <span data-zh="同步变化">Sync changes</span>
+            <code>events.subscribe</code><span aria-hidden="true">→</span><code>/api/control</code>
+          </summary>
+          <p data-for="herdr" data-zh="收到 Herdr 事件时，Herdrex 重新读取 session.snapshot，比较前后两份快照，只把变化转换成 Rex 事件。">An event prompts Herdrex to read session.snapshot again. It compares the two snapshots and translates the differences into Rex events.</p>
+          <p data-for="hc" data-zh="收到 hc 事件时，Herdrex 刷新终端列表，重新计算拓扑，再通过控制通道通知 Rex 哪些会话、窗口或 Block 发生了变化。">An hc event triggers a terminal list refresh. Herdrex recomputes the topology and tells Rex which sessions, windows or blocks changed.</p>
+        </details>
+        <details>
+          <summary>
+            <span data-zh="粘贴文件">Paste a file</span>
+            <code data-for="herdr" data-zh="临时文件">Temporary file</code><code data-for="hc">terminal.put</code>
+            <span aria-hidden="true">←</span><code>upload_begin</code>
+          </summary>
+          <p data-for="herdr" data-zh="Herdrex 通过 rex.data.bytes.v1 接收文件，写入目标终端所在机器的临时目录，再将路径粘贴进窗格。使用 herdrex ssh 时，文件经同一条 SSH 连接传到远端。">Herdrex receives the file over rex.data.bytes.v1, stores it in a temporary directory and pastes its path into the pane. With herdrex ssh, the file travels over the same SSH connection to the remote machine.</p>
+          <p data-for="hc" data-zh="Herdrex 通过 rex.data.bytes.v1 接收文件，再用 terminal.put 将文件写到终端所在的机器。远端单个文件上限为 8 MiB。">Herdrex receives the file over rex.data.bytes.v1 and uses terminal.put to write it on the terminal’s machine. Remote uploads support up to 8 MiB per file.</p>
+        </details>
+      </div>
+    </section>
+
+    <section id="install" class="block">
+      <div class="copy">
+        <h2 data-zh="安装 Herdrex">Install Herdrex</h2>
+        <p data-zh="在 macOS 或 Linux 上安装 Herdrex。连接前，请准备好 Rex，并启动 Herdr 或 herdr-core。">Install on macOS or Linux. To connect, you'll need Rex and a running Herdr or herdr-core server.</p>
+        <a class="text-link" href="https://github.com/elonnzhang/Herdrex/releases"><span data-zh="下载预编译版本">Download binaries</span><svg class="external" aria-hidden="true"><use href="#external"/></svg></a>
+      </div>
+      <div class="commands">
+        <div class="options">
+          <button aria-pressed="true">Homebrew</button>
+          <button aria-pressed="false">Shell</button>
+          <button aria-pressed="false">Go</button>
+        </div>
+        <div class="snippet">
+          <code>brew tap elonnzhang/tap
+brew install elonnzhang/tap/herdrex</code>
+          <code hidden>curl -fsSL https://raw.githubusercontent.com/elonnzhang/Herdrex/main/install.sh | sh</code>
+          <code hidden>go install github.com/elonnzhang/herdrex/cmd/herdrex@latest</code>
+        </div>
+      </div>
+      <div class="copy">
+        <h2 data-zh="连接到 Rex">Connect to Rex</h2>
+        <p data-zh="保持桥接运行。在 Rex.app 的「设置 → Remote Host」里添加终端打印的主机名和地址。默认只有本机可以连接。">Keep the bridge running. In Rex.app, open Settings → Remote Host and enter the printed name and address. By default, only this machine can connect.</p>
+        <p data-zh="手机和电脑在同一个 Tailscale 网络时，启动命令加上 --ts，再用手机扫描 Tailscale 地址对应的二维码。">To connect a phone on the same Tailscale network, add --ts to the command and scan the QR code for the Tailscale address.</p>
+        <a class="text-link" href="https://herdr.dev/core/"><span data-zh="了解 herdr-core">About herdr-core</span><svg class="external" aria-hidden="true"><use href="#external"/></svg></a>
+      </div>
+      <div class="commands" id="connect">
+        <div class="options">
+          <button aria-pressed="true" data-connect="herdr">Herdr TUI</button>
+          <button aria-pressed="false" data-connect="hc">hc</button>
+          <button aria-pressed="false" data-connect="ssh">Herdr SSH</button>
+        </div>
+        <div class="snippet">
+          <code>herdrex --add-host</code>
+          <code hidden>herdrex hc --add-host</code>
+          <code hidden>herdrex ssh HOST</code>
+        </div>
+        <p data-zh="同时为 rex 命令行注册 herdr 主机。在另一个终端运行 rex -S herdr ls 查看工作区。">This also registers the herdr host for the CLI. Run rex -S herdr ls in a second terminal to list workspaces.</p>
+        <p hidden data-zh="将 herdr-core 管理的本机和已挂载的非临时远端机器合并到 hc 主机。在另一个终端运行 rex -S hc ls 查看会话。">Local and persistent remote machines managed by herdr-core share the hc host. Run rex -S hc ls in a second terminal to list sessions.</p>
+        <p hidden data-zh="把 HOST 换成 SSH 别名或 user@host。Herdrex 将远端运行中的 Herdr 转发到本机。">Replace HOST with an SSH alias or user@host. Herdrex forwards the remote Herdr server to this machine.</p>
+      </div>
+    </section>
+
+    <section class="plugin block">
+      <div class="copy">
+        <h2 data-zh="从 Rex 命令面板管理桥接">Manage bridges inside Rex.</h2>
+        <p data-zh="安装可选的 Rex 插件后，打开命令面板并搜索 herdrex，即可启动、查看或停止桥接。">Install the optional Rex plugin, then search for herdrex in the command palette to start, inspect or stop a bridge.</p>
+        <div class="snippet"><code>herdrex rex install</code></div>
+        <a class="text-link" href="https://github.com/elonnzhang/Herdrex/tree/main/plugin"><span data-zh="插件文档">Plugin guide</span><svg class="external" aria-hidden="true"><use href="#external"/></svg></a>
+      </div>
+      <div class="palette wallpaper" aria-hidden="true">
+        <div>
+          <div class="query">herdrex</div>
+          <div class="chosen">Serve Herdr in Rex… <span>↵</span></div>
+          <div>Running Bridges</div>
+          <div>Stop a Bridge…</div>
+          <div>Open Herdr TUI in a Floating Pane</div>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <a href="#top"><img src="assets/herdrex.svg" alt="" width="28" height="28">Herdrex</a>
+    <a class="docs" href="https://github.com/elonnzhang/Herdrex#usage" data-zh="文档">Docs</a>
+    <a href="https://github.com/elonnzhang/Herdrex">GitHub</a>
+    <a href="https://github.com/elonnzhang/Herdrex/blob/main/LICENSE">MIT</a>
+  </footer>
+  <template id="copy-action">
+    <button class="copy-action" aria-label="Copy command" data-label="复制命令">
+      <svg aria-hidden="true"><use href="#copy"/></svg>
+      <span role="status"></span>
+    </button>
+  </template>
+</body>
+</html>
