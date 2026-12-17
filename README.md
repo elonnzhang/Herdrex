@@ -37,13 +37,33 @@ There are two ways to run it: serve the Herdr on this machine, or serve one on a
 | Command | What it does |
 |---|---|
 | `herdrex` | serves a Herdr running on this machine |
+| `herdrex hc` | serves a `herdr-core` (`hc`) daemon and its remote machines as Rex host(s) |
 | `herdrex ssh HOST` | reaches a Herdr on another machine, then serves it here |
 | `herdrex --listen unix:///PATH` | serves this machine's Herdr on a Unix socket, which rex on another machine reaches as `ssh://USER@HOST/PATH` |
 | `herdrex test` | starts a throwaway Herdr and serves it, to try Rex without touching yours |
 
-`herdrex test` starts a Herdr at `/tmp/herdr/herdr-for-rex.sock`, serves it on 127.0.0.1:7388 as Rex host `herdr-in-Rex`, and on Ctrl+C removes that host, stops the server and deletes its socket, config and state.
+### Serve `herdr-core` (`hc`)
+
+```sh
+herdrex hc --add-host              # serve local + remote hc machines on 127.0.0.1:7388 (Rex host "hc")
+herdrex hc --ts --add-host=hc      # also serve over Tailscale (one QR code reaches all machines)
+herdrex hc --multi-host --add-host # serve local on 7388 and each non-temporary remote machine on its own persisted port
+herdrex hc --connect               # connect via `hc connect` stdin/stdout
+herdrex hc --hc-session dev --daemon # named hc session (defaults to $HC_SESSION, then "default")
+herdrex hc --hc-socket /tmp/hc.sock --daemon # explicit Unix socket in the background
+herdrex hc --new                   # start an isolated hc under /tmp, stop and remove it on Ctrl+C
+herdrex hc test                    # start an isolated hc, serve it as "hc-in-Rex", undo on Ctrl+C
+```
+
+`herdrex hc` derives Rex's topology automatically from `hc` facts without maintaining manual layouts:
+- **Machine** -> unified `@machine/<session>` namespace by default (or dedicated Rex Host per non-temporary machine with `--multi-host`, persisted in `$XDG_STATE_HOME/herdrex/hc-ports.json` or sibling Unix sockets).
+- **Session** -> `rex.session` label, else read-only `herdr.space` label, else the root terminal's immutable launch `cwd` Git repo name (or directory basename).
+- **Window** -> `rex.window` / `herdr.tab` label, else each root terminal (orphaned `--outlive-parent` terminals promote cleanly to their own window).
+- **Block** -> flattened parent-child descendants arranged in a Master-Stack BSP layout with sticky ratios/floats persisted best-effort via `hc` `doc.set("herdrex")`. Rex splits spawn with `no_parent: true` and `no_notify: true` so closing one pane never cascades to siblings or injects `<hc>` notes into interactive shells.
 
 ### Serve the Herdr on this machine
+
+`herdrex test` starts a Herdr at `/tmp/herdr/herdr-for-rex.sock`, serves it on 127.0.0.1:7388 as Rex host `herdr-in-Rex`, and on Ctrl+C removes that host, stops the server and deletes its socket, config and state.
 
 ```sh
 herdrex --add-host        # serve the default Herdr on 127.0.0.1:7388, and add it to your Rex hosts
@@ -157,7 +177,8 @@ When an agent in a pane is blocked or done, the bridge sends Rex.app a `desktop_
 
 ## Limits
 
-Herdr has no floating layers, so herdrex keeps them itself: a floating pane stays in Herdr's layout and only the Rex view floats it, and a new floating pane is a Herdr pane split off the window and then floated, so it runs where Herdr runs (on the remote machine under `herdrex ssh`). Floating layers live in the bridge's memory: after a restart the panes are tiled again. Herdr has no detached blocks, Lua scripts or client actions, so the Rex methods for them fail.
+- **Herdr (`herdrex`, `herdrex ssh`)**: Herdr has no floating layers, so herdrex keeps them in memory (after a restart floating panes return to tiled). New panes inherit `cwd` only (commands, env, and initial input are ignored). Herdr has no detached blocks, Lua scripts, or client actions, so the Rex methods for them fail.
+- **`herdr-core` (`herdrex hc`)**: Layout ratios, focus, zoom, and floating layers are kept in an overlay and persisted best-effort to `hc`'s core document (`doc.set("herdrex")`). Commands, env, cwd, themes, initial input, and real process exit codes are supported on new terminals; remote file uploads use `terminal.put` (up to 8 MiB raw). `hc` likewise has no detached blocks, undo-close, Lua scripts, or `split:` anchors.
 
 ## Development
 

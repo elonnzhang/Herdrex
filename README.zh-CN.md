@@ -37,13 +37,33 @@ curl -fsSL https://raw.githubusercontent.com/elonnzhang/Herdrex/main/install.sh 
 | 命令 | 作用 |
 |---|---|
 | `herdrex` | 提供本机正在运行的 Herdr |
+| `herdrex hc` | 提供 `herdr-core`（`hc`）及其挂载的远端机器为 Rex host |
 | `herdrex ssh HOST` | 连到另一台机器上的 Herdr,在本机提供 |
 | `herdrex --listen unix:///PATH` | 在 Unix socket 上提供本机的 Herdr,另一台机器上的 rex 以 `ssh://USER@HOST/PATH` 连它 |
 | `herdrex test` | 新起一个临时的 Herdr 提供出去,用来试 Rex,不动你自己的 Herdr |
 
-`herdrex test` 在 `/tmp/herdr/herdr-for-rex.sock` 新起一个 Herdr,在 127.0.0.1:7388 以 Rex host `herdr-in-Rex` 提供;Ctrl+C 后删除它加的 host,停掉这个 server,删掉它的 socket、config 和 state。
+### 提供 `herdr-core`（`hc`）
+
+```sh
+herdrex hc --add-host              # 单端口聚合本机及非临时远端 hc 机器（默认 127.0.0.1:7388，host 名 "hc"）
+herdrex hc --ts --add-host=hc      # 叠加 Tailscale 地址（手机端扫一次码即可管理所有机器）
+herdrex hc --multi-host --add-host # 本机走主端口，每台非临时远端机器派生独立固定端口/Unix Socket 并注册独立 Host
+herdrex hc --connect               # 改由 `hc connect` 标准输入输出接入
+herdrex hc --hc-session dev --daemon # 指定命名 hc session（默认取 $HC_SESSION，否则 "default"）
+herdrex hc --hc-socket /tmp/hc.sock --daemon # 指定 Unix socket 并在后台运行
+herdrex hc --new                   # 在 /tmp 下新起独立 hc，Ctrl+C 停掉并清理
+herdrex hc test                    # 新起独立 hc 并以 "hc-in-Rex" 加入 Rex hosts，Ctrl+C 自动撤销
+```
+
+`herdrex hc` 直接基于 `hc` 原生事实自动推导四级拓扑，无需手工维护布局：
+- **Machine**：默认单端口聚合，远端会话以 `@machine/<session>` 命名空间展示；传入 `--multi-host` 则为每台非 `temporary` 远端机器分配独立 Host（端口持久化在 `$XDG_STATE_HOME/herdrex/hc-ports.json`，或同目录 `<name>-<machine>.sock`）。
+- **Session**：优先读取 `rex.session` 标签，其次兼容保留 `herdr.space` 标签，再退化到根终端不可变的启动目录 `cwd`（本地自动识别 Git 仓库名，否则取目录名），避免 shell 中 `cd` 导致会话漂移。
+- **Window**：优先 `rex.window` / `herdr.tab` 标签，否则每个根终端对应一个 Window；父终端退出后因 `--outlive-parent` 存活的孤儿子终端会自动提升为独立 Window。
+- **Block**：所有后代子终端压平挂载到根终端 Window 内按 Master-Stack BSP 自动分屏（孙子节点自动保留 `a > b` 路径标题），用户拖拽比例与浮动层保存在增量覆盖层并尽力持久化到 `hc` `doc.set("herdrex")`；在 Rex 中手动拆分（`Cmd+D`）使用 `no_parent: true` + `no_notify: true`，既不向父终端注入 `<hc>` 通知，也不会在关闭左窗格时连坐杀掉右窗格。
 
 ### 提供本机的 Herdr
+
+`herdrex test` 在 `/tmp/herdr/herdr-for-rex.sock` 新起一个 Herdr,在 127.0.0.1:7388 以 Rex host `herdr-in-Rex` 提供;Ctrl+C 后删除它加的 host,停掉这个 server,删掉它的 socket、config 和 state。
 
 ```sh
 herdrex --add-host        # 在 127.0.0.1:7388 提供默认的 Herdr,并以 "herdr" 加入 Rex hosts
@@ -160,7 +180,8 @@ pane 里的 agent 需要处理(blocked)或完成(done)时,桥接给 Rex.app 发 
 
 ## 限制
 
-Herdr 没有浮动层,所以由 herdrex 自己记:浮动的 pane 留在 Herdr 布局里,只在 Rex 的视图里浮起来;新建浮动 pane 是先从窗口里拆出一个 Herdr pane 再浮动,所以它在 Herdr 所在的机器上运行(`herdrex ssh` 时在远端)。浮动层只在桥接内存里,重启后这些 pane 回到平铺。Herdr 没有 detached block、Lua 脚本和客户端动作,对应的 Rex 方法会失败。
+- **Herdr 后端（`herdrex`、`herdrex ssh`）**：Herdr 没有浮动层，浮动 pane 仅保存在桥接内存里，重启后回到平铺；新建 pane 只生效工作目录，忽略命令、环境变量与初始输入；没有 detached block、Lua 脚本和客户端动作，对应 Rex 方法会失败。
+- **`herdr-core` 后端（`herdrex hc`）**：分屏比例、焦点、缩放与浮动层保存在覆盖层并尽力持久化到 `hc` 核心文档（`doc.set("herdrex")`）；新建终端支持命令、环境变量、工作目录、主题、初始输入以及真实退出码；远端终端文件上传经 `terminal.put` 写入（单文件上限 8 MiB）。同样不支持 detached block、关闭撤销（`undo_close`）、Lua 脚本或 `split:` 锚点。
 
 ## 开发
 

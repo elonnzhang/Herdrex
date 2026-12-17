@@ -2,15 +2,16 @@
 
 herdrex 把一个 Herdr server 当作 Rex host 提供出去,Rex.app 和 `rex` 命令行像连普通 host 一样连它。安装渠道的细节见 [README](../README.zh-CN.md)。
 
-## 1. 三种用法
+## 1. 四种用法
 
-按 herdrex 和 Herdr 各在哪台机器上,分三种用法。下文的"本机"是你用 Rex.app 或 `rex` 的那台机器,"远端"是另一台装了 Herdr 的机器。
+按 herdrex 和 Herdr / `hc` 各在哪台机器上,分四种用法。下文的"本机"是你用 Rex.app 或 `rex` 的那台机器,"远端"是另一台装了 Herdr 或挂载在 `hc machine` 上的机器。
 
 | 用法 | herdrex 在 | Herdr 在 | 启动 |
 |---|---|---|---|
 | [一:本机的 Herdr](#3-用法一本机的-herdr) | 本机 | 本机 | 在本机 `herdrex` |
 | [二:经 SSH 拿来远端的 Herdr](#4-用法二经-ssh-拿来远端的-herdr) | 本机 | 远端 | 在本机 `herdrex ssh HOST` |
 | [三:herdrex 跑在远端](#5-用法三herdrex-跑在远端) | 远端 | 远端 | 在远端 `herdrex --daemon` |
+| [四:`herdr-core` (`hc`) 后端](#55-用法四herdr-core-hc-后端) | 本机 | 本机及 `hc machine` 远端 | 在本机 `herdrex hc`（可选 `--multi-host`） |
 
 怎样选:
 
@@ -188,6 +189,23 @@ SSH 到 Unix socket 不开 TCP 端口,鉴权交给 SSH 登录,能用 SSH 时优�
 
 在本机用 `rex hosts add` 或 Rex.app 加 host(第 7 节),不要在远端用 `--add-host`:它要求远端装了 `rex`,而且它写进 Rex hosts 的 `127.0.0.1` 或 `unix:///` 地址,在其他设备上连不到远端。
 
+## 5.5 用法四：`herdr-core`（`hc`）后端
+
+如果你使用独立的 `herdr-core`（`hc`）守护进程管理本机与远端机器的终端，可以直接用 `herdrex hc` 将其作为 Rex host 提供出去，无需在远端机器上单独部署 herdrex。
+
+```sh
+herdrex hc test                    # 启动临时隔离的 hc，在 7388 以 "hc-in-Rex" 提供，Ctrl+C 全部撤销
+herdrex hc --add-host              # 聚合本机与非临时远端 hc 机器（默认 host 名 "hc"）
+herdrex hc --multi-host --add-host # 本机走主端口，每台非临时远端机器派生独立固定端口或同目录 Unix socket
+herdrex hc --connect               # 通过 `hc connect` 子进程接入（可自动唤醒未启动的 core）
+herdrex hc --new --daemon          # 在 /tmp 下起隔离 hc 并在后台运行
+```
+
+常用选项：
+- `--hc-socket` / `--hc-session`：指定 `hc` Unix socket 或命名 session（默认按 `$HC_SOCKET`、`$HC_SESSION`、`$XDG_STATE_HOME/herdr-core/<session>/<session>.sock` 查找）。
+- `--multi-host`：为每台非 `temporary` 远端机器分配独立 Rex host（端口持久化到 `$XDG_STATE_HOME/herdrex/hc-ports.json`；使用 `--listen unix:///PATH` 时派生同目录 `<stem>-<machine>.sock`）。
+- 监听方式（`--ip`、`--port`、`--listen`、`--ts`、`--lan`、`--allow`、`--allow-for`）和后台运行（`--daemon`、`--log`）与 `herdrex` 完全一致。
+
 ## 6. 监听方式
 
 herdrex 没有鉴权:能连上的人能读每个 pane,也能往里打字。所以默认只监听 `127.0.0.1`,其他设备连进来要显式打开。下面四种方式在三种用法里通用(Unix socket 除外,`herdrex ssh` 不能用),组合见第 1.1 节。
@@ -359,9 +377,10 @@ herdrex update --dry-run  # 只打印要执行的命令
 
 ## 10. 已知限制
 
-Herdr 和 Rex 的模型不完全一样,下面这些会影响使用。
+Herdr 和 Rex 的模型不完全一样,下面这些会影响使用（其中命令/退出码/持久化几项在 `herdrex hc` 中已获原生支持）。
 
-- 新建 session、窗口、pane 时只用工作目录,命令、shell、初始输入等选项被忽略,也不报错,见第 7.2 节。
+- **Herdr 后端**：新建 session、窗口、pane 时只用工作目录,命令、shell、初始输入等选项被忽略,也不报错,见第 7.2 节；拿不到程序的退出码；浮动层只在内存里，重启后回到平铺。
+- **`herdrex hc` 后端**：支持新建终端时运行命令、环境变量、工作目录、主题、初始输入，并上报真实退出码；分屏比例、缩放与浮动层尽力持久化到 `hc` 核心文档 `doc.set("herdrex")`；远端终端文件上传走 `terminal.put`（上限 8 MiB）。不支持 detached block、`undo_close`、Lua 脚本和 `split:` 锚点。
 - Herdr 没有 detached block、Lua 脚本和客户端动作,对应的 Rex 方法会失败。浮动 pane 由 herdrex 在内存里模拟,只放一个 block,herdrex 重启后回到平铺;Herdr TUI 里它一直是平铺的。新建浮动 pane(New Floating Pane)是先拆出一个 Herdr pane 再浮动,在 Herdr 所在的机器上运行,Herdr TUI 里它占原 pane 的一半。
 - Rex.app 没有自己的回滚内容:Herdr 只发重画后的画面,滚轮卷的是 Herdr 的回滚。
 - Rex 连着一个 pane 时,这个 pane 的尺寸跟 Rex.app 走,Herdr TUI 里同一个 pane 会被裁切或留白;Rex 断开后恢复。

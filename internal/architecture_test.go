@@ -17,11 +17,14 @@ func TestPackageBoundaries(t *testing.T) {
 		source    string
 		forbidden []string
 	}{
-		{"pkg/rex", []string{"pkg/herdr", "internal", "cmd"}},
-		{"pkg/herdr", []string{"pkg/rex", "internal", "cmd"}},
-		{"pkg/util", []string{"pkg/rex", "pkg/herdr", "internal", "cmd"}},
+		{"pkg/rex", []string{"pkg/herdr", "pkg/hc", "internal", "cmd"}},
+		{"pkg/herdr", []string{"pkg/rex", "pkg/hc", "internal", "cmd"}},
+		{"pkg/hc", []string{"pkg/rex", "pkg/herdr", "internal", "cmd"}},
+		{"pkg/util", []string{"pkg/rex", "pkg/herdr", "pkg/hc", "internal", "cmd"}},
 		{"internal", []string{"cmd"}},
-		{"internal/model", []string{"internal/bridge", "internal/e2e"}},
+		{"internal/model", []string{"internal/bridge", "internal/hcbridge", "internal/e2e"}},
+		{"internal/bridge", []string{"pkg/hc", "internal/hcbridge", "cmd"}},
+		{"internal/hcbridge", []string{"pkg/herdr", "internal/bridge", "cmd"}},
 	} {
 		t.Run(boundary.source, func(t *testing.T) {
 			err := filepath.WalkDir(filepath.Join("..", boundary.source), func(path string, entry fs.DirEntry, err error) error {

@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/elonnzhang/herdrex/internal/bridge"
+	"github.com/elonnzhang/herdrex/internal/registry"
 	"github.com/elonnzhang/herdrex/pkg/herdr"
 	"github.com/elonnzhang/herdrex/pkg/util"
 
@@ -106,6 +107,7 @@ type options struct {
 	listeners []net.Listener     // sockets already bound by a subcommand; nil binds addr and the --lan, --ts ones
 	uploads   bridge.UploadStore // where uploaded files go; nil for this machine's temporary directory
 	sshHost   string             // herdrex ssh: the destination, for the registry record
+	backend   registry.Backend   // "" / "herdr" for legacy Herdr, "hc" for herdr-core
 }
 
 // Defaults of herdrex test.
@@ -188,6 +190,7 @@ func command() *cobra.Command {
 		},
 	}
 	cmd.AddCommand(sshCommand())
+	cmd.AddCommand(hcCommand())
 	f := cmd.Flags()
 	flags(f, &o, herdr.SocketPath(""), "")
 	startFlags(f, &o)

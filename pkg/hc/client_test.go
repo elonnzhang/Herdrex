@@ -1,0 +1,438 @@
+package hc
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestClientRPCAndConstraints(t *testing.T) {
+	fs, err := NewFakeServer(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fs.Close()
+	fs.AddMachine(Machine{Name: "gpu", Connected: true})
+
+	c := NewSocketClient(fs.Socket())
+	defer c.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	h, err := c.Hello(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.Core.ID != fs.CoreID() || !h.HasFeature("resize_notifications") {
+		t.Fatalf("unexpected hello: %+v", h)
+	}
+
+	// Slashes in --name must be rejected just like real hc.
+	if _, err := c.Run(ctx, RunParams{Name: "projA/shell", NoParent: true}); err == nil {
+		t.Fatal("expected slash in name to fail")
+	}
+
+	r1, err := c.Run(ctx, RunParams{Name: "worker", CWD: "/srv/app", NoParent: true, Labels: map[string]string{"rex.session": "app"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Duplicate live name must fail with name_taken.
+	if _, err := c.Run(ctx, RunParams{Name: "worker", NoParent: true}); err == nil {
+		t.Fatal("expected duplicate live name to fail")
+	}
+
+	// Remote terminal run.
+	r2, err := c.Run(ctx, RunParams{On: "gpu", CWD: "/data/train", NoParent: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(r2.Address, "gpu/") {
+		t.Fatalf("remote address = %q, want gpu/ prefix", r2.Address)
+	}
+
+	// Labels and Put.
+	if err := c.SetLabels(ctx, r1.Address, "rex.label=main"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.Get(ctx, r1.Address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Labels["rex.label"] != "main" {
+		t.Fatalf("labels = %+v", got.Labels)
+	}
+	path, err := c.Put(ctx, r2.Address, "img.png", []byte("PNGDATA"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(path, "/remote/gpu/") {
+		t.Fatalf("remote put path = %q", path)
+	}
+	if !bytes.Equal(fs.PutFiles()[r2.Address+":img.png"], []byte("PNGDATA")) {
+		t.Fatal("put file bytes mismatch")
+	}
+
+	// Docs CAS round-trip.
+	d0, err := c.DocGet(ctx, "herdrex", "")
+	if err != nil || d0.Version != 0 {
+		t.Fatalf("DocGet initial = %+v, %v", d0, err)
+	}
+	d1, err := c.DocSet(ctx, DocSetParams{Name: "herdrex", Version: 0, Value: map[string]int{"x": 1}})
+	if err != nil || d1.Version != 1 {
+		t.Fatalf("DocSet = %+v, %v", d1, err)
+	}
+	if _, err := c.DocSet(ctx, DocSetParams{Name: "herdrex", Version: 0, Value: map[string]int{"x": 2}}); err == nil {
+		t.Fatal("expected stale DocSet version to fail")
+	}
+}
+
+func TestAttachEarlyPaintCreditAndSubscribe(t *testing.T) {
+	fs, err := NewFakeServer(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fs.Close()
+	// Verify frames arriving on channel N BEFORE channel 0 RPC reply are buffered, never dropped.
+	fs.EarlyPaintBeforeReply = true
+
+	addr := fs.AddTerminal(Terminal{CWD: "/tmp/demo"})
+	fs.SetHistory(addr, []string{"hist-1", "hist-2"})
+	fs.SetScreen(addr, []byte("FIRST-PAINT"))
+
+	c := NewSocketClient(fs.Socket())
+	defer c.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	sub, err := c.Subscribe(ctx, SubscribeParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Close()
+
+	st, err := c.Attach(ctx, AttachParams{
+		Terminal:            addr,
+		Cols:                100,
+		Rows:                30,
+		ResizeNotifications: true,
+		History:             10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	ev1, err := st.Next(ctx)
+	if err != nil || ev1.Kind != KindResize || ev1.Cols != 100 || ev1.Rows != 30 {
+		t.Fatalf("ev1 = %+v, err=%v", ev1, err)
+	}
+	ev2, err := st.Next(ctx)
+	if err != nil || ev2.Kind != KindData || !strings.Contains(string(ev2.Data), "hist-1") || !strings.Contains(string(ev2.Data), "FIRST-PAINT") {
+		t.Fatalf("ev2 = %+v, err=%v", ev2, err)
+	}
+
+	// Send > 2 MiB output to verify credit replenishment runs automatically.
+	chunk := bytes.Repeat([]byte("A"), 128<<10)
+	go func() {
+		for range 18 {
+			fs.WriteOutput(addr, chunk)
+		}
+	}()
+	total := 0
+	for total < 18*(128<<10) {
+		ev, err := st.Next(ctx)
+		if err != nil {
+			t.Fatalf("Next during large stream: %v", err)
+		}
+		if ev.Kind == KindData {
+			total += len(ev.Data)
+		}
+	}
+	if !DrainUntil(time.Second, func() bool { return fs.TotalCredits(addr) > int64(initialCredit) }) {
+		t.Fatalf("expected credit replenishment > %d, got %d", initialCredit, fs.TotalCredits(addr))
+	}
+
+	// Interactive input & resize.
+	if err := st.WriteData([]byte("echo hi\r")); err != nil {
+		t.Fatal(err)
+	}
+	if !DrainUntil(time.Second, func() bool { return string(fs.Input(addr)) == "echo hi\r" }) {
+		t.Fatalf("input = %q", string(fs.Input(addr)))
+	}
+
+	// Subscribe receives events when a new terminal appears.
+	addr2 := fs.AddTerminal(Terminal{CWD: "/tmp/demo"})
+	ev, err := sub.Next(ctx)
+	if err != nil || ev.Terminal != addr2 {
+		t.Fatalf("sub.Next = %+v, %v (want terminal %s)", ev, err, addr2)
+	}
+}
+
+func TestDialConnRejectsOversizedHelloLine(t *testing.T) {
+	c1, c2 := net.Pipe()
+	defer c2.Close()
+	go func() {
+		buf := make([]byte, 512)
+		_, _ = c2.Read(buf)
+		chunk := bytes.Repeat([]byte("x"), 64<<10)
+		for range (maxHelloLine / len(chunk)) + 2 {
+			if _, err := c2.Write(chunk); err != nil {
+				return
+			}
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_, err := DialConn(ctx, func(context.Context) (io.ReadWriteCloser, error) { return c1, nil })
+	if !errors.Is(err, ErrFrameTooLarge) {
+		t.Fatalf("DialConn oversized hello: err=%v, want ErrFrameTooLarge", err)
+	}
+}
+
+func TestConnIgnoresUnsolicitedAndClosedChannelFrames(t *testing.T) {
+	c1, c2 := net.Pipe()
+	defer c2.Close()
+	go func() {
+		buf := make([]byte, 512)
+		_, _ = c2.Read(buf)
+		_, _ = c2.Write([]byte(`{"jsonrpc":"2.0","id":0,"result":{"core":{"id":"c1"}}}` + "\n"))
+		// Unsolicited frame on channel 99 when opening == 0 must not allocate a slot.
+		_ = WriteFrame(c2, Frame{Channel: 99, Kind: KindData, Payload: []byte("noise")})
+		// Keep reading until closed.
+		_, _ = io.Copy(io.Discard, c2)
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	conn, err := DialConn(ctx, func(context.Context) (io.ReadWriteCloser, error) { return c1, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+
+	// Claim and immediately release channel 5, then verify frames on channel 5 are ignored.
+	if _, err := conn.claimSlot(5); err != nil {
+		t.Fatal(err)
+	}
+	conn.releaseSlot(5)
+	_ = WriteFrame(c2, Frame{Channel: 5, Kind: KindData, Payload: []byte("late")})
+	_ = WriteFrame(c2, Frame{Channel: 5, Kind: KindClose})
+
+	time.Sleep(50 * time.Millisecond)
+	conn.mu.Lock()
+	nStreams := len(conn.streams)
+	_, stillTombstoned := conn.closedCh[5]
+	conn.mu.Unlock()
+	if nStreams != 0 {
+		t.Fatalf("expected 0 leaked stream slots, got %d", nStreams)
+	}
+	if stillTombstoned {
+		t.Fatal("expected KindClose to clear channel 5 tombstone")
+	}
+}
+
+func TestCommandDialerCloseWhileReading(t *testing.T) {
+	// Spawn a real blocking script (`exec cat`) via CommandDialer and verify
+	// Read stays blocked until Close() is called, then unblocks cleanly under -race.
+	script := filepath.Join(t.TempDir(), "fake-hc.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nexec cat\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d := CommandDialer(script, "")
+	rwc, err := d(context.Background())
+	if err != nil {
+		t.Fatalf("CommandDialer: %v", err)
+	}
+	readDone := make(chan error, 1)
+	go func() {
+		buf := make([]byte, 16)
+		_, rerr := rwc.Read(buf)
+		readDone <- rerr
+	}()
+	select {
+	case rerr := <-readDone:
+		t.Fatalf("cmdPipe Read returned prematurely before Close: %v", rerr)
+	case <-time.After(60 * time.Millisecond):
+	}
+	_ = rwc.Close()
+	select {
+	case <-readDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("cmdPipe Read did not unblock on Close")
+	}
+}
+
+func TestEventStreamLargeLineCreditReplenishment(t *testing.T) {
+	cSide, sSide := net.Pipe()
+	defer cSide.Close()
+	defer sSide.Close()
+
+	// Construct a single JSON event line larger than initialCredit (1 MiB).
+	bigPad := strings.Repeat("x", (1<<20)+(512<<10))
+	rawLine := []byte(`{"seq":42,"event":"terminal.output","data":"` + bigPad + `"}` + "\n")
+
+	serverErr := make(chan error, 1)
+	go func() {
+		defer sSide.Close()
+		br := bufio.NewReader(sSide)
+		if _, err := br.ReadString('\n'); err != nil {
+			serverErr <- err
+			return
+		}
+		if _, err := sSide.Write([]byte(`{"jsonrpc":"2.0","id":0,"result":{"core":{"id":"c1"}}}` + "\n")); err != nil {
+			serverErr <- err
+			return
+		}
+		// Read events.subscribe RPC on channel 0.
+		f, err := ReadFrame(br)
+		if err != nil {
+			serverErr <- err
+			return
+		}
+		var req rpcRequest
+		if err := json.Unmarshal(f.Payload, &req); err != nil {
+			serverErr <- err
+			return
+		}
+		reply, _ := json.Marshal(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      req.ID,
+			"result":  map[string]any{"channel": 7, "seq": 1},
+		})
+		if err := WriteFrame(sSide, Frame{Channel: 0, Kind: KindData, Payload: reply}); err != nil {
+			serverErr <- err
+			return
+		}
+		// Expect initial KindCredit(1 MiB) before streaming, then enforce credit strictly.
+		credit := int(0)
+		creditCh := make(chan uint32, 16)
+		go func() {
+			for {
+				cf, cerr := ReadFrame(br)
+				if cerr != nil {
+					close(creditCh)
+					return
+				}
+				if cf.Channel == 7 && cf.Kind == KindCredit {
+					if g, ok := DecodeCredit(cf.Payload); ok {
+						creditCh <- g
+					}
+				}
+			}
+		}()
+		if g, ok := <-creditCh; ok {
+			credit += int(g)
+		}
+		const chunk = 64 << 10
+		for off := 0; off < len(rawLine); {
+			for credit == 0 {
+				g, ok := <-creditCh
+				if !ok {
+					serverErr <- io.ErrClosedPipe
+					return
+				}
+				credit += int(g)
+			}
+			n := min(chunk, len(rawLine)-off, credit)
+			if err := WriteFrame(sSide, Frame{Channel: 7, Kind: KindData, Payload: rawLine[off : off+n]}); err != nil {
+				serverErr <- err
+				return
+			}
+			off += n
+			credit -= n
+		}
+		serverErr <- nil
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	conn, err := DialConn(ctx, func(context.Context) (io.ReadWriteCloser, error) { return cSide, nil })
+	if err != nil {
+		t.Fatalf("DialConn: %v", err)
+	}
+	defer conn.Close()
+
+	c := &Client{Dial: func(context.Context) (io.ReadWriteCloser, error) { return nil, errors.New("unused") }, conn: conn}
+	sub, err := c.Subscribe(ctx, SubscribeParams{})
+	if err != nil {
+		t.Fatalf("Subscribe: %v", err)
+	}
+	defer sub.Close()
+
+	ev, err := sub.Next(ctx)
+	if err != nil {
+		t.Fatalf("EventStream.Next deadlocked/failed on >1MiB line: %v", err)
+	}
+	if ev.Seq != 42 || ev.Event != "terminal.output" {
+		t.Fatalf("unexpected event: seq=%d event=%q", ev.Seq, ev.Event)
+	}
+	if err := <-serverErr; err != nil {
+		t.Fatalf("server error: %v", err)
+	}
+}
+
+func TestStreamSlotCoalescesSmallDataChunks(t *testing.T) {
+	s := newStreamSlot()
+	chunk := bytes.Repeat([]byte("a"), 64)
+	const count = 6000 // > maxSlotFrames (4096), total 384 KiB << maxSlotBytes (4 MiB)
+	for range count {
+		s.push(Frame{Channel: 1, Kind: KindData, Payload: chunk})
+	}
+	s.push(Frame{Channel: 1, Kind: KindClose})
+
+	ctx := context.Background()
+	total := 0
+	for {
+		f, err := s.pop(ctx)
+		if err != nil {
+			t.Fatalf("unexpected error after %d bytes: %v", total, err)
+		}
+		if f.Kind == KindClose {
+			break
+		}
+		total += len(f.Payload)
+	}
+	if want := count * len(chunk); total != want {
+		t.Fatalf("got %d bytes, want %d", total, want)
+	}
+}
+
+func TestClientPingReconnectsDeadCachedConn(t *testing.T) {
+	fs, err := NewFakeServer(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fs.Close()
+
+	c := NewSocketClient(fs.Socket())
+	defer c.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	h1, err := c.Ping(ctx)
+	if err != nil || h1.Core.ID == "" {
+		t.Fatalf("first Ping: %+v, %v", h1, err)
+	}
+	// Close the underlying cached transport directly to simulate silent drop.
+	c.mu.Lock()
+	old := c.conn
+	c.mu.Unlock()
+	_ = old.Close()
+
+	h2, err := c.Ping(ctx)
+	if err != nil || h2.Core.ID != h1.Core.ID {
+		t.Fatalf("second Ping after drop: %+v, %v", h2, err)
+	}
+}

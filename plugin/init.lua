@@ -89,7 +89,45 @@ local function default_socket()
   return join(dir, "herdr.sock")
 end
 
+-- default_hc_socket matches pkg/hc.SocketPath("") for this host's default hc.
+local function default_hc_socket()
+  local p = os.getenv("HC_SOCKET")
+  if p ~= nil and p ~= "" then return p end
+  local state = os.getenv("XDG_STATE_HOME")
+  if state == nil or state == "" then
+    local home = os.getenv("HOME")
+    if home ~= nil and home ~= "" then
+      state = join(join(home, ".local"), "state")
+    else
+      state = os.getenv("TMPDIR") or "/tmp"
+    end
+  end
+  local s = os.getenv("HC_SESSION")
+  if not s or #s == 0 then s = "default" end
+  local primary = join(join(join(state, "herdr-core"), s), s .. ".sock")
+  local rt = os.getenv("XDG_RUNTIME_DIR")
+  if rt ~= nil and rt ~= "" then
+    local f, _, code = io.open(primary, "r")
+    if f then f:close() end
+    -- Existing Unix sockets return non-ENOENT (e.g. EOPNOTSUPP/ENXIO) on io.open;
+    -- fall back to XDG_RUNTIME_DIR only when primary is missing (ENOENT = 2).
+    if f == nil and code == 2 then
+      local alt = join(join(join(rt, "herdr-core"), s), s .. ".sock")
+      local af, _, acode = io.open(alt, "r")
+      if af then af:close() end
+      if af ~= nil or acode ~= 2 then
+        return alt
+      end
+    end
+  end
+  return primary
+end
+
 local function tui_label(b, socket)
+  if b and b.backend == "hc" then
+    local target = short(socket or default_hc_socket())
+    return "hc TUI (" .. target .. ")"
+  end
   local target = short(socket or default_socket())
   if b and b.ssh_host and b.ssh_host ~= "" then
     return TUI_LABEL .. " (" .. b.ssh_host .. " " .. target .. ")"
@@ -108,6 +146,7 @@ function M.setup(opts)
   opts = opts or {}
   local bin = opts.bin or "herdrex"
   local herdr = opts.herdr or "herdr"
+  local hc_bin = opts.hc or "hc"
   local env = { PATH = opts.path or default_path() }
 
   -- herdrex runs bin with args and returns its result, or fails the action
@@ -122,14 +161,14 @@ function M.setup(opts)
     return r
   end
 
-  local function resolve_herdr()
-    if herdr:find("/", 1, true) then return herdr end
-    local r = rex.exec({ "sh", "-c", 'command -v "$1"', "sh", herdr }, { env = env, timeout = 5 })
+  local function resolve_bin(cmd_name)
+    if cmd_name:find("/", 1, true) then return cmd_name end
+    local r = rex.exec({ "sh", "-c", 'command -v "$1"', "sh", cmd_name }, { env = env, timeout = 5 })
     if r and r.ok then
       local p = trim(r.stdout)
       if p ~= "" and p:find("/", 1, true) then return p end
     end
-    fail("herdrex: cannot find " .. herdr .. " on PATH")
+    fail("herdrex: cannot find " .. cmd_name .. " on PATH")
   end
 
   -- bridges are the bridges running on this Mac, oldest first.
@@ -144,6 +183,10 @@ function M.setup(opts)
   local function url_of(b) return (b.urls and b.urls[1]) or "?" end
 
   local function what(b)
+    if b.backend == "hc" then
+      if b.temporary then return "a new herdr-core (hc)" end
+      return "hc: " .. short(b.herdr_socket)
+    end
     if b.ssh_host and b.ssh_host ~= "" then return b.ssh_host .. " over SSH" end
     if b.temporary then return "a new Herdr" end
     return short(b.herdr_socket)
@@ -190,11 +233,15 @@ function M.setup(opts)
     return { pid = b.pid, url = url_of(b) }
   end
 
-  -- start_daemon runs herdrex --daemon with args on the first free port.
-  local function start_daemon(args)
+  -- start_daemon runs herdrex [subcmd] --daemon with args on the first free port.
+  local function start_daemon(subcmd, args)
     local last
     for port = FIRST_PORT, FIRST_PORT + PORTS - 1 do
-      local argv = { "--daemon", "--port", tostring(port) }
+      local argv = {}
+      if subcmd ~= nil then argv[#argv + 1] = subcmd end
+      argv[#argv + 1] = "--daemon"
+      argv[#argv + 1] = "--port"
+      argv[#argv + 1] = tostring(port)
       for _, a in ipairs(args) do argv[#argv + 1] = a end
       local r = herdrex(argv, 15)
       if r.ok then
@@ -251,6 +298,8 @@ function M.setup(opts)
         items = {
           { id = "default", title = "This Host's Herdr", subtitle = "The Herdr that herdr itself finds", icon = "terminal" },
           { id = "new", title = "A new Herdr", subtitle = "Under /tmp, removed when the bridge stops", icon = "plus" },
+          { id = "hc", title = "This Host's herdr-core (hc)", subtitle = "herdrex hc (local + remote hc machines)", icon = "terminal" },
+          { id = "hc-new", title = "A new herdr-core (hc)", subtitle = "Under /tmp, removed when the bridge stops", icon = "plus" },
           { id = "ssh", title = "A Herdr over SSH…", subtitle = "herdrex ssh HOST", icon = "globe" },
         },
       })
@@ -262,14 +311,24 @@ function M.setup(opts)
     if source == "default" then
       local sock = default_socket()
       for _, b in ipairs(bridges()) do
-        if not b.temporary and (not b.ssh_host or b.ssh_host == "") and b.herdr_socket == sock then
+        if b.backend ~= "hc" and not b.temporary and (not b.ssh_host or b.ssh_host == "") and b.herdr_socket == sock then
           return served(ctx, b, ask)
         end
       end
-      return served(ctx, start_daemon({}), ask)
+      return served(ctx, start_daemon(nil, {}), ask)
     end
-    if source == "new" then return served(ctx, start_daemon({ "--new" }), ask) end
-    if source ~= "ssh" then fail("herdrex: source must be default, new or ssh") end
+    if source == "new" then return served(ctx, start_daemon(nil, { "--new" }), ask) end
+    if source == "hc" then
+      local sock = default_hc_socket()
+      for _, b in ipairs(bridges()) do
+        if b.backend == "hc" and not b.temporary and b.herdr_socket == sock then
+          return served(ctx, b, ask)
+        end
+      end
+      return served(ctx, start_daemon("hc", {}), ask)
+    end
+    if source == "hc-new" then return served(ctx, start_daemon("hc", { "--new" }), ask) end
+    if source ~= "ssh" then fail("herdrex: source must be default, new, hc, hc-new or ssh") end
     local host = args and args.host
     if host == nil then
       local why
@@ -349,11 +408,39 @@ function M.setup(opts)
       end
     end
     -- Without a bridge, herdr finds this Mac's own Herdr as it always does.
-    local options = {
-      command = { resolve_herdr() },
-      env = { HERDR_SOCKET_PATH = socket or false, HERDR_ENV = false },
-      exit = { on_completion = true },
-    }
+    local options
+    if picked and picked.backend == "hc" then
+      local hc_env = {
+        HERDR_ENV = false,
+        HC_TERMINAL_ID = false,
+        HC_TERMINAL_SOCKET = false,
+      }
+      if type(socket) == "string" and socket:sub(1, 8) == "connect:" then
+        hc_env.HC_SESSION = socket:sub(9)
+        hc_env.HC_SOCKET = false
+      else
+        hc_env.HC_SOCKET = socket or false
+        hc_env.HC_SESSION = false
+        if type(socket) == "string" then
+          local tmpdir = socket:match("^(/tmp/herdrex%-hc%-[%w]+)/hc%.sock$")
+          if tmpdir ~= nil then
+            hc_env.XDG_STATE_HOME = join(tmpdir, "state")
+            hc_env.XDG_CONFIG_HOME = join(tmpdir, "config")
+          end
+        end
+      end
+      options = {
+        command = { resolve_bin(hc_bin) },
+        env = hc_env,
+        exit = { on_completion = true },
+      }
+    else
+      options = {
+        command = { resolve_bin(herdr) },
+        env = { HERDR_SOCKET_PATH = socket or false, HERDR_ENV = false },
+        exit = { on_completion = true },
+      }
+    end
     local r, err = rex.session.new_layer({
       session_id = ctx.session_id,
       bounds = { 0.06, 0.06, 0.88, 0.88 },
@@ -387,10 +474,14 @@ function M.setup(opts)
       if tostring(x.pid) == id then b = x end
     end
     if b == nil then return nil end
+    local tui_title = "Open Herdr TUI in a floating pane"
+    if b.backend == "hc" then
+      tui_title = "Open hc TUI in a floating pane"
+    end
     local choice = rex.ui.pick({
       title = what(b) .. " at " .. url_of(b),
       items = {
-        { id = "tui", title = "Open Herdr TUI in a floating pane", icon = "terminal" },
+        { id = "tui", title = tui_title, icon = "terminal" },
         { id = "add", title = "Add it as a remote host…", subtitle = "The address is " .. url_of(b), icon = "plus" },
         { id = "stop", title = "Stop it", subtitle = "pid " .. b.pid, icon = "gear" },
       },
