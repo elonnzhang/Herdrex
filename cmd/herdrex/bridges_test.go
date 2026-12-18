@@ -154,8 +154,8 @@ func (s *stubHost) info() hostInfo {
 	}
 	return hostInfo{name: name, title: "stub", defaultHost: name, backend: registry.BackendHerdr}
 }
-func (s *stubHost) addFlags(*pflag.FlagSet)         {}
-func (s *stubHost) testFlags(*pflag.FlagSet)        {}
+func (s *stubHost) addFlags(*pflag.FlagSet)          {}
+func (s *stubHost) testFlags(*pflag.FlagSet)         {}
 func (s *stubHost) check(*pflag.FlagSet, bool) error { return nil }
 func (s *stubHost) open(_ context.Context, _ *remote, _ *undoStack) (*opened, error) {
 	if s.openErr != nil {

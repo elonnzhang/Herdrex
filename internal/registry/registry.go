@@ -25,7 +25,7 @@ import (
 type Record struct {
 	PID         int       `json:"pid"`
 	Version     string    `json:"version"`
-	Exe         string    `json:"exe,omitempty"`         // binary path that started this bridge
+	Exe         string    `json:"exe,omitempty"` // binary path that started this bridge
 	StartedAt   time.Time `json:"started_at"`
 	URLs        []string  `json:"urls"`                  // where Rex reaches it, first the one to hand out
 	Backend     Backend   `json:"backend,omitempty"`     // "" / "herdr" for legacy Herdr, "hc" for herdr-core, "tmux" for tmux

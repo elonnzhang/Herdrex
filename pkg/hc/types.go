@@ -153,25 +153,25 @@ type Foreground struct {
 
 // Terminal is one terminal reported by terminal.list / terminal.get.
 type Terminal struct {
-	ID         string      `json:"id,omitempty"`
-	Address    string      `json:"address,omitempty"`
-	Host       string      `json:"host,omitempty"`
-	Name       string      `json:"name,omitempty"`
-	Argv       []string    `json:"argv,omitempty"`
-	Template   string      `json:"template,omitempty"`
-	CWD        string      `json:"cwd,omitempty"`
-	Parent     string      `json:"parent,omitempty"`
-	Labels     Labels      `json:"labels,omitempty"`
-	State      string      `json:"state,omitempty"` // "live" or "finished"
-	Status     StatusWord  `json:"status,omitempty"`
-	StatusMS   *int64      `json:"status_ms,omitempty"`
-	AgentSince *int64      `json:"agent_since,omitempty"`
-	Title      string      `json:"title,omitempty"`
-	Foreground *Foreground `json:"foreground,omitempty"`
-	PID        int         `json:"pid,omitempty"`
-	Cols       uint16      `json:"cols,omitempty"`
-	Rows       uint16      `json:"rows,omitempty"`
-	Keep       bool        `json:"keep,omitempty"`
+	ID         string       `json:"id,omitempty"`
+	Address    string       `json:"address,omitempty"`
+	Host       string       `json:"host,omitempty"`
+	Name       string       `json:"name,omitempty"`
+	Argv       []string     `json:"argv,omitempty"`
+	Template   string       `json:"template,omitempty"`
+	CWD        string       `json:"cwd,omitempty"`
+	Parent     string       `json:"parent,omitempty"`
+	Labels     Labels       `json:"labels,omitempty"`
+	State      string       `json:"state,omitempty"` // "live" or "finished"
+	Status     StatusWord   `json:"status,omitempty"`
+	StatusMS   *int64       `json:"status_ms,omitempty"`
+	AgentSince *int64       `json:"agent_since,omitempty"`
+	Title      string       `json:"title,omitempty"`
+	Foreground *Foreground  `json:"foreground,omitempty"`
+	PID        int          `json:"pid,omitempty"`
+	Cols       uint16       `json:"cols,omitempty"`
+	Rows       uint16       `json:"rows,omitempty"`
+	Keep       bool         `json:"keep,omitempty"`
 	ExitCode   *int         `json:"exit_code,omitempty"`
 	Signal     SignalString `json:"signal,omitempty"`
 	Reason     string       `json:"reason,omitempty"`

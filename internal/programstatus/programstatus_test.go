@@ -131,7 +131,7 @@ func TestReporterLifecycleAndDeduplication(t *testing.T) {
 		var buf bytes.Buffer
 		r := NewReporterForWriter(&buf, "herdrex tmux")
 		r.Report(StateWorking, "starting")
-		r.Finish(errors.New("ssh failed:\n\tpermission denied\r\n" + strings.Repeat("中", 1000)), false)
+		r.Finish(errors.New("ssh failed:\n\tpermission denied\r\n"+strings.Repeat("中", 1000)), false)
 
 		out := buf.String()
 		if !strings.Contains(out, "\x1b]7501;state=error:app=herdrex:title="+b64("herdrex tmux")+":msg=") {

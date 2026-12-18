@@ -158,21 +158,21 @@ func TestUpdateScriptRunsInstallShOfTheRelease(t *testing.T) {
 
 func TestResolveUpdatedBinary(t *testing.T) {
 	existing := map[string]bool{
-		"/opt/homebrew/bin/herdrex":       true,
-		"/usr/local/bin/herdrex":          true,
-		"/opt/tools/herdrex":              true,
-		"/Users/a/go/bin/herdrex":         true,
-		"/work/gp/bin/herdrex":            true,
-		"/home/a/.local/bin/herdrex":      true,
+		"/opt/homebrew/bin/herdrex":  true,
+		"/usr/local/bin/herdrex":     true,
+		"/opt/tools/herdrex":         true,
+		"/Users/a/go/bin/herdrex":    true,
+		"/work/gp/bin/herdrex":       true,
+		"/home/a/.local/bin/herdrex": true,
 	}
 	exists := func(p string) bool { return existing[p] }
 	look := func(string) (string, error) { return "/usr/local/bin/herdrex", nil }
 
 	for _, tc := range []struct {
-		name                             string
-		channel, exe, installDir         string
-		gobin, gopath, home              string
-		want                             string
+		name                     string
+		channel, exe, installDir string
+		gobin, gopath, home      string
+		want                     string
 	}{
 		{
 			name:    "brew cellar path resolves to prefix bin",
