@@ -14,7 +14,12 @@ import (
 	"time"
 )
 
-var errStreamClosed = errors.New("tmux: control connection closed")
+var (
+	errStreamClosed = errors.New("tmux: control connection closed")
+	// errNotSent is a command that never reached tmux, so it can run another
+	// way without running twice.
+	errNotSent = fmt.Errorf("%w before the command was sent", errStreamClosed)
+)
 
 // unescapeCapture decodes the lines of capture-pane -C: \ooo and \\.
 func unescapeCapture(s string) []byte {
@@ -244,12 +249,12 @@ func (s *sessionStream) send(line string, entries []*cmdEntry) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
-		return errStreamClosed
+		return errNotSent
+	}
+	if _, err := io.WriteString(s.stdin, line+"\n"); err != nil {
+		return errNotSent
 	}
 	s.pending = append(s.pending, entries...)
-	if _, err := io.WriteString(s.stdin, line+"\n"); err != nil {
-		return err
-	}
 	return nil
 }
 
@@ -440,7 +445,8 @@ func sendBytes(ctx context.Context, paneID string, data []byte, run func(context
 
 // WatchTopology calls onEvent whenever sessions, windows or layouts change,
 // until the server goes away or ctx ends. It fails at once when the server
-// has no session to attach to.
+// has no session to attach to. While it runs, the driver's commands go
+// through its control client rather than a tmux process each.
 func (d *CLIDriver) WatchTopology(ctx context.Context, sessionID string, onEvent func()) error {
 	s, err := openStream(ctx, d.Target, sessionID, "ignore-size,no-detach-on-destroy,no-output", func(line string) {
 		name, _, _ := strings.Cut(line, " ")
@@ -454,7 +460,11 @@ func (d *CLIDriver) WatchTopology(ctx context.Context, sessionID string, onEvent
 	if err != nil {
 		return err
 	}
-	defer s.Close()
+	d.ctl.Store(s)
+	defer func() {
+		d.ctl.CompareAndSwap(s, nil)
+		s.Close()
+	}()
 	select {
 	case <-s.done:
 		return nil

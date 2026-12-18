@@ -434,3 +434,107 @@ func TestOlder(t *testing.T) {
 		}
 	}
 }
+
+func TestRealTmuxCommandsThroughControl(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux is not installed")
+	}
+	t.Setenv("TMUX", "")
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	srv, err := StartIsolatedServer(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { srv.Stop(context.Background()) })
+	d, cli := NewCLIDriver(srv.Target), NewCLIDriver(srv.Target)
+	a, err := d.NewSession(ctx, SpawnParams{SessionName: "one", Argv: []string{"sh", "-c", "printf 'x  \\n'; exec sh"}, Width: 80, Height: 24})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wctx, stop := context.WithCancel(ctx)
+	watched := make(chan error, 1)
+	go func() { watched <- d.WatchTopology(wctx, a.SessionID, func() {}) }()
+	defer func() { stop(); <-watched }()
+	for d.ctl.Load() == nil {
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// Words a command line would split, expand or end at.
+	nameAfter := func(d *CLIDriver, name string) string {
+		t.Helper()
+		if err := d.RenameWindow(ctx, a.WindowID, name); err != nil {
+			t.Fatal(err)
+		}
+		snap, err := cli.Snapshot(ctx)
+		if err != nil || len(snap.Windows) != 1 {
+			t.Fatalf("snapshot %+v, %v", snap, err)
+		}
+		return snap.Windows[0].Name
+	}
+	name := `it's; #{pane_id} $HOME ~ "q" \ {x}`
+	if g, w := nameAfter(d, name), nameAfter(cli, name); g != w {
+		t.Fatalf("%q names the window %q through control, %q with a tmux process", name, g, w)
+	}
+	if err := d.SetOption(ctx, "window", a.WindowID, "@hx_test", "two\nlines"); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := cli.WindowOption(ctx, a.WindowID, "@hx_test"); err != nil || !strings.HasPrefix(v, "two") || !strings.HasSuffix(v, "lines") {
+		t.Fatalf("option of two lines = %q, %v", v, err)
+	}
+	if _, err := d.SplitWindow(ctx, SpawnParams{TargetPane: a.PaneID, Horizontal: true, Percent: 30, Argv: []string{"sh"}}); err != nil {
+		t.Fatal(err)
+	}
+	for started := false; !started; time.Sleep(20 * time.Millisecond) { // until no pane is a tmux about to exec
+		s, err := cli.Snapshot(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		started = !slices.ContainsFunc(s.Panes, func(p Pane) bool { return p.CurrentCommand == "tmux" })
+	}
+	// A control client gets the classic layout, a tmux process the JSON of
+	// tmux 3.8: the two must give the same tree.
+	var tree func(c *LayoutCell) string
+	tree = func(c *LayoutCell) string {
+		if c.IsLeaf() {
+			return fmt.Sprintf("%s:%dx%d", c.PaneID, c.Width, c.Height)
+		}
+		return fmt.Sprintf("%s(%s %s)", c.Direction, tree(c.Before), tree(c.After))
+	}
+	snap := func(d *CLIDriver) Snapshot {
+		t.Helper()
+		s, err := d.Snapshot(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, w := range s.Windows {
+			l, err := ParseLayout(w.Layout)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.Windows[i].Layout = tree(l)
+		}
+		return s
+	}
+	if got, want := snap(d), snap(cli); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("snapshot through control:\n%+v\nwith a tmux process:\n%+v", got, want)
+	}
+	for _, keep := range []bool{false, true} {
+		g, err := d.FormatPane(ctx, a.PaneID, true, keep, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w, _ := cli.FormatPane(ctx, a.PaneID, true, keep, 10); g != w || !strings.Contains(g, "x") {
+			t.Fatalf("capture through control %q, with a tmux process %q", g, w)
+		}
+	}
+	if err := d.SelectWindow(ctx, a.SessionID, "@999"); !IsNotFound(err) || !strings.HasPrefix(err.Error(), "tmux select-window: ") {
+		t.Fatalf("select a missing window: %v", err)
+	}
+	if err := d.KillSession(ctx, a.SessionID); err != nil {
+		t.Fatalf("kill the control client's last session: %v", err)
+	}
+	if _, err := d.Snapshot(ctx); err != nil {
+		t.Fatalf("snapshot once the control client is gone: %v", err)
+	}
+}

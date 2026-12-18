@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -22,15 +23,26 @@ const (
 	defaultHeight = 48
 )
 
-// CLIDriver drives tmux by running its command line.
+// CLIDriver drives tmux by running its command line, or through the control
+// client of WatchTopology while one is attached: a tmux process costs tens
+// of milliseconds to start, more over SSH, and a control client's command
+// well under one.
 type CLIDriver struct {
 	Target Target
+
+	ctl atomic.Pointer[sessionStream]
 }
 
 // NewCLIDriver returns a driver for the server at t.
 func NewCLIDriver(t Target) *CLIDriver { return &CLIDriver{Target: t} }
 
 func (d *CLIDriver) run(ctx context.Context, args ...string) (string, error) {
+	if s := d.ctl.Load(); s != nil && viaControl(args) {
+		out, err := runControl(ctx, s, args)
+		if !errors.Is(err, errNotSent) {
+			return out, err
+		}
+	}
 	cmd := d.Target.command(ctx, args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -38,20 +50,55 @@ func (d *CLIDriver) run(ctx context.Context, args ...string) (string, error) {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		name := ""
-		for _, a := range args {
-			if !strings.HasPrefix(a, "-") {
-				name = a
-				break
-			}
-		}
 		msg := strings.TrimSpace(stderr.String())
 		if msg == "" {
 			msg = err.Error()
 		}
-		return "", fmt.Errorf("tmux %s: %s", name, msg)
+		return "", fmt.Errorf("tmux %s: %s", commandName(args), msg)
 	}
 	return stdout.String(), nil
+}
+
+func commandName(args []string) string {
+	for _, a := range args {
+		if !strings.HasPrefix(a, "-") {
+			return a
+		}
+	}
+	return ""
+}
+
+// viaControl says whether a command can run through a control client. A
+// control client reads a command a line, and one that kills a session may
+// take the client's own with it before tmux answers.
+func viaControl(args []string) bool {
+	if strings.HasPrefix(commandName(args), "kill-") {
+		return false
+	}
+	return !slices.ContainsFunc(args, func(a string) bool { return strings.ContainsAny(a, "\r\n") })
+}
+
+// runControl runs a command through the control client and returns what
+// the tmux command line would have printed.
+func runControl(ctx context.Context, s *sessionStream, args []string) (string, error) {
+	if len(args) > 0 && args[0] == "-N" { // runNoStart's, for a server that runs anyway
+		args = args[1:]
+	}
+	words := make([]string, len(args))
+	for i, a := range args {
+		words[i] = tq(a)
+	}
+	lines, err := s.exec(ctx, strings.Join(words, " "))
+	if err != nil {
+		if errors.Is(err, errStreamClosed) || ctx.Err() != nil {
+			return "", err
+		}
+		return "", fmt.Errorf("tmux %s: %s", commandName(args), err)
+	}
+	if len(lines) == 0 {
+		return "", nil
+	}
+	return strings.Join(lines, "\n") + "\n", nil
 }
 
 // runNoStart is run that never starts a server.

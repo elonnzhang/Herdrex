@@ -182,6 +182,7 @@ Go 没有虚方法，`Common` 里调用 `c.SessionView(...)` 只会调到自己�
 - **快照和 revision。** `Refresh` 读一次复用器的完整拓扑，算出每个会话视图的签名；签名变了，revision 前进，发 `session_view_changed`，有增删时发会话创建、销毁事件。`Watch` 订阅复用器的变化通知并触发 Refresh，`Poll` 定时 Refresh 兜底。后端自己发起的修改调用之后 `settle`：刷新一次，如果视图没变就主动把 revision 往前推，保证调用结果里的 revision 一定新于调用前。
 - **ID。** Rex 的 id 和复用器原生 id 双向映射，按 host 区分。
 - **数据流。** `DataSource` 为每个 block 返回一个服务函数：先发当前屏幕，再持续转发输出，并把客户端发来的输入写回复用器。同一个 block 的多个 Rex 数据流共用一条到复用器的连接（hub），由 hub 分发。连接的粒度取决于复用器：Herdr 每个 pane 一条直连终端连接；tmux 每个 session 一个 control client，因为 `%output` 只发给所属 session 的客户端。tmux pane 的尺寸也从这条连接取：`%layout-change` 和 `%output` 在同一个有序的流里，数据流照这个顺序发 resize，程序按新尺寸画的内容总是落进同样大小的终端。
+- **tmux 命令。** 每起一个 `tmux` 进程要几十毫秒，走 SSH 更久。`WatchTopology` 运行期间，`CLIDriver` 的命令改由它的 control client 执行，结果从 `%begin`/`%end` 取；`kill-*` 可能关掉这个 client 所在的最后一个 session，含换行的参数在 control mode 里放不进一行，这两类仍起进程，命令没写进去连接就断了时也退回起进程。
 - **tmux 的窗口尺寸。** herdrex 的 control client 带 `ignore-size`，只要有原生客户端 attach 在同一个窗口上，tmux 就忽略它的尺寸。`internal/backend/tmux/clients.go` 因此自己决定尺寸：`watchClients` 每 250ms 用 `list-clients` 读原生客户端的终端有没有焦点（`client_flags` 里的 `focused`，需要 tmux 3.3 及以上、开着 `focus-events`）和它最近一次按键或获得焦点的时间（`client_activity`，精确到秒），Rex 的输入和新尺寸记为 Rex 的使用时间。原生客户端的终端有焦点、5 分钟内用过、而且用得不比 Rex 早时，窗口归原生客户端：恢复窗口原来的 `window-size`，交还给 tmux 自己的规则；否则用 `resize-window` 把窗口固定到 Rex 要的尺寸，先记下原来的 `window-size`。所以切到 Rex.app 时原生终端失去焦点，窗口很快换成 Rex 的尺寸，切回去又换回来，两边都不用按键。终端不报告焦点时，它的客户端一直算有焦点，规则退回到"最后使用的一端"。最后一个原生客户端离开后，窗口回到 Rex 的尺寸；后端退出时恢复所有被改过的 `window-size`。Rex 对同一窗口的每个 block 分别发 resize，逐个生效会让三个 pane 的窗口连缩三次、其中两次是没人要的尺寸，所以 `ApplyBlockSize` 只记下尺寸，等这个窗口 20ms 内不再有新请求（最多等 60ms）再按所有 block 的最新尺寸改一次；`terminal.size` 会先把待改的尺寸生效。`size_changed` 由刷新时看到的 pane 实际尺寸发出，所以和数据流里的尺寸始终一致。
 
 ## 7. 一次调用的完整路径
@@ -243,7 +244,7 @@ SchemaSHA256   = "..."
 - `remoteTarget` 读 `--remote` 和 `--ssh-option`：`parseRemote` 按 Rex 的 ssh 地址规则解析 URL，端口变成 `ssh -p`，每个 `--ssh-option` 变成 `ssh -o`；URL 的路径写进 `hostInfo.socketFlag` 指的那个参数（`--herdr-socket`、`--tmux-socket`、`--hc-socket`），默认 `--port` 加 `sshPortOffset`。之后 `check(f, remote)` 检查各后端在远端不能用的参数。
 - 带 `--remote` 时，`serveHost` 先 `openRemote` 建立共享的 SSH ControlMaster 连接（`remote`），再把它交给 `open`。`ssh -G HOST` 报出用户自己的 `controlpath` 时共用那条 master，退出时不 `-O exit`；否则用 `/tmp/herdrex-ssh-*` 下私有的 ControlPath：
   - Herdr 把远端的两个 socket 转发到本机（`herdr_remote.go`）。
-  - tmux 经 `tmux.Target.Via` 把每条 tmux 命令跑在 SSH 上；先 `tmux.CheckVersion`，要求 3.2 及以上（顶层 `-N`、`attach-session -f`）。
+  - tmux 经 `tmux.Target.Via` 把 tmux 命令和 control client 都跑在 SSH 上；先 `tmux.CheckVersion`，要求 3.2 及以上（顶层 `-N`、`attach-session -f`）。
   - hc 经 `hc.ExecDialer` 在远端跑 `hc connect`，默认目录用远端 home（`SetHome`）；`terminal.run` 因 cwd 不存在报 `spawn_failed` 时去掉 cwd 重试。
   - 三者都把 `Files` 设为 `remote.files()`，上传和下载落在远端；`Hostname` 设为远端 `uname -n`，pwd 的 `file://` URL 用它。
 - 默认端口来自 `hostInfo.port`（herdr 7388、hc 7389、tmux 7390），带 `--remote` 时加 `sshPortOffset`（10000）。没给 `--port`、`--listen` 时 `options.autoPort` 为真，`candidatePorts` 在默认端口之后接上 7395–7400（带 `--remote` 时为 17395–17400），`listen` 用 `util.ListenPorts` 取第一个空闲的。
