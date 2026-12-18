@@ -128,9 +128,11 @@ type SpawnResult struct {
 // gives the output of that session's panes and runs commands on the way.
 type SessionStreamConn interface {
 	// SubscribeAndCapture captures the pane and, from that instant on, calls
-	// onOutput with every byte the pane writes. The returned func ends the
-	// subscription.
-	SubscribeAndCapture(ctx context.Context, paneID string, onOutput func([]byte)) (PaneCapture, func(), error)
+	// onOutput with every byte the pane writes, and onResize, unless nil,
+	// with each size tmux gives it. They come in the order tmux reports
+	// them, so output written at a new size follows that size. The returned
+	// func ends the subscription.
+	SubscribeAndCapture(ctx context.Context, paneID string, onOutput func([]byte), onResize func(cols, rows int)) (PaneCapture, func(), error)
 	SendBytes(ctx context.Context, paneID string, data []byte) error
 	ResizeWindow(ctx context.Context, windowID string, cols, rows uint16) error
 	Done() <-chan struct{}

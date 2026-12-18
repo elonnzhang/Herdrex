@@ -332,11 +332,7 @@ func (b *Backend) emitBlockDiffs(prev, cur *World) {
 		if op.Width != cp.Width || op.Height != cp.Height {
 			size := b.cellSize(block)
 			size.Cols, size.Rows = uint16(cp.Width), uint16(cp.Height)
-			// A size Common applied is announced by Common.
-			if !b.takeQuiet(addr) {
-				b.sizeChanged(sid, block, size, b.Owner(block))
-			}
-			b.notifyPane(addr, notice{kind: noticeResize, size: size})
+			b.sizeChanged(sid, block, size, b.Owner(block))
 		}
 	}
 }
@@ -375,7 +371,6 @@ func (b *Backend) forgetClosed(prev, cur *World, destroyed []string) {
 		delete(b.procs, block)
 		delete(b.themes, block)
 		delete(b.sizes, block)
-		delete(b.quiet, addr)
 		delete(b.statuses, addr)
 	}
 	for _, sk := range destroyed {

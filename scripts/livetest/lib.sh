@@ -14,6 +14,7 @@ mkdir -p "$WORK/state" "$WORK/rexhome" "$WORK/logs"
 export XDG_STATE_HOME="$WORK/state" SHELL=/bin/sh
 HERDREX="$WORK/herdrex"
 PROBE="$WORK/liveprobe"
+TUIPROBE="$WORK/tuiprobe"
 
 REX_APP_CLI="$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
 REX=${REX:-$(command -v rex || echo "$REX_APP_CLI")}
@@ -24,7 +25,7 @@ CTR_SSH="-p $CTR_PORT -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/nul
 CTR_REMOTE="--remote ssh://hx@127.0.0.1:$CTR_PORT --ssh-option StrictHostKeyChecking=no --ssh-option UserKnownHostsFile=/dev/null --ssh-option LogLevel=ERROR"
 
 build() {
-	(cd "$ROOT" && go build -o "$HERDREX" ./cmd/herdrex && go build -o "$PROBE" ./tools/liveprobe)
+	(cd "$ROOT" && go build -o "$HERDREX" ./cmd/herdrex && go build -o "$PROBE" ./tools/liveprobe && go build -o "$TUIPROBE" ./tools/tuiprobe)
 }
 
 # rexcli PORT ARGS...: the rex CLI against the bridge on PORT alone.

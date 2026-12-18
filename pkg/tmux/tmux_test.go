@@ -3,6 +3,7 @@ package tmux
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -183,15 +184,20 @@ func TestFakeServer(t *testing.T) {
 	}
 	var got bytes.Buffer
 	var mu sync.Mutex
-	_, cancel, err := st.SubscribeAndCapture(ctx, a.PaneID, func(b []byte) { mu.Lock(); got.Write(b); mu.Unlock() })
+	_, cancel, err := st.SubscribeAndCapture(ctx, a.PaneID,
+		func(b []byte) { mu.Lock(); got.Write(b); mu.Unlock() },
+		func(cols, rows int) { mu.Lock(); fmt.Fprintf(&got, "<%dx%d>", cols, rows); mu.Unlock() })
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.WriteOutput(a.PaneID, []byte("hello"))
+	f.ResizeWindow(ctx, a.WindowID, 100, 30)
+	f.WriteOutput(a.PaneID, []byte("big"))
 	cancel()
 	f.WriteOutput(a.PaneID, []byte("ignored"))
+	f.ResizeWindow(ctx, a.WindowID, 90, 30)
 	mu.Lock()
-	if got.String() != "hello" {
+	if got.String() != "hello<100x15>big" { // a is above the joined pane
 		t.Fatalf("stream got %q", got.String())
 	}
 	mu.Unlock()
@@ -284,7 +290,9 @@ func TestRealTmux(t *testing.T) {
 	defer st.Close()
 	var mu sync.Mutex
 	var live bytes.Buffer
-	capt, stop, err := st.SubscribeAndCapture(ctx, a.PaneID, func(b []byte) { mu.Lock(); live.Write(b); mu.Unlock() })
+	capt, stop, err := st.SubscribeAndCapture(ctx, a.PaneID,
+		func(b []byte) { mu.Lock(); live.Write(b); mu.Unlock() },
+		func(cols, rows int) { mu.Lock(); fmt.Fprintf(&live, "<size %dx%d>", cols, rows); mu.Unlock() })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -310,6 +318,10 @@ func TestRealTmux(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor("typed output", func() bool { return strings.Contains(live.String(), "中文_42") })
+	if err := st.SendBytes(ctx, a.PaneID, []byte("trap 'echo wi''nched' WINCH; echo tr''apped\r")); err != nil {
+		t.Fatal(err)
+	}
+	waitFor("the trap", func() bool { return strings.Contains(live.String(), "trapped") })
 	if err := st.ResizeWindow(ctx, a.WindowID, 100, 30); err != nil {
 		t.Fatal(err)
 	}
@@ -317,6 +329,14 @@ func TestRealTmux(t *testing.T) {
 		s, err := d.Snapshot(ctx)
 		return err == nil && len(s.Windows) == 1 && s.Windows[0].Width == 100 && s.Windows[0].Height == 30
 	})
+	// The pane's new size comes before what its program writes at it.
+	waitFor("output after the resize", func() bool { return strings.Contains(live.String(), "winched") })
+	mu.Lock()
+	sized, winched := strings.Index(live.String(), "<size "), strings.Index(live.String(), "winched")
+	mu.Unlock()
+	if sized < 0 || sized > winched {
+		t.Fatalf("the size came after the output written at it: %q", live.String())
+	}
 
 	// Formatting and clearing.
 	if text, err := d.FormatPane(ctx, a.PaneID, false, false, 100); err != nil || !strings.Contains(text, "42") {

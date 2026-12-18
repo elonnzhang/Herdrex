@@ -57,7 +57,7 @@ func (b *Backend) streamTerminal(ctx context.Context, block, addr string, st *se
 		return
 	}
 	defer b.detachMonitor(mon, v)
-	capt, cancel, err := h.conn.SubscribeAndCapture(ctx, addr, v.push)
+	capt, cancel, err := h.conn.SubscribeAndCapture(ctx, addr, v.push, v.resized)
 	if err != nil {
 		log.Printf("tmux capture %s: %v", addr, err)
 		b.closeStreamForErr(st, err)
@@ -65,10 +65,10 @@ func (b *Backend) streamTerminal(ctx context.Context, block, addr string, st *se
 	}
 	defer cancel()
 
-	cell := b.cellSize(block)
 	var curCols, curRows int
 	sendSize := func(cols, rows int) error {
 		curCols, curRows = cols, rows
+		cell := b.cellSize(block)
 		return st.Send(ctx, termstream.Resize(st.Nonce, cols, rows, int(cell.CellWidthPx), int(cell.CellHeightPx), b.Owner(block)))
 	}
 	if err := sendSize(capt.Width, capt.Height); err != nil {
@@ -93,19 +93,21 @@ func (b *Backend) streamTerminal(ctx context.Context, block, addr string, st *se
 		case <-v.over:
 			st.Close(rex.CloseReconnectRequired, "data reconnect required")
 			return
-		case data := <-v.out:
-			// Output that came with the notices that follow it keeps its order.
-			if st.Send(ctx, data) != nil {
-				return
+		case c := <-v.out:
+			// A size comes in order with the output, so what the program
+			// draws at a new size reaches a terminal of that size.
+			switch {
+			case c.data != nil:
+				if st.Send(ctx, c.data) != nil {
+					return
+				}
+			case c.cols != curCols || c.rows != curRows:
+				if sendSize(c.cols, c.rows) != nil {
+					return
+				}
 			}
 		case n := <-v.notices:
 			switch n.kind {
-			case noticeResize:
-				if int(n.size.Cols) != curCols || int(n.size.Rows) != curRows {
-					if sendSize(int(n.size.Cols), int(n.size.Rows)) != nil {
-						return
-					}
-				}
 			case noticeTheme:
 				if st.Send(ctx, termstream.Theme(st.Nonce, n.theme)) != nil {
 					return

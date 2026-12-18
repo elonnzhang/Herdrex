@@ -3,7 +3,8 @@
 # throwaway servers only. With no argument it runs local and container.
 #
 #   local      tmux, Herdr and hc started with --new on this machine:
-#              liveprobe, then the rex CLI.
+#              liveprobe, then the rex CLI; then, for tmux and Herdr, btop
+#              in three panes (tui.sh).
 #   container  the same through `herdrex BACKEND --remote` to the container that
 #              container.sh runs (start it first).
 #   gui        Rex.app through LCU against the container's three backends,
@@ -32,6 +33,8 @@ for part in "$@"; do
 		run "$D/rex_cli.sh" tmux 7391 tmux --new
 		run "$D/rex_cli.sh" herdr 7392 --new
 		run "$D/rex_cli.sh" hc 7393 hc --new
+		run "$D/tui.sh" tmux 7391 tmux --new
+		run "$D/tui.sh" herdr 7392 --new
 		;;
 	container)
 		"$D/container.sh" status >/dev/null || { echo "container not running: scripts/livetest/container.sh up" >&2; exit 1; }

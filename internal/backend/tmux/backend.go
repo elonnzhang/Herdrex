@@ -62,15 +62,16 @@ type Backend struct {
 	themes        map[string]map[string]any
 	procs         map[string]procState
 	statuses      map[string]statusState
-	sizes         map[string]backend.Size // block id -> size Common last applied
-	quiet         map[string]time.Time    // pane id -> size change that Common announces
-	rexWant       map[string][2]int       // tmux window id -> the size Rex wants for it
-	rexUsed       map[string]time.Time    // tmux window id -> when Rex last used it
-	natives       map[string]time.Time    // tmux window id -> last key in a native client on it, while one is
-	holds         map[string]sizeHold     // tmux window id -> Rex holds it at its size over native clients
+	sizes         map[string]backend.Size   // block id -> size Common last applied
+	pending       map[string]*pendingResize // tmux window id -> a size it is about to get
+	rexWant       map[string][2]int         // tmux window id -> the size Rex wants for it
+	rexUsed       map[string]time.Time      // tmux window id -> when Rex last used it
+	natives       map[string]time.Time      // tmux window id -> last key in a native client on it, while one is
+	holds         map[string]sizeHold       // tmux window id -> Rex holds it at its size over native clients
 	nextRev       int64
 
-	arbMu sync.Mutex // one arbitrate at a time; taken before mu
+	resizeMu sync.Mutex // one window resize for Rex at a time; taken before arbMu
+	arbMu    sync.Mutex // one arbitrate at a time; taken before mu
 
 	hubMu     sync.Mutex // taken before mu when both are needed
 	hubClosed bool
@@ -108,7 +109,7 @@ func New(d tmuxctl.Driver, serverID string) *Backend {
 		procs:         map[string]procState{},
 		statuses:      map[string]statusState{},
 		sizes:         map[string]backend.Size{},
-		quiet:         map[string]time.Time{},
+		pending:       map[string]*pendingResize{},
 		rexWant:       map[string][2]int{},
 		rexUsed:       map[string]time.Time{},
 		natives:       map[string]time.Time{},
@@ -133,6 +134,10 @@ func (b *Backend) BlockFiles(context.Context, backend.BlockTarget) (backend.File
 func (b *Backend) Close() {
 	b.mu.Lock()
 	b.closed = true
+	for _, p := range b.pending {
+		p.timer.Stop()
+	}
+	clear(b.pending)
 	b.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	b.releaseHolds(ctx)
@@ -647,6 +652,11 @@ func (b *Backend) BlockSize(ctx context.Context, t backend.BlockTarget) (backend
 	if err != nil {
 		return backend.Size{}, err
 	}
+	if blk := w.ByAddr[addr]; blk != nil {
+		if changed, _ := b.flushResize(ctx, blk.TmuxWindow); changed {
+			w = b.snapshot()
+		}
+	}
 	s := b.cellSize(t.BlockID)
 	s.Cols, s.Rows = defaultCols, defaultRows
 	if blk := w.ByAddr[addr]; blk != nil && blk.Pane.Width > 0 && blk.Pane.Height > 0 {
@@ -655,10 +665,27 @@ func (b *Backend) BlockSize(ctx context.Context, t backend.BlockTarget) (backend
 	return s, nil
 }
 
+// Rex asks for the size of each block of a window on its own. Were each
+// applied at once, a window of three panes would be resized three times,
+// twice to sizes no block asked for, and its programs would redraw at each.
+// So a window that needs a new size gets it once its blocks have stopped
+// asking for resizeSettle, or resizeMax after the first asked.
+const (
+	resizeSettle = 20 * time.Millisecond
+	resizeMax    = 60 * time.Millisecond
+)
+
+type pendingResize struct {
+	addr  string // a pane of the window
+	first time.Time
+	timer *time.Timer
+}
+
 // ApplyBlockSize gives the pane's tmux window the size at which the panes
 // have the sizes that Common was last asked to apply, with a cell for every
 // separator. Floating panes have a window of their own and take the size as
-// it is.
+// it is. A window that must change size gets it a moment later, with its
+// other blocks' sizes; the change is then announced as tmux makes it.
 func (b *Backend) ApplyBlockSize(ctx context.Context, t backend.BlockTarget, s backend.Size) (bool, error) {
 	if s.Cols < 1 || s.Rows < 1 {
 		return false, badRequest("a size needs columns and rows")
@@ -667,8 +694,7 @@ func (b *Backend) ApplyBlockSize(ctx context.Context, t backend.BlockTarget, s b
 	if err != nil {
 		return false, err
 	}
-	blk, win := w.ByAddr[addr], w.ByWin[w.WinOf[addr]]
-	if blk == nil || win == nil {
+	if w.ByAddr[addr] == nil || w.ByWin[w.WinOf[addr]] == nil {
 		return false, rex.NewError(rex.CodeNotFound, "block not found", 404)
 	}
 	b.mu.Lock()
@@ -676,91 +702,142 @@ func (b *Backend) ApplyBlockSize(ctx context.Context, t backend.BlockTarget, s b
 	b.sizes[t.BlockID] = s
 	b.mu.Unlock()
 	cellsChanged := !had || prev.CellWidthPx != s.CellWidthPx || prev.CellHeightPx != s.CellHeightPx
+	if ws, ok := b.rexSizeFor(w, addr); ok && (ws.cols != ws.curCols || ws.rows != ws.curRows) {
+		b.queueResize(ws.target, addr)
+		return false, nil
+	}
+	_, err = b.resizeFor(ctx, addr)
+	return cellsChanged, err
+}
 
-	var cols, rows, curCols, curRows int
-	var target string
+// A rexSize is the size the tmux window of a pane needs for Rex.
+type rexSize struct {
+	target           string // the tmux window
+	cols, rows       int
+	curCols, curRows int
+}
+
+// rexSizeFor works out the size the pane's tmux window needs for the
+// sizes its blocks last asked for.
+func (b *Backend) rexSizeFor(w *World, addr string) (rexSize, bool) {
+	if w == nil {
+		return rexSize{}, false
+	}
+	blk, win := w.ByAddr[addr], w.ByWin[w.WinOf[addr]]
+	if blk == nil || win == nil {
+		return rexSize{}, false
+	}
+	var ws rexSize
+	b.mu.Lock()
 	if blk.Float {
-		cols, rows, target = int(s.Cols), int(s.Rows), blk.TmuxWindow
-		curCols, curRows = blk.Pane.Width, blk.Pane.Height
+		s, ok := b.sizes[b.IDs.Rex("block", addr)]
+		b.mu.Unlock()
+		if !ok {
+			return rexSize{}, false
+		}
+		ws = rexSize{blk.TmuxWindow, int(s.Cols), int(s.Rows), blk.Pane.Width, blk.Pane.Height}
 	} else {
 		desired := map[string]backend.Size{}
-		b.mu.Lock()
 		for _, tb := range win.tiledBlocks() {
 			if d, ok := b.sizes[b.IDs.Rex("block", tb.Addr)]; ok {
 				desired[tb.Addr] = d
 			}
 		}
 		b.mu.Unlock()
-		var ok bool
-		if cols, rows, ok = targetWindowSize(win.Layout, desired); !ok {
-			return cellsChanged, nil
+		cols, rows, ok := targetWindowSize(win.Layout, desired)
+		if !ok {
+			return rexSize{}, false
 		}
-		target = win.TmuxID
-		curCols, curRows = win.Tmux.Width, win.Tmux.Height
+		ws = rexSize{win.TmuxID, cols, rows, win.Tmux.Width, win.Tmux.Height}
 	}
-	if cols < 1 || rows < 1 || cols > 65535 || rows > 65535 {
-		return cellsChanged, nil
+	if ws.cols < 1 || ws.rows < 1 || ws.cols > 65535 || ws.rows > 65535 {
+		return rexSize{}, false
+	}
+	return ws, true
+}
+
+// queueResize gives the tmux window its size for Rex soon, with the sizes
+// its blocks have asked for by then.
+func (b *Backend) queueResize(target, addr string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if p := b.pending[target]; p != nil {
+		p.addr = addr
+		p.timer.Reset(max(min(resizeSettle, resizeMax-time.Since(p.first)), 0))
+		return
+	}
+	p := &pendingResize{addr: addr, first: time.Now()}
+	p.timer = time.AfterFunc(resizeSettle, func() {
+		b.mu.Lock()
+		mine := b.pending[target] == p
+		if mine {
+			delete(b.pending, target)
+		}
+		b.mu.Unlock()
+		if mine {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if _, err := b.resizeFor(ctx, p.addr); err != nil {
+				log.Printf("tmux resize %s: %v", target, err)
+			}
+		}
+	})
+	b.pending[target] = p
+}
+
+// flushResize gives the tmux window now the size it is about to get, and
+// reports whether it changed.
+func (b *Backend) flushResize(ctx context.Context, target string) (bool, error) {
+	b.mu.Lock()
+	p := b.pending[target]
+	if p != nil {
+		p.timer.Stop()
+		delete(b.pending, target)
+	}
+	b.mu.Unlock()
+	if p == nil {
+		return false, nil
+	}
+	return b.resizeFor(ctx, p.addr)
+}
+
+// resizeFor gives the pane's tmux window the size its blocks asked for, and
+// reports whether it changed. With a native client on the window, the side
+// used last decides.
+func (b *Backend) resizeFor(ctx context.Context, addr string) (bool, error) {
+	b.resizeMu.Lock()
+	defer b.resizeMu.Unlock()
+	w := b.snapshot()
+	ws, ok := b.rexSizeFor(w, addr)
+	if !ok {
+		return false, nil
 	}
 	b.mu.Lock()
-	prevWant, hadWant := b.rexWant[target]
-	b.rexWant[target] = [2]int{cols, rows}
-	_, shared := b.natives[target]
-	b.mu.Unlock()
-	if !hadWant || prevWant != [2]int{cols, rows} {
+	prevWant, hadWant := b.rexWant[ws.target]
+	b.rexWant[ws.target] = [2]int{ws.cols, ws.rows}
+	if !hadWant || prevWant != [2]int{ws.cols, ws.rows} {
 		// Only a new size counts as using the window: Rex asks again for
 		// the size it wants after a native client takes the window.
-		b.mu.Lock()
-		b.rexUsed[target] = time.Now()
-		b.mu.Unlock()
+		b.rexUsed[ws.target] = time.Now()
 	}
-	if cols == curCols && rows == curRows {
-		return cellsChanged, nil
-	}
-	b.mu.Lock()
-	b.quiet[addr] = time.Now().Add(3 * time.Second)
+	_, shared := b.natives[ws.target]
 	b.mu.Unlock()
+	if ws.cols == ws.curCols && ws.rows == ws.curRows {
+		return false, nil
+	}
 	switch {
 	case shared:
-		b.arbitrate(ctx, target)
-	case !b.resizeHubWindow(ctx, w.SessOf[addr], target, cols, rows):
-		if err := b.D.ResizeWindow(ctx, target, uint16(cols), uint16(rows)); err != nil {
-			b.takeQuiet(addr)
+		b.arbitrate(ctx, ws.target)
+	case !b.resizeHubWindow(ctx, w.SessOf[addr], ws.target, ws.cols, ws.rows):
+		if err := b.D.ResizeWindow(ctx, ws.target, uint16(ws.cols), uint16(ws.rows)); err != nil {
 			return false, tmuxError(err)
 		}
 	}
 	if err := b.Refresh(ctx); err != nil {
-		b.takeQuiet(addr)
 		return false, nil
 	}
-	b.takeQuiet(addr)
-	// Report only a size tmux took: a native client may keep its own, and
-	// Rex must then hear the pane's real size, not the one it asked for.
-	return b.paneSizeIs(addr, blk.Float, w.WinOf[addr], cols, rows), nil
-}
-
-// paneSizeIs reports whether, in the latest snapshot, a floating pane has
-// cols x rows, or the window of a tiled one does.
-func (b *Backend) paneSizeIs(addr string, float bool, winKey string, cols, rows int) bool {
-	w := b.snapshot()
-	if w == nil {
-		return false
-	}
-	if float {
-		blk := w.ByAddr[addr]
-		return blk != nil && blk.Pane.Width == cols && blk.Pane.Height == rows
-	}
-	win := w.ByWin[winKey]
-	return win != nil && win.Tmux.Width == cols && win.Tmux.Height == rows
-}
-
-// takeQuiet reports whether a size change of the pane is one that Common
-// announces itself, and forgets the mark.
-func (b *Backend) takeQuiet(addr string) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	until, ok := b.quiet[addr]
-	delete(b.quiet, addr)
-	return ok && time.Now().Before(until)
+	now, ok := b.rexSizeFor(b.snapshot(), addr)
+	return ok && (now.curCols != ws.curCols || now.curRows != ws.curRows), nil
 }
 
 // OwnersChanged gives the session a new revision when a block's owner

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http/httptest"
 	"os/exec"
 	"strings"
@@ -187,6 +188,32 @@ func readUntil(t *testing.T, s *client.Stream, want string) (out string, msgs []
 		}
 	}
 	return buf.String(), msgs
+}
+
+// transcript reads a terminal stream until its output ends with want, and
+// returns the output with each size message as <resize COLSxROWS>.
+func transcript(t *testing.T, s *client.Stream, want string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	var buf strings.Builder
+	for !strings.HasSuffix(buf.String(), want) {
+		parts, err := s.Read(ctx)
+		if err != nil {
+			t.Fatalf("reading the stream for %q: %v (got %q)", want, err, buf.String())
+		}
+		for _, p := range parts {
+			switch p.Type {
+			case "":
+				buf.Write(p.Output)
+			case "resize":
+				var m struct{ Cols, Rows int }
+				json.Unmarshal(p.Message, &m)
+				fmt.Fprintf(&buf, "<resize %dx%d>", m.Cols, m.Rows)
+			}
+		}
+	}
+	return buf.String()
 }
 
 // streamReady reads a terminal stream up to its size message, which the
@@ -375,9 +402,19 @@ func TestFakeTmux(t *testing.T) {
 	if v = f.view(t, sid); val(v.Windows[0].Layers[0].Blocks[0].Owner) != att.ClientID {
 		t.Errorf("view does not show the owner: %+v", v.Windows[0].Layers[0].Blocks[0])
 	}
+	fake.WriteOutput(main.PaneID, []byte("small"))
 	f.must(t, "com.superlogical.terminal.resize", map[string]any{"session_id": sid, "block_id": bid, "columns": 101, "rows": 31}, nil)
-	if c, r := fake.WindowSize(main.WindowID); c != 101 || r != 31 {
-		t.Errorf("window size = %dx%d; want 101x31", c, r)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if c, r := fake.WindowSize(main.WindowID); c == 101 && r == 31 {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatalf("window size = %dx%d; want 101x31", c, r)
+		}
+	}
+	fake.WriteOutput(main.PaneID, []byte("big"))
+	// The stream's size changes between the output written before and after.
+	if got := transcript(t, stream, "big"); !strings.HasSuffix(got, `small<resize 101x31>big`) {
+		t.Errorf("stream = %q", got)
 	}
 	f.ev.wait(t, "block_event/size_changed", `"columns":101`)
 	if n := f.ev.count("block_event/size_changed", `"columns":101`); n != 1 {

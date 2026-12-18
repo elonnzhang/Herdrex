@@ -55,6 +55,7 @@ type cmdEntry struct {
 
 type subscriber struct {
 	onOutput func([]byte)
+	onResize func(cols, rows int)
 	active   atomic.Bool
 }
 
@@ -134,7 +135,12 @@ func (s *sessionStream) readLoop(r *bufio.Reader) {
 			default:
 				if id, data, ok := ParseOutputNotification(line); ok {
 					s.dispatch(id, data)
-				} else if s.events != nil && strings.HasPrefix(line, "%") {
+					break
+				}
+				if strings.HasPrefix(line, "%layout-change ") {
+					s.layoutChanged(line)
+				}
+				if s.events != nil && strings.HasPrefix(line, "%") {
 					s.events(line)
 				}
 			}
@@ -153,6 +159,38 @@ func (s *sessionStream) dispatch(pane string, data []byte) {
 		if sub.active.Load() {
 			sub.onOutput(data)
 		}
+	}
+}
+
+// layoutChanged gives the subscribers of the window's panes their sizes.
+// tmux sends "%layout-change @1 LAYOUT VISIBLE FLAGS" before any output the
+// panes write at their new sizes. A zoomed pane has its size in the visible
+// layout; the others keep theirs in the layout.
+func (s *sessionStream) layoutChanged(line string) {
+	f := strings.Fields(line)
+	if len(f) < 4 {
+		return
+	}
+	sizes := PaneSizes(f[2])
+	for id, wh := range PaneSizes(f[3]) {
+		sizes[id] = wh
+	}
+	s.mu.Lock()
+	var calls []func()
+	for id, wh := range sizes {
+		for _, sub := range s.subs[id] {
+			if sub.onResize != nil {
+				calls = append(calls, func() {
+					if sub.active.Load() {
+						sub.onResize(wh[0], wh[1])
+					}
+				})
+			}
+		}
+	}
+	s.mu.Unlock()
+	for _, call := range calls {
+		call()
 	}
 }
 
@@ -256,8 +294,8 @@ func (s *sessionStream) exec(ctx context.Context, cmd string) ([]string, error) 
 const captureHistoryLines = 1000
 
 // SubscribeAndCapture implements SessionStreamConn.
-func (s *sessionStream) SubscribeAndCapture(ctx context.Context, paneID string, onOutput func([]byte)) (PaneCapture, func(), error) {
-	sub := &subscriber{onOutput: onOutput}
+func (s *sessionStream) SubscribeAndCapture(ctx context.Context, paneID string, onOutput func([]byte), onResize func(cols, rows int)) (PaneCapture, func(), error) {
+	sub := &subscriber{onOutput: onOutput, onResize: onResize}
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()

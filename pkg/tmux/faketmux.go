@@ -82,11 +82,15 @@ var _ Driver = (*FakeServer)(nil)
 func (f *FakeServer) changed(fn func()) {
 	f.mu.Lock()
 	fn()
+	resizes := f.resizesLocked()
 	var ws []func()
 	for _, w := range f.watchers {
 		ws = append(ws, w)
 	}
 	f.mu.Unlock()
+	for _, r := range resizes {
+		r()
+	}
 	for _, w := range ws {
 		w()
 	}
@@ -879,13 +883,40 @@ func (f *FakeServer) WriteOutput(paneID string, data []byte) {
 	var subs []func([]byte)
 	for st := range f.streams {
 		for _, s := range st.subs[paneID] {
-			subs = append(subs, s)
+			subs = append(subs, s.out)
 		}
 	}
 	f.mu.Unlock()
 	for _, fn := range subs {
 		fn(slices.Clone(data))
 	}
+}
+
+// resizesLocked lists the calls that tell the streams' subscribers their
+// panes' new sizes, as tmux's %layout-change does.
+func (f *FakeServer) resizesLocked() []func() {
+	var calls []func()
+	geo := map[string]cellGeom{}
+	for _, w := range f.windows {
+		f.geometry(w.tree, cellGeom{0, 0, w.w, w.h}, geo)
+	}
+	for st := range f.streams {
+		for pid, subs := range st.subs {
+			g, ok := geo[pid]
+			if !ok {
+				continue
+			}
+			for _, s := range subs {
+				if s.resize == nil || s.size == [2]int{g.w, g.h} {
+					continue
+				}
+				s.size = [2]int{g.w, g.h}
+				fn := s.resize
+				calls = append(calls, func() { fn(g.w, g.h) })
+			}
+		}
+	}
+	return calls
 }
 
 // trackModes follows the DEC private modes and resets in data, as tmux does
@@ -935,10 +966,16 @@ func (f *FakeServer) ClearedHistory(paneID string) int {
 	return 0
 }
 
+type fakeSub struct {
+	out    func([]byte)
+	resize func(cols, rows int)
+	size   [2]int // the size resize last gave
+}
+
 type fakeStream struct {
 	f       *FakeServer
 	session string
-	subs    map[string][]func([]byte)
+	subs    map[string][]*fakeSub
 	done    chan struct{}
 	once    sync.Once
 	resizes [][3]any
@@ -952,12 +989,12 @@ func (f *FakeServer) OpenSessionStream(_ context.Context, sessionID string) (Ses
 	if _, err := f.sessionLocked(sessionID); err != nil {
 		return nil, err
 	}
-	st := &fakeStream{f: f, session: sessionID, subs: map[string][]func([]byte){}, done: make(chan struct{})}
+	st := &fakeStream{f: f, session: sessionID, subs: map[string][]*fakeSub{}, done: make(chan struct{})}
 	f.streams[st] = struct{}{}
 	return st, nil
 }
 
-func (s *fakeStream) SubscribeAndCapture(_ context.Context, paneID string, onOutput func([]byte)) (PaneCapture, func(), error) {
+func (s *fakeStream) SubscribeAndCapture(_ context.Context, paneID string, onOutput func([]byte), onResize func(cols, rows int)) (PaneCapture, func(), error) {
 	s.f.mu.Lock()
 	defer s.f.mu.Unlock()
 	p, err := s.f.paneLocked(paneID)
@@ -975,14 +1012,12 @@ func (s *fakeStream) SubscribeAndCapture(_ context.Context, paneID string, onOut
 	if c.Height == 0 {
 		c.Height = win.h
 	}
-	s.subs[paneID] = append(s.subs[paneID], onOutput)
-	idx := len(s.subs[paneID]) - 1
+	sub := &fakeSub{out: onOutput, resize: onResize, size: [2]int{c.Width, c.Height}}
+	s.subs[paneID] = append(s.subs[paneID], sub)
 	cancel := func() {
 		s.f.mu.Lock()
 		defer s.f.mu.Unlock()
-		if idx < len(s.subs[paneID]) {
-			s.subs[paneID][idx] = func([]byte) {}
-		}
+		sub.out, sub.resize = func([]byte) {}, nil
 	}
 	return c, cancel, nil
 }

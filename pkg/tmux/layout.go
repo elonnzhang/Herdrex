@@ -263,6 +263,29 @@ func nest(c *rawCell, kids []*rawCell, w, h int) *LayoutCell {
 	}
 }
 
+// PaneSizes reads the size of each pane of a layout; none when it does not
+// parse.
+func PaneSizes(layout string) map[string][2]int {
+	out := map[string][2]int{}
+	c, err := ParseLayout(layout)
+	if err != nil {
+		return out
+	}
+	var walk func(*LayoutCell)
+	walk = func(c *LayoutCell) {
+		switch {
+		case c == nil:
+		case c.IsLeaf():
+			out[c.PaneID] = [2]int{c.Width, c.Height}
+		default:
+			walk(c.Before)
+			walk(c.After)
+		}
+	}
+	walk(c)
+	return out
+}
+
 // Leaves lists the pane IDs of the tree, left to right.
 func (c *LayoutCell) Leaves(out []string) []string {
 	if c == nil {

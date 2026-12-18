@@ -38,37 +38,45 @@ type sessionHub struct {
 type noticeKind int
 
 const (
-	noticeResize noticeKind = iota
-	noticeTheme
+	noticeTheme noticeKind = iota
 	noticeRaw
 	noticeClosed
 )
 
 type notice struct {
 	kind  noticeKind
-	size  backend.Size
 	theme map[string]any
 	raw   []byte
 }
 
+// A chunk is output of the pane, or its new size when data is nil.
+type chunk struct {
+	data       []byte
+	cols, rows int
+}
+
 // A viewer is one Rex data stream of a pane.
 type viewer struct {
-	out     chan []byte
+	out     chan chunk
 	notices chan notice
 	over    chan struct{} // closed when out overflowed
 	once    sync.Once
 }
 
 func newViewer() *viewer {
-	return &viewer{out: make(chan []byte, viewerQueue), notices: make(chan notice, 16), over: make(chan struct{})}
+	return &viewer{out: make(chan chunk, viewerQueue), notices: make(chan notice, 16), over: make(chan struct{})}
 }
 
-// push is the subscriber of the pane's output. It runs on tmux's reader
-// goroutine, so it never blocks: a viewer too slow to keep up is dropped and
-// reconnects.
-func (v *viewer) push(data []byte) {
+// push and resized are the subscriber of the pane. They run on tmux's
+// reader goroutine, so they never block: a viewer too slow to keep up is
+// dropped and reconnects.
+func (v *viewer) push(data []byte) { v.send(chunk{data: bytes.Clone(data)}) }
+
+func (v *viewer) resized(cols, rows int) { v.send(chunk{cols: cols, rows: rows}) }
+
+func (v *viewer) send(c chunk) {
 	select {
-	case v.out <- bytes.Clone(data):
+	case v.out <- c:
 	default:
 		v.once.Do(func() { close(v.over) })
 	}
@@ -255,7 +263,7 @@ func (b *Backend) attachMonitor(ctx context.Context, h *sessionHub, addr, block 
 	m = &paneMonitor{b: b, addr: addr, block: block, refs: 1, viewers: map[*viewer]struct{}{v: {}}}
 	b.monitors[addr] = m
 	b.hubMu.Unlock()
-	capt, cancel, err := h.conn.SubscribeAndCapture(ctx, addr, m.feed)
+	capt, cancel, err := h.conn.SubscribeAndCapture(ctx, addr, m.feed, nil)
 	if err != nil {
 		b.hubMu.Lock()
 		if b.monitors[addr] == m {

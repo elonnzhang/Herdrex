@@ -1,6 +1,8 @@
 package tmux
 
 import (
+	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -76,26 +78,86 @@ func TestSizeGoesToTheSideUsedLast(t *testing.T) {
 	}
 }
 
+// countResizes counts the windows the backend resizes itself.
+type countResizes struct {
+	tmuxctl.Driver
+	n atomic.Int32
+}
+
+func (d *countResizes) ResizeWindow(ctx context.Context, id string, cols, rows uint16) error {
+	d.n.Add(1)
+	return d.Driver.ResizeWindow(ctx, id, cols, rows)
+}
+
+func TestBlocksOfAWindowResizeItOnce(t *testing.T) {
+	fake := tmuxctl.NewFakeServer()
+	a, err := fake.NewSession(t.Context(), tmuxctl.SpawnParams{SessionName: "main", Argv: []string{"sh"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	right, err := fake.SplitWindow(t.Context(), tmuxctl.SpawnParams{TargetPane: a.PaneID, Horizontal: true, Percent: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	below, err := fake.SplitWindow(t.Context(), tmuxctl.SpawnParams{TargetPane: right.PaneID, Percent: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &countResizes{Driver: fake}
+	b := New(d, "fake")
+	if err := b.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	sid := b.IDs.Rex("session", a.SessionID)
+	// Rex sizes each block of a window that grew, one after another.
+	for pane, s := range map[string][2]uint16{a.PaneID: {90, 50}, right.PaneID: {89, 24}, below.PaneID: {89, 25}} {
+		bt := backend.BlockTarget{SessionID: sid, BlockID: b.IDs.Rex("block", pane)}
+		if _, err := b.ApplyBlockSize(t.Context(), bt, backend.Size{Cols: s[0], Rows: s[1]}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for deadline := time.Now().Add(5 * time.Second); d.n.Load() == 0 && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(3 * resizeMax)
+	if n := d.n.Load(); n != 1 {
+		t.Fatalf("the window was resized %d times; want once", n)
+	}
+	if c, r := fake.WindowSize(a.WindowID); c != 180 || r != 50 {
+		t.Fatalf("window size = %dx%d; want 180x50", c, r)
+	}
+}
+
 func TestApplyBlockSizeReportsOnlyARealSize(t *testing.T) {
 	fake, b, res := sharedWindow(t)
 	b.natives[res.WindowID] = time.Now().Add(time.Hour) // the native client was used last
 	target := backend.BlockTarget{SessionID: b.IDs.Rex("session", res.SessionID), BlockID: b.IDs.Rex("block", res.PaneID)}
 	_, before := windowSize(t, fake, res.WindowID)
-
-	changed, err := b.ApplyBlockSize(t.Context(), target, backend.Size{Cols: 160, Rows: 45, CellWidthPx: 8, CellHeightPx: 16})
-	if err != nil {
-		t.Fatal(err)
+	// apply gives the window the size at once, rather than a moment later.
+	apply := func(cols, rows uint16) bool {
+		t.Helper()
+		if changed, err := b.ApplyBlockSize(t.Context(), target, backend.Size{Cols: cols, Rows: rows, CellWidthPx: 8, CellHeightPx: 16}); err != nil || changed {
+			t.Fatalf("ApplyBlockSize = %v, %v; want the resize queued", changed, err)
+		}
+		changed, err := b.flushResize(t.Context(), res.WindowID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return changed
 	}
-	if _, size := windowSize(t, fake, res.WindowID); changed || size != before {
-		t.Fatalf("ApplyBlockSize = %v, size %v; want no change from %v while the native client holds the window", changed, size, before)
+
+	if changed := apply(160, 45); changed {
+		t.Fatalf("resize changed the window while the native client holds it")
+	}
+	if _, size := windowSize(t, fake, res.WindowID); size != before {
+		t.Fatalf("size %v; want no change from %v while the native client holds the window", size, before)
 	}
 
 	b.natives[res.WindowID] = time.Now().Add(-time.Minute)
-	changed, err = b.ApplyBlockSize(t.Context(), target, backend.Size{Cols: 150, Rows: 40, CellWidthPx: 8, CellHeightPx: 16})
-	if err != nil {
-		t.Fatal(err)
+	if changed := apply(150, 40); !changed {
+		t.Fatalf("resize did not change the window once Rex was used last")
 	}
-	if _, size := windowSize(t, fake, res.WindowID); !changed || size != [2]int{150, 40} {
-		t.Fatalf("ApplyBlockSize = %v, size %v; want 150x40 once Rex was used last", changed, size)
+	if _, size := windowSize(t, fake, res.WindowID); size != [2]int{150, 40} {
+		t.Fatalf("size %v; want 150x40 once Rex was used last", size)
 	}
 }
