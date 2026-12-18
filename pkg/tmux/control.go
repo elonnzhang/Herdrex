@@ -100,7 +100,8 @@ type sessionStream struct {
 	sawExit   atomic.Bool
 	closing   atomic.Bool
 
-	noRawPaste atomic.Bool // tmux knows no paste-buffer -S, and pastes control characters as they are
+	noRawPaste   atomic.Bool // tmux knows no paste-buffer -S, and pastes control characters as they are
+	noWindowSize atomic.Bool // tmux 3.2 knows only refresh-client -C WxH, not @window:WxH
 
 	writeMu sync.Mutex // one line written to stdin at a time, in the order of pending
 
@@ -503,7 +504,7 @@ func (s *sessionStream) SubscribeAndCapture(ctx context.Context, paneID string, 
 		}
 		s.mu.Unlock()
 	}
-	const sep = "\x1f"
+	const sep = "\t"
 	info := strings.Join([]string{
 		"#{pane_width}", "#{pane_height}", "#{cursor_x}", "#{cursor_y}", "#{cursor_flag}",
 		"#{alternate_on}", "#{alternate_saved_x}", "#{alternate_saved_y}",
@@ -565,9 +566,17 @@ func (s *sessionStream) SubscribeAndCapture(ctx context.Context, paneID string, 
 	cleanup()
 	atoi := func(i int) int { n, _ := strconv.Atoi(f[i]); return n }
 	flag := func(i int) bool { return f[i] != "" && f[i] != "0" }
+	width, height := atoi(0), atoi(1)
+	savedX, savedY := atoi(6), atoi(7)
+	if !alternate || savedX < 0 || savedX >= max(width, 1) {
+		savedX = 0
+	}
+	if !alternate || savedY < 0 || savedY >= max(height, 1) {
+		savedY = 0
+	}
 	c := PaneCapture{
-		Width: atoi(0), Height: atoi(1), CursorX: atoi(2), CursorY: atoi(3), CursorVisible: flag(4),
-		AlternateOn: flag(5), SavedCursorX: atoi(6), SavedCursorY: atoi(7),
+		Width: width, Height: height, CursorX: atoi(2), CursorY: atoi(3), CursorVisible: flag(4),
+		AlternateOn: flag(5), SavedCursorX: savedX, SavedCursorY: savedY,
 		BracketPaste: flag(8), MouseAny: flag(9), MouseSGR: flag(10), MouseButton: flag(11), MouseAll: flag(12),
 	}
 	rows := func(lines []string, n int) [][]byte {
@@ -738,9 +747,20 @@ func dq(b []byte) string {
 	return sb.String()
 }
 
-// ResizeWindow sets the size this client gives the window.
+// ResizeWindow sets the size this client gives the window. tmux 3.2 knows
+// only refresh-client -C WxH, not @window:WxH, and falls back to resize-window.
 func (s *sessionStream) ResizeWindow(ctx context.Context, windowID string, cols, rows uint16) error {
-	_, err := s.exec(ctx, fmt.Sprintf("refresh-client -C %s", tq(fmt.Sprintf("%s:%dx%d", windowID, cols, rows))))
+	if !s.noWindowSize.Load() {
+		_, err := s.exec(ctx, fmt.Sprintf("refresh-client -C %s", tq(fmt.Sprintf("%s:%dx%d", windowID, cols, rows))))
+		if err == nil {
+			return nil
+		}
+		if !strings.Contains(err.Error(), "bad size argument") {
+			return err
+		}
+		s.noWindowSize.Store(true)
+	}
+	_, err := s.exec(ctx, fmt.Sprintf("resize-window -t %s -x %d -y %d", tq(windowID), cols, rows))
 	return err
 }
 

@@ -378,7 +378,7 @@ func replay(ctx context.Context, parts []part) (string, error) {
 	defer os.RemoveAll(dir)
 	sock := filepath.Join(dir, "ref.sock")
 	tmux := func(args ...string) ([]byte, error) {
-		return exec.CommandContext(ctx, "tmux", append([]string{"-S", sock, "-f", "/dev/null"}, args...)...).CombinedOutput()
+		return exec.CommandContext(ctx, "tmux", append([]string{"-u", "-S", sock, "-f", "/dev/null"}, args...)...).CombinedOutput()
 	}
 	defer tmux("kill-server")
 	var script strings.Builder
@@ -407,12 +407,12 @@ func replay(ctx context.Context, parts []part) (string, error) {
 			return "", err
 		}
 		// tmux reads what cat wrote before it takes the next command.
-		fmt.Fprintf(&script, "sleep 0.2; tmux -S %s resize-window -t ref -x %d -y %d; sleep 0.2\n", util.ShellQuote(sock), p.size.cols, p.size.rows)
+		fmt.Fprintf(&script, "sleep 0.2; tmux -u -S %s resize-window -t ref -x %d -y %d; sleep 0.2\n", util.ShellQuote(sock), p.size.cols, p.size.rows)
 	}
 	if err := flush(); err != nil {
 		return "", err
 	}
-	fmt.Fprintf(&script, "sleep 0.2; tmux -S %s wait-for -S tuiprobe-done; exec sleep 600\n", util.ShellQuote(sock))
+	fmt.Fprintf(&script, "sleep 0.2; tmux -u -S %s wait-for -S tuiprobe-done; exec sleep 600\n", util.ShellQuote(sock))
 	sh := filepath.Join(dir, "replay.sh")
 	if err := os.WriteFile(sh, []byte(script.String()), 0o600); err != nil {
 		return "", err

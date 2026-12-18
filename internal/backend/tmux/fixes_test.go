@@ -1,10 +1,13 @@
 package tmux
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -369,5 +372,73 @@ func TestCloseStopsResizes(t *testing.T) {
 	}
 	if len(b.pending) != 0 || len(b.holds) != 0 {
 		t.Fatalf("pending %v holds %v after Close", b.pending, b.holds)
+	}
+}
+
+func TestRenderInitialSnapshotPreservesSpaceBeforeCursor(t *testing.T) {
+	capt := tmuxctl.PaneCapture{
+		Width:         40,
+		Height:        5,
+		CursorX:       2,
+		CursorY:       0,
+		CursorVisible: true,
+		NormalVisible: [][]byte{[]byte("#"), nil, nil, nil, nil},
+	}
+	got := renderInitialSnapshot(capt)
+	// Must write the 2 spaces up to CursorX before overwriting with "#", without
+	// padding empty cells to the right of CursorX out to Width.
+	wantSeq := []byte("\x1b[1;1H  \x1b[1;1H#\x1b[0m")
+	if !bytes.Contains(got, wantSeq) {
+		t.Fatalf("renderInitialSnapshot did not pre-fill cursor-row space before text:\ngot:  %q\nwant: %q", got, wantSeq)
+	}
+	if bytes.Contains(got, bytes.Repeat([]byte(" "), 10)) {
+		t.Fatalf("renderInitialSnapshot padded beyond CursorX: %q", got)
+	}
+	if _, err := exec.LookPath("tmux"); err != nil {
+		return
+	}
+	t.Setenv("TMUX", "")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	srv, err := tmuxctl.StartIsolatedServer(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { srv.Stop(context.Background()) })
+	d := tmuxctl.NewCLIDriver(srv.Target)
+
+	payload := filepath.Join(t.TempDir(), "snap")
+	if err := os.WriteFile(payload, append(got, []byte("btop")...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a, err := d.NewSession(ctx, tmuxctl.SpawnParams{
+		SessionName: "snap",
+		Width:       40,
+		Height:      5,
+		Argv:        []string{"sh", "-c", "stty raw -echo; cat " + tmuxctl.ShellQuote(payload) + "; exec sleep 60"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if s, err := d.FormatPane(ctx, a.PaneID, false, false, 0); err == nil && strings.Contains(s, "btop") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("replayed snapshot never rendered btop")
+		}
+	}
+	if err := d.ResizeWindow(ctx, a.WindowID, 30, 5); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.ResizeWindow(ctx, a.WindowID, 40, 5); err != nil {
+		t.Fatal(err)
+	}
+	screen, err := d.FormatPane(ctx, a.PaneID, false, false, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(screen, "# btop") {
+		t.Fatalf("replayed screen lost space before btop: %q", screen)
 	}
 }

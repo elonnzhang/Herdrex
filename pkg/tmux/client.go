@@ -18,10 +18,24 @@ import (
 )
 
 const (
-	recordSep     = "\x1e"
-	fieldSep      = "\x1f"
 	defaultWidth  = 160
 	defaultHeight = 48
+)
+
+// Format record and field separators use per-process printable ASCII tokens
+// rather than raw control characters: tmux 3.4–3.5a run cmdq_print output
+// through utf8_stravisx(..., VIS_OCTAL|VIS_CSTYLE|VIS_NOSLASH), which rewrites
+// C0 control bytes like 0x1e/0x1f into literal \036/\037 without escaping '\'.
+var (
+	sepTag = func() string {
+		if s, err := randomHex(8); err == nil {
+			return s
+		}
+		return strconv.FormatInt(time.Now().UnixNano(), 16)
+	}()
+	recordSep = "_hrxR" + sepTag + "_"
+	fieldSep  = "_hrxF" + sepTag + "_"
+	sepRe     = "_hrx[RF]" + sepTag + "_"
 )
 
 // CLIDriver drives tmux by running its command line, or through the control
@@ -210,7 +224,7 @@ func fields(names ...string) string {
 	parts := make([]string, len(names))
 	for i, n := range names {
 		if free, ok := strings.CutPrefix(n, "~"); ok {
-			parts[i] = "#{s/[" + recordSep + fieldSep + "]/_/:" + free + "}"
+			parts[i] = "#{s/" + sepRe + "/_/:" + free + "}"
 			continue
 		}
 		parts[i] = "#{" + n + "}"
@@ -320,14 +334,14 @@ func envArgs(env map[string]string) []string {
 	return out
 }
 
-const spawnFormat = recordSep + "#{session_id}\x1f#{window_id}\x1f#{pane_id}\x1f#{pane_current_path}"
+var spawnFormat = fields("session_id", "window_id", "pane_id", "~pane_current_path")
 
 func parseSpawn(out string) (SpawnResult, error) {
 	l := records(out)
 	if len(l) == 0 {
 		return SpawnResult{}, errors.New("tmux: no output from the command that creates a pane")
 	}
-	f := strings.Split(l[0], fieldSep)
+	f := strings.SplitN(l[0], fieldSep, 4)
 	if len(f) < 4 {
 		return SpawnResult{}, fmt.Errorf("tmux: unexpected spawn output %q", l[0])
 	}
@@ -677,7 +691,15 @@ func (d *CLIDriver) FormatPane(ctx context.Context, paneID string, escapeANSI, k
 		args = append(args, "-N")
 	}
 	if scrollbackLines > 0 {
-		args = append(args, "-S", "-"+strconv.Itoa(scrollbackLines))
+		// On the alternate screen, capture-pane -S -N prepends normal-screen
+		// scrollback above row 1 of the full-screen TUI.
+		alt, err := d.run(ctx, "display-message", "-p", "-t", paneID, "#{alternate_on}")
+		if err != nil {
+			return "", err
+		}
+		if strings.TrimSpace(alt) != "1" {
+			args = append(args, "-S", "-"+strconv.Itoa(scrollbackLines))
+		}
 	}
 	return d.exec(ctx, args) // the pane's text never goes through the control client
 }

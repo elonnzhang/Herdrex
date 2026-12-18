@@ -175,21 +175,36 @@ func renderInitialSnapshot(c tmuxctl.PaneCapture) []byte {
 		out.WriteString(strings.Repeat("\r\n", height))
 	}
 	out.WriteString("\x1b[H\x1b[2J")
-	paint := func(rows [][]byte) {
+	width := max(c.Width, 1)
+	paint := func(rows [][]byte, cy, cx int) {
 		for i, row := range rows {
-			if len(row) == 0 {
+			pad := 0
+			if i == cy && cx > 0 {
+				pad = min(cx, width)
+			}
+			if len(row) == 0 && pad == 0 {
 				continue
 			}
-			fmt.Fprintf(&out, "\x1b[%d;1H", i+1)
-			out.Write(row)
-			out.WriteString("\x1b[0m")
+			// capture-pane without -N trims trailing spaces, so pre-fill up to
+			// the cursor column on the cursor row with real spaces before
+			// painting the row text over them.
+			if pad > 0 {
+				fmt.Fprintf(&out, "\x1b[%d;1H%s", i+1, strings.Repeat(" ", pad))
+			}
+			if len(row) > 0 {
+				fmt.Fprintf(&out, "\x1b[%d;1H", i+1)
+				out.Write(row)
+				out.WriteString("\x1b[0m")
+			}
 		}
 	}
-	paint(c.NormalVisible)
 	if c.AlternateOn {
+		paint(c.NormalVisible, c.SavedCursorY, c.SavedCursorX)
 		fmt.Fprintf(&out, "\x1b[%d;%dH", c.SavedCursorY+1, c.SavedCursorX+1)
 		out.WriteString("\x1b[?1049h\x1b[H\x1b[2J")
-		paint(c.AltVisible)
+		paint(c.AltVisible, c.CursorY, c.CursorX)
+	} else {
+		paint(c.NormalVisible, c.CursorY, c.CursorX)
 	}
 	fmt.Fprintf(&out, "\x1b[%d;%dH", c.CursorY+1, c.CursorX+1)
 	if c.CursorVisible {

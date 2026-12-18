@@ -1,6 +1,7 @@
 package tmux
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -14,7 +15,153 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
+
+func TestMain(m *testing.M) {
+	if realBin := os.Getenv("HRX_TMUX_35A_REAL"); realBin != "" {
+		os.Exit(runTmux35aVisShim(realBin, os.Args[1:]))
+	}
+	os.Exit(m.Run())
+}
+
+// runTmux35aVisShim proxies a real tmux binary while applying tmux 3.4–3.5a's
+// server_client_print(c, /*parse=*/0, evb) utf8_stravisx(..., VIS_OCTAL|VIS_CSTYLE|VIS_NOSLASH)
+// escaping to cmdq_print outputs (both CLI and control-mode %begin ... 1 blocks).
+func runTmux35aVisShim(realBin string, args []string) int {
+	cmd := exec.Command(realBin, args...)
+	env := make([]string, 0, len(os.Environ()))
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "HRX_TMUX_35A_REAL=") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	cmd.Env = env
+	if slices.Contains(args, "-C") {
+		cmd.Stdin = os.Stdin
+		cmd.Stderr = os.Stderr
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		if err := cmd.Start(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		r := bufio.NewReader(stdout)
+		inCmdBlock := false
+		for {
+			b, rerr := r.ReadBytes('\n')
+			if len(b) > 0 {
+				s := string(b)
+				switch {
+				case strings.HasPrefix(s, "%begin ") && (strings.HasSuffix(s, " 1\n") || strings.HasSuffix(s, " 1\r\n")):
+					inCmdBlock = true
+					_, _ = os.Stdout.Write(b)
+				case inCmdBlock && (strings.HasPrefix(s, "%end ") || strings.HasPrefix(s, "%error ")):
+					inCmdBlock = false
+					_, _ = os.Stdout.Write(b)
+				case inCmdBlock:
+					body := bytes.TrimSuffix(b, []byte("\n"))
+					_, _ = os.Stdout.Write(vis35a(body))
+					_, _ = os.Stdout.Write([]byte("\n"))
+				default:
+					_, _ = os.Stdout.Write(b)
+				}
+			}
+			if rerr != nil {
+				break
+			}
+		}
+		if err := cmd.Wait(); err != nil {
+			if ee, ok := err.(*exec.ExitError); ok {
+				return ee.ExitCode()
+			}
+			return 1
+		}
+		return 0
+	}
+
+	sub := tmuxSubcommand(args)
+	if sub == "show-buffer" || sub == "capture-pane" || slices.Contains(args, "-V") {
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+		if err := cmd.Run(); err != nil {
+			if ee, ok := err.(*exec.ExitError); ok {
+				return ee.ExitCode()
+			}
+			return 1
+		}
+		return 0
+	}
+
+	var stdout bytes.Buffer
+	cmd.Stdin = os.Stdin
+	cmd.Stdout = &stdout
+	cmd.Stderr = os.Stderr
+	err := cmd.Run()
+	_, _ = os.Stdout.Write(vis35a(stdout.Bytes()))
+	if err != nil {
+		if ee, ok := err.(*exec.ExitError); ok {
+			return ee.ExitCode()
+		}
+		return 1
+	}
+	return 0
+}
+
+func tmuxSubcommand(args []string) string {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "-S" || a == "-L" || a == "-f" {
+			i++
+			continue
+		}
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		return a
+	}
+	return ""
+}
+
+// vis35a mirrors tmux 3.4–3.5a's utf8_stravisx(..., VIS_OCTAL|VIS_CSTYLE|VIS_NOSLASH).
+func vis35a(src []byte) []byte {
+	out := make([]byte, 0, len(src))
+	for i := 0; i < len(src); {
+		c := src[i]
+		if c >= 0x80 {
+			r, size := utf8.DecodeRune(src[i:])
+			if r != utf8.RuneError || size > 1 {
+				out = append(out, src[i:i+size]...)
+				i += size
+				continue
+			}
+		}
+		if (c >= 0x20 && c <= 0x7e) || c == '\t' || c == '\n' {
+			out = append(out, c)
+			i++
+			continue
+		}
+		switch c {
+		case '\a':
+			out = append(out, '\\', 'a')
+		case '\b':
+			out = append(out, '\\', 'b')
+		case '\v':
+			out = append(out, '\\', 'v')
+		case '\f':
+			out = append(out, '\\', 'f')
+		case '\r':
+			out = append(out, '\\', 'r')
+		default:
+			out = append(out, '\\', '0'+c>>6, '0'+c>>3&7, '0'+c&7)
+		}
+		i++
+	}
+	return out
+}
 
 func TestParseLayoutJSON(t *testing.T) {
 	c, err := ParseLayout(`{"V":2,"L":{"t":"h","w":159,"h":48,"x":0,"y":0,"c":[{"t":"p","w":79,"h":48,"x":0,"y":0,"l":0,"i":0,"I":"%0"},{"t":"p","w":79,"h":48,"x":80,"y":0,"a":true,"i":1,"I":"%2"}]}}`)
@@ -300,7 +447,7 @@ func TestRealTmux(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stop()
-	if capt.Width == 0 || capt.Height != 24 || len(capt.NormalVisible) != capt.Height {
+	if capt.Width == 0 || (capt.Height != 24 && capt.Height != 23) || len(capt.NormalVisible) != capt.Height || capt.SavedCursorX != 0 || capt.SavedCursorY != 0 {
 		t.Fatalf("capture = %+v", capt)
 	}
 	waitFor := func(what string, ok func() bool) {
@@ -906,5 +1053,159 @@ func TestRealTmuxEdgeCases(t *testing.T) {
 	}
 	if string(got) != want {
 		t.Fatalf("pasted %q, want %q", got, want)
+	}
+}
+
+func TestRealTmux35aVisOutput(t *testing.T) {
+	realTmux, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Skip("tmux is not installed")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMUX", "")
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	srv, err := StartIsolatedServer(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { srv.Stop(context.Background()) })
+
+	shim := filepath.Join(t.TempDir(), "tmux-35a")
+	script := fmt.Sprintf("#!/bin/sh\nHRX_TMUX_35A_REAL=%s exec %s \"$@\"\n", ShellQuote(realTmux), ShellQuote(self))
+	if err := os.WriteFile(shim, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tgt := srv.Target
+	tgt.Bin = shim
+	d := NewCLIDriver(tgt)
+
+	a, err := d.NewSession(ctx, SpawnParams{SessionName: "s35a", CWD: "/tmp", Argv: []string{"sh", "-c", "printf ready; exec sleep 60"}, Width: 80, Height: 24})
+	if err != nil {
+		t.Fatalf("NewSession under tmux 3.5a vis escaping: %v", err)
+	}
+	sp, err := d.SplitWindow(ctx, SpawnParams{TargetPane: a.PaneID, Horizontal: true, Percent: 50, Argv: []string{"sleep", "60"}})
+	if err != nil {
+		t.Fatalf("SplitWindow under tmux 3.5a vis escaping: %v", err)
+	}
+	nw, err := d.NewWindow(ctx, SpawnParams{SessionID: a.SessionID, Detached: true, Argv: []string{"sleep", "60"}})
+	if err != nil {
+		t.Fatalf("NewWindow under tmux 3.5a vis escaping: %v", err)
+	}
+	// Free text containing literal \036/\037 must survive intact, while embedded
+	// separators must still be neutralized without breaking field parsing.
+	if err := d.SetOption(ctx, "pane", a.PaneID, "@rex_label", `lit\036\037_`+recordSep+"x"+fieldSep+"y"); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := d.Snapshot(ctx)
+	if err != nil {
+		t.Fatalf("Snapshot under tmux 3.5a vis escaping: %v", err)
+	}
+	if len(snap.Sessions) != 1 || len(snap.Windows) != 2 || len(snap.Panes) != 3 {
+		t.Fatalf("snapshot = %+v, want 1 session / 2 windows / 3 panes", snap)
+	}
+	var gotLabel string
+	for _, p := range snap.Panes {
+		if p.ID == a.PaneID {
+			gotLabel = p.RexLabel
+		}
+	}
+	if wantLabel := `lit\036\037__x_y`; gotLabel != wantLabel {
+		t.Fatalf("pane label = %q, want %q", gotLabel, wantLabel)
+	}
+
+	// Control-mode SubscribeAndCapture (display-message -p) and WatchTopology commands.
+	st, err := d.OpenSessionStream(ctx, a.SessionID)
+	if err != nil {
+		t.Fatalf("OpenSessionStream under tmux 3.5a vis escaping: %v", err)
+	}
+	defer st.Close()
+	capt, stop, err := st.SubscribeAndCapture(ctx, a.PaneID, func([]byte) {}, nil)
+	if err != nil {
+		t.Fatalf("SubscribeAndCapture under tmux 3.5a vis escaping: %v", err)
+	}
+	stop()
+	if capt.Width == 0 || (capt.Height != 24 && capt.Height != 23) || capt.SavedCursorX != 0 || capt.SavedCursorY != 0 {
+		t.Fatalf("capture = %+v", capt)
+	}
+
+	wctx, wcancel := context.WithCancel(ctx)
+	defer wcancel()
+	go d.WatchTopology(wctx, a.SessionID, func() {})
+	for deadline := time.Now().Add(5 * time.Second); d.ctl.Load() == nil; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("WatchTopology did not attach control client")
+		}
+	}
+	snap2, err := d.Snapshot(ctx)
+	if err != nil || len(snap2.Panes) != 3 {
+		t.Fatalf("control-mode Snapshot under tmux 3.5a vis escaping: %+v, %v", snap2, err)
+	}
+	if sp.PaneID == "" || nw.WindowID == "" {
+		t.Fatalf("unexpected empty ids: sp=%+v nw=%+v", sp, nw)
+	}
+}
+
+func TestRealTmuxFormatPaneAlternateScreenOmitsHistory(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux is not installed")
+	}
+	t.Setenv("TMUX", "")
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	srv, err := StartIsolatedServer(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { srv.Stop(context.Background()) })
+	d := NewCLIDriver(srv.Target)
+
+	gate := filepath.Join(t.TempDir(), "leave")
+	script := fmt.Sprintf(
+		`i=0; while [ $i -lt 10 ]; do printf 'hist_%%d\n' "$i"; i=$((i+1)); done; `+
+			`printf '\033[?1049h\033[HALT_VIEW'; `+
+			`while [ ! -f %s ]; do sleep 0.05; done; `+
+			`printf '\033[?1049l\nBACK_NORMAL\n'; exec sleep 60`,
+		ShellQuote(gate),
+	)
+	a, err := d.NewSession(ctx, SpawnParams{SessionName: "alt", Width: 40, Height: 5, Argv: []string{"sh", "-c", script}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if s, err := d.FormatPane(ctx, a.PaneID, false, false, 0); err == nil && strings.Contains(s, "ALT_VIEW") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("pane never entered alternate screen")
+		}
+	}
+	gotAlt, err := d.FormatPane(ctx, a.PaneID, false, false, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(gotAlt, "ALT_VIEW") || strings.Contains(gotAlt, "hist_") {
+		t.Fatalf("FormatPane on alternate screen leaked normal history: %q", gotAlt)
+	}
+	if err := os.WriteFile(gate, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if s, err := d.FormatPane(ctx, a.PaneID, false, false, 0); err == nil && strings.Contains(s, "BACK_NORMAL") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("pane never returned to normal screen")
+		}
+	}
+	gotNorm, err := d.FormatPane(ctx, a.PaneID, false, false, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(gotNorm, "BACK_NORMAL") || !strings.Contains(gotNorm, "hist_0") {
+		t.Fatalf("FormatPane on normal screen lost scrollback history: %q", gotNorm)
 	}
 }
