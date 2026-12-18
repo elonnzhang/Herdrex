@@ -644,9 +644,7 @@ func (m *multiHostSupervisor) startOne(ctx context.Context, name string) error {
 			hcChange = &ch
 		}
 	}
-	for _, u := range urls {
-		log.Printf("herdrex hc [%s] listening on %s (host: %s)", name, u, hostLabel)
-	}
+	logListening("herdrex hc ["+name+"]", urls, tailscaleNames(mctx, urls), "host: "+hostLabel)
 
 	mh := &machineHost{
 		machine:    name,

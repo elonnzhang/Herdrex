@@ -12,6 +12,9 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strconv"
+	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -329,9 +332,8 @@ func serveHost(parent context.Context, h host, t *sshTarget) (err error) {
 
 	srv := &http.Server{Handler: allowed.Middleware(op.handler), ConnContext: allowed.ConnContext}
 	go func() { <-ctx.Done(); _ = srv.Close() }()
-	for _, u := range urls {
-		log.Printf("%s listening on %s (%s: %s)", prefix, u, in.name, op.label)
-	}
+	names := tailscaleNames(ctx, urls)
+	logListening(prefix, urls, names, in.name+": "+op.label)
 	if op.where != "" {
 		log.Printf("%s: the backend is %s", prefix, op.where)
 	}
@@ -353,8 +355,8 @@ func serveHost(parent context.Context, h host, t *sshTarget) (err error) {
 	if o.socket != "" {
 		sshHint(hint, o.socket)
 	} else {
-		appHint(hint, url)
-		showQRCodes(urls, allowed)
+		appHint(hint, cmp.Or(names[url], url))
+		showQRCodes(shownURLs(urls), allowed)
 	}
 	if o.cleanup {
 		log.Printf("try `rex -S %s ls`; Ctrl+C undoes it all, except a host added in Rex.app", o.addHost)
@@ -428,10 +430,77 @@ func listen(o *options, t *sshTarget) (listeners []net.Listener, urls []string, 
 	return listeners, urls, addrs, nil
 }
 
+// shown reports whether the log names a, one of addrs: an IPv6 address only
+// when none of addrs is IPv4, since Tailscale gives one of each and they reach
+// the same devices.
+func shown(a netip.Addr, addrs []netip.Addr) bool {
+	return !a.Unmap().Is6() || !slices.ContainsFunc(addrs, func(b netip.Addr) bool { return b.Unmap().Is4() })
+}
+
+// urlAddr is the address of an http:// URL that names one.
+func urlAddr(u string) (netip.AddrPort, bool) {
+	ap, err := netip.ParseAddrPort(strings.TrimPrefix(u, "http://"))
+	return ap, err == nil
+}
+
+// shownURLs are the URLs of urls the log names, as shown says.
+func shownURLs(urls []string) []string {
+	var addrs []netip.Addr
+	for _, u := range urls {
+		if ap, ok := urlAddr(u); ok {
+			addrs = append(addrs, ap.Addr())
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(urls), func(u string) bool {
+		ap, ok := urlAddr(u)
+		return ok && !shown(ap.Addr(), addrs)
+	})
+}
+
+// tailscaleNames maps each Tailscale URL of urls to the same URL by the
+// MagicDNS name Tailscale gives its address, when it gives one.
+func tailscaleNames(ctx context.Context, urls []string) map[string]string {
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	names := map[string]string{}
+	for _, u := range urls {
+		ap, ok := urlAddr(u)
+		if !ok || !util.Tailscale(ap.Addr()) {
+			continue
+		}
+		wg.Go(func() {
+			if name := util.TailscaleName(ctx, ap.Addr()); name != "" {
+				mu.Lock()
+				names[u] = "http://" + net.JoinHostPort(name, strconv.Itoa(int(ap.Port())))
+				mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+	return names
+}
+
+// logListening logs each URL of urls the log names, a Tailscale one by its
+// name, with note.
+func logListening(prefix string, urls []string, names map[string]string, note string) {
+	for _, u := range shownURLs(urls) {
+		if name, ok := names[u]; ok {
+			ap, _ := urlAddr(u)
+			log.Printf("%s listening on %s (%s; %s)", prefix, name, ap.Addr(), note)
+		} else {
+			log.Printf("%s listening on %s (%s)", prefix, u, note)
+		}
+	}
+}
+
 // logAdmission says, for every address that is not loopback, who may use it.
 func logAdmission(prefix string, addrs []netip.AddrPort, allowed util.AllowList) {
+	all := make([]netip.Addr, len(addrs))
+	for i, a := range addrs {
+		all[i] = a.Addr()
+	}
 	for _, a := range addrs {
-		if a.Addr().IsLoopback() {
+		if a.Addr().IsLoopback() || !shown(a.Addr(), all) {
 			continue
 		}
 		switch {

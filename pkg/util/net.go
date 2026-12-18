@@ -282,6 +282,23 @@ func Tailscale(a netip.Addr) bool {
 	return false
 }
 
+// TailscaleName is the MagicDNS name, such as mac.tailnet.ts.net, that
+// Tailscale's resolver gives a, or "" when it gives none within a second. It
+// is a variable so tests can stand in for Tailscale.
+var TailscaleName = func(ctx context.Context, a netip.Addr) string {
+	r := &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, network, "100.100.100.100:53")
+	}}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	names, err := r.LookupAddr(ctx, a.String())
+	if err != nil || len(names) == 0 {
+		return ""
+	}
+	return strings.TrimSuffix(names[0], ".")
+}
+
 // ListenAll serves on every address, and fails if any of them cannot be
 // served: half a bridge is worse than none.
 func ListenAll(addrs []netip.AddrPort) ([]net.Listener, []string, error) {

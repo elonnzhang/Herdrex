@@ -1,12 +1,18 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"io"
+	"log"
 	"net/netip"
+	"os"
 	"slices"
 	"testing"
 
 	"github.com/spf13/cobra"
+
+	"github.com/elonnzhang/herdrex/pkg/util"
 )
 
 func TestResolveAddr(t *testing.T) {
@@ -111,5 +117,37 @@ func TestRewriteLAN(t *testing.T) {
 		if got := rewriteLAN(tc.in); !slices.Equal(got, tc.want) {
 			t.Errorf("rewriteLAN(%v) = %v, want %v", tc.in, got, tc.want)
 		}
+	}
+}
+
+func TestLogListeningNamesIPv4AndTailscale(t *testing.T) {
+	old := util.TailscaleName
+	t.Cleanup(func() { util.TailscaleName = old })
+	util.TailscaleName = func(_ context.Context, a netip.Addr) string {
+		if a == netip.MustParseAddr("100.66.0.1") {
+			return "mac.tail.ts.net"
+		}
+		return ""
+	}
+	urls := []string{
+		"http://127.0.0.1:7395",
+		"http://100.66.0.1:7395",
+		"http://100.66.0.2:7395",
+		"http://[fd7a:115c:a1e0::1]:7395",
+	}
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	log.SetFlags(0)
+	t.Cleanup(func() { log.SetOutput(os.Stderr); log.SetFlags(log.LstdFlags) })
+	names := tailscaleNames(context.Background(), urls)
+	logListening("hx", urls, names, "hc: sock")
+	want := "hx listening on http://127.0.0.1:7395 (hc: sock)\n" +
+		"hx listening on http://mac.tail.ts.net:7395 (100.66.0.1; hc: sock)\n" +
+		"hx listening on http://100.66.0.2:7395 (hc: sock)\n"
+	if buf.String() != want {
+		t.Errorf("log:\n%s\nwant:\n%s", buf.String(), want)
+	}
+	if got := shownURLs([]string{"http://[::1]:7395", "http://[fd7a:115c:a1e0::1]:7395"}); len(got) != 2 {
+		t.Errorf("IPv6 only: shown %v, want both", got)
 	}
 }
