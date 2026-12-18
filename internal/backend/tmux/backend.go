@@ -64,7 +64,13 @@ type Backend struct {
 	statuses      map[string]statusState
 	sizes         map[string]backend.Size // block id -> size Common last applied
 	quiet         map[string]time.Time    // pane id -> size change that Common announces
+	rexWant       map[string][2]int       // tmux window id -> the size Rex wants for it
+	rexUsed       map[string]time.Time    // tmux window id -> when Rex last used it
+	natives       map[string]time.Time    // tmux window id -> last key in a native client on it, while one is
+	holds         map[string]sizeHold     // tmux window id -> Rex holds it at its size over native clients
 	nextRev       int64
+
+	arbMu sync.Mutex // one arbitrate at a time; taken before mu
 
 	hubMu     sync.Mutex // taken before mu when both are needed
 	hubClosed bool
@@ -103,6 +109,10 @@ func New(d tmuxctl.Driver, serverID string) *Backend {
 		statuses:      map[string]statusState{},
 		sizes:         map[string]backend.Size{},
 		quiet:         map[string]time.Time{},
+		rexWant:       map[string][2]int{},
+		rexUsed:       map[string]time.Time{},
+		natives:       map[string]time.Time{},
+		holds:         map[string]sizeHold{},
 		hubs:          map[string]*sessionHub{},
 		monitors:      map[string]*paneMonitor{},
 		nextRev:       max(time.Now().UnixMilli(), 1),
@@ -124,6 +134,9 @@ func (b *Backend) Close() {
 	b.mu.Lock()
 	b.closed = true
 	b.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	b.releaseHolds(ctx)
+	cancel()
 	b.closeAllHubs()
 }
 
@@ -437,6 +450,7 @@ func (b *Backend) Poll(ctx context.Context, every time.Duration) {
 
 // Watch follows tmux's control mode notifications and refreshes on them.
 func (b *Backend) Watch(ctx context.Context) {
+	go b.watchClients(ctx)
 	go func() {
 		for {
 			select {
@@ -684,26 +698,59 @@ func (b *Backend) ApplyBlockSize(ctx context.Context, t backend.BlockTarget, s b
 		target = win.TmuxID
 		curCols, curRows = win.Tmux.Width, win.Tmux.Height
 	}
-	if cols == curCols && rows == curRows {
+	if cols < 1 || rows < 1 || cols > 65535 || rows > 65535 {
 		return cellsChanged, nil
 	}
-	if cols < 1 || rows < 1 || cols > 65535 || rows > 65535 {
+	b.mu.Lock()
+	prevWant, hadWant := b.rexWant[target]
+	b.rexWant[target] = [2]int{cols, rows}
+	_, shared := b.natives[target]
+	b.mu.Unlock()
+	if !hadWant || prevWant != [2]int{cols, rows} {
+		// Only a new size counts as using the window: Rex asks again for
+		// the size it wants after a native client takes the window.
+		b.mu.Lock()
+		b.rexUsed[target] = time.Now()
+		b.mu.Unlock()
+	}
+	if cols == curCols && rows == curRows {
 		return cellsChanged, nil
 	}
 	b.mu.Lock()
 	b.quiet[addr] = time.Now().Add(3 * time.Second)
 	b.mu.Unlock()
-	if !b.resizeHubWindow(ctx, w.SessOf[addr], target, cols, rows) {
+	switch {
+	case shared:
+		b.arbitrate(ctx, target)
+	case !b.resizeHubWindow(ctx, w.SessOf[addr], target, cols, rows):
 		if err := b.D.ResizeWindow(ctx, target, uint16(cols), uint16(rows)); err != nil {
 			b.takeQuiet(addr)
 			return false, tmuxError(err)
 		}
 	}
 	if err := b.Refresh(ctx); err != nil {
-		return true, nil
+		b.takeQuiet(addr)
+		return false, nil
 	}
 	b.takeQuiet(addr)
-	return true, nil
+	// Report only a size tmux took: a native client may keep its own, and
+	// Rex must then hear the pane's real size, not the one it asked for.
+	return b.paneSizeIs(addr, blk.Float, w.WinOf[addr], cols, rows), nil
+}
+
+// paneSizeIs reports whether, in the latest snapshot, a floating pane has
+// cols x rows, or the window of a tiled one does.
+func (b *Backend) paneSizeIs(addr string, float bool, winKey string, cols, rows int) bool {
+	w := b.snapshot()
+	if w == nil {
+		return false
+	}
+	if float {
+		blk := w.ByAddr[addr]
+		return blk != nil && blk.Pane.Width == cols && blk.Pane.Height == rows
+	}
+	win := w.ByWin[winKey]
+	return win != nil && win.Tmux.Width == cols && win.Tmux.Height == rows
 }
 
 // takeQuiet reports whether a size change of the pane is one that Common
@@ -844,6 +891,7 @@ func (b *Backend) writeTerminalInput(ctx context.Context, addr string, data []by
 	if len(data) == 0 {
 		return nil
 	}
+	b.usedByRex(ctx, b.tmuxWindowOf(addr))
 	if h := b.hubFor(b.sessionOfAddr(addr)); h != nil {
 		if err := h.conn.SendBytes(ctx, addr, data); err == nil {
 			return nil

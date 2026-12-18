@@ -182,6 +182,7 @@ Go 没有虚方法，`Common` 里调用 `c.SessionView(...)` 只会调到自己�
 - **快照和 revision。** `Refresh` 读一次复用器的完整拓扑，算出每个会话视图的签名；签名变了，revision 前进，发 `session_view_changed`，有增删时发会话创建、销毁事件。`Watch` 订阅复用器的变化通知并触发 Refresh，`Poll` 定时 Refresh 兜底。后端自己发起的修改调用之后 `settle`：刷新一次，如果视图没变就主动把 revision 往前推，保证调用结果里的 revision 一定新于调用前。
 - **ID。** Rex 的 id 和复用器原生 id 双向映射，按 host 区分。
 - **数据流。** `DataSource` 为每个 block 返回一个服务函数：先发当前屏幕，再持续转发输出，并把客户端发来的输入写回复用器。同一个 block 的多个 Rex 数据流共用一条到复用器的连接（hub），由 hub 分发。连接的粒度取决于复用器：Herdr 每个 pane 一条直连终端连接；tmux 每个 session 一个 control client，因为 `%output` 只发给所属 session 的客户端。
+- **tmux 的窗口尺寸。** herdrex 的 control client 带 `ignore-size`，只要有原生客户端 attach 在同一个窗口上，tmux 就忽略它的尺寸。`internal/backend/tmux/clients.go` 因此按"最后使用的一端"决定尺寸：`watchClients` 每秒用 `list-clients` 读原生客户端最近一次按键的时间（`client_activity`，精确到秒），Rex 的输入和新尺寸记为 Rex 的使用时间。Rex 较新时用 `resize-window` 把窗口固定到 Rex 要的尺寸，先记下窗口原来的 `window-size`；原生客户端较新时恢复原值，交还给 tmux 自己的规则。最后一个原生客户端离开后，窗口回到 Rex 的尺寸；后端退出时恢复所有被改过的 `window-size`。`ApplyBlockSize` 只在 pane 真的变成请求的尺寸时返回 true，所以 Rex 收到的 `size_changed` 和数据流里的尺寸始终一致。
 
 ## 7. 一次调用的完整路径
 

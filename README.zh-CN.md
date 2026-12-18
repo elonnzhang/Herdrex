@@ -89,7 +89,7 @@ herdrex --daemon                           # 在后台运行,直到 kill PID
 
 不加 `--start` 时,桥接使用 socket 上已经在运行的 Herdr。加 `--start` 时,在这个 socket 新起一个 Herdr server,config 和 state 放在 socket 旁边(`x.sock` 对应 `x.d`),退出时停掉;socket 上已有 server 在运行,或会和你自己的 Herdr 共用 config 时拒绝。`--new` 在 `/tmp/herdrex-XXXX/herdr.sock` 起一个,退出时连同它的文件一起删掉。
 
-没指定 `--port` 和 `--listen` 时,每个后端有自己的默认端口:Herdr 7388、hc 7389、tmux 7390,经 SSH 时是 17388、17389、17390。默认端口被占用时,从 7395 到 7400(经 SSH 时 17395 到 17400)取第一个空闲的;显式指定 `--port` 时按指定的来。启动时还会打印后端在哪里运行,以及用它自己的客户端直接连上去的命令,例如 `HERDR_SOCKET_PATH=… herdr`、`tmux -S … attach`,远端的则是 `ssh -t HOST …`。
+没指定 `--port` 和 `--listen` 时,每个后端有自己的默认端口:Herdr 7388、hc 7389、tmux 7390,经 SSH 时是 17388、17389、17390。默认端口被占用时,从 7395 到 7400(经 SSH 时 17395 到 17400)取第一个空闲的;显式指定 `--port` 时按指定的来。启动时还会打印后端在哪里运行,以及用它自己的客户端直接连上去的命令,例如 `HERDR_SOCKET_PATH=… herdr`、`tmux -S … attach`,远端的则是 `ssh -t HOST …`。同一个 tmux 窗口同时开在 Rex 和 tmux 客户端里时,尺寸跟随最后使用的一端:在 Rex 里输入或改变大小,窗口就用 Rex 的尺寸;在 tmux 客户端里按一下键,约一秒内交还给它。
 
 herdrex 在前台运行,直到 Ctrl+C。加 `--daemon` 改在后台运行,在自己的会话里,关掉终端也不退出:桥接开始服务后才返回,失败时打印原因;日志写到 `<用户缓存目录>/herdrex/herdrex-PORT.log`(`--log FILE` 指定别的文件)。用它打印的 pid `kill PID` 停止,效果与 Ctrl+C 相同。
 

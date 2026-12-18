@@ -321,6 +321,28 @@ func (d *CLIDriver) ResizeWindow(ctx context.Context, id string, cols, rows uint
 	return err
 }
 
+func (d *CLIDriver) WindowOption(ctx context.Context, id, key string) (string, error) {
+	out, err := d.run(ctx, "show-options", "-wqv", "-t", id, key)
+	return strings.TrimRight(out, "\r\n"), err
+}
+
+func (d *CLIDriver) Clients(ctx context.Context) ([]Client, error) {
+	out, err := d.runNoStart(ctx, "list-clients", "-F", "#{client_control_mode}\t#{client_activity}\t#{session_id}\t#{window_id}")
+	if err != nil {
+		return nil, err
+	}
+	var cs []Client
+	for _, line := range lines(out) {
+		f := strings.Split(line, "\t")
+		if len(f) < 4 {
+			continue
+		}
+		act, _ := strconv.ParseInt(f[1], 10, 64)
+		cs = append(cs, Client{Control: f[0] == "1", Activity: act, Session: f[2], Window: f[3]})
+	}
+	return cs, nil
+}
+
 func (d *CLIDriver) SplitWindow(ctx context.Context, p SpawnParams) (SpawnResult, error) {
 	args := []string{"split-window", "-d", "-P", "-F", spawnFormat, "-t", p.TargetPane}
 	if p.Horizontal {

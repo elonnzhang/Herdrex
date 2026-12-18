@@ -137,6 +137,14 @@ type SessionStreamConn interface {
 	Close() error
 }
 
+// Client is a client attached to the tmux server.
+type Client struct {
+	Control  bool   // a control-mode client, such as herdrex's own
+	Activity int64  // when a key was last pressed in it, in Unix seconds
+	Session  string // the session it shows, such as $1
+	Window   string // that session's current window, such as @2
+}
+
 // Driver is what the bridge needs of tmux.
 type Driver interface {
 	Ping(ctx context.Context) (ServerInfo, error)
@@ -153,6 +161,11 @@ type Driver interface {
 	SelectWindow(ctx context.Context, sessionID, windowID string) error
 	MoveWindow(ctx context.Context, srcSessionID, windowID, dstSessionID, beforeWindowID string, focus bool) error
 	ResizeWindow(ctx context.Context, windowID string, cols, rows uint16) error
+	// WindowOption is the window's own value of an option, such as
+	// window-size; "" when the window does not set it.
+	WindowOption(ctx context.Context, windowID, key string) (string, error)
+	// Clients lists the clients attached to the server.
+	Clients(ctx context.Context) ([]Client, error)
 	SplitWindow(ctx context.Context, p SpawnParams) (SpawnResult, error)
 	KillPane(ctx context.Context, paneID string) error
 	SelectPane(ctx context.Context, paneID string, keepZoom bool) error

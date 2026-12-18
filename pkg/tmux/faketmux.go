@@ -28,6 +28,7 @@ type FakeServer struct {
 	watchers map[int]func()
 	nextW    int
 	pings    int
+	clients  []Client
 }
 
 type fakeSession struct {
@@ -373,9 +374,33 @@ func (f *FakeServer) ResizeWindow(_ context.Context, id string, cols, rows uint1
 		var w *fakeWindow
 		if w, err = f.windowLocked(id); err == nil {
 			w.w, w.h = int(cols), int(rows)
+			w.opts["window-size"] = "manual" // as tmux's resize-window does
 		}
 	})
 	return err
+}
+
+func (f *FakeServer) WindowOption(_ context.Context, id, key string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	w, err := f.windowLocked(id)
+	if err != nil {
+		return "", err
+	}
+	return w.opts[key], nil
+}
+
+// SetClients sets the clients that Clients lists.
+func (f *FakeServer) SetClients(cs []Client) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.clients = slices.Clone(cs)
+}
+
+func (f *FakeServer) Clients(context.Context) ([]Client, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.clients), nil
 }
 
 // insertLeafLocked splits the leaf anchor of tree with pane.
