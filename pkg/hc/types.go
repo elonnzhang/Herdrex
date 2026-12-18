@@ -146,9 +146,20 @@ func (s *SignalString) UnmarshalJSON(data []byte) error {
 
 // Foreground describes the terminal's current foreground process group leader.
 type Foreground struct {
-	PID  int    `json:"pid"`
-	Name string `json:"name"`
-	CWD  string `json:"cwd,omitempty"`
+	PID  int      `json:"pid"`
+	Name string   `json:"name"`
+	CWD  string   `json:"cwd,omitempty"`
+	Argv []string `json:"argv,omitempty"`
+}
+
+// Argv0 returns the foreground process's argv[0], or "" when hc did not
+// report one. Rex uses it to recognise agents whose process title (Name) is
+// not the command, e.g. Claude Code reports its version as the title.
+func (f *Foreground) Argv0() string {
+	if f == nil || len(f.Argv) == 0 {
+		return ""
+	}
+	return f.Argv[0]
 }
 
 // Terminal is one terminal reported by terminal.list / terminal.get.

@@ -114,6 +114,7 @@ func (b *Backend) TerminalProcess(ctx context.Context, _ *server.Client, t backe
 			User:   uname,
 			Name:   term.Foreground.Name,
 			Cwd:    optional(term.Foreground.CWD),
+			Argv0:  optional(term.Foreground.Argv0()),
 		}
 	}
 	if term.ExitCode != nil {
