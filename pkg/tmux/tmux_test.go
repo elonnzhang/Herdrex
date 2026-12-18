@@ -321,7 +321,7 @@ func TestRealTmux(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor("typed output", func() bool { return strings.Contains(live.String(), "中文_42") })
-	if err := st.SendBytes(ctx, a.PaneID, []byte("trap 'echo wi''nched' WINCH; echo tr''apped\r")); err != nil {
+	if err := st.SendBytes(ctx, a.PaneID, []byte("trap 'echo wi''nched' WINCH; sleep 60 & echo tr''apped; wait; kill %1 2>/dev/null\r")); err != nil {
 		t.Fatal(err)
 	}
 	waitFor("the trap", func() bool { return strings.Contains(live.String(), "trapped") })
