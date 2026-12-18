@@ -9,14 +9,14 @@ herdrex 把一个 Herdr server 当作 Rex host 提供出去,Rex.app 和 `rex` �
 | 用法 | herdrex 在 | Herdr 在 | 启动 |
 |---|---|---|---|
 | [一:本机的 Herdr](#3-用法一本机的-herdr) | 本机 | 本机 | 在本机 `herdrex` |
-| [二:经 SSH 拿来远端的 Herdr](#4-用法二经-ssh-拿来远端的-herdr) | 本机 | 远端 | 在本机 `herdrex ssh HOST` |
+| [二:经 SSH 拿来远端的 Herdr](#4-用法二经-ssh-拿来远端的-herdr) | 本机 | 远端 | 在本机 `herdrex --remote ssh://HOST` |
 | [三:herdrex 跑在远端](#5-用法三herdrex-跑在远端) | 远端 | 远端 | 在远端 `herdrex --daemon` |
 | [四:`herdr-core` (`hc`) 后端](#55-用法四herdr-core-hc-后端) | 本机 | 本机及 `hc machine` 远端 | 在本机 `herdrex hc`（可选 `--multi-host`） |
 
 怎样选:
 
 - Herdr 就在本机:用法一。
-- Herdr 在另一台机器上,那边只想装 Herdr,能 `ssh` 登录:用法二。本机要一直开着 `herdrex ssh`。
+- Herdr 在另一台机器上,那边只想装 Herdr,能 `ssh` 登录:用法二。本机要一直开着 `herdrex --remote`。
 - 远端常开(比如一台服务器),想从几台设备连,或者不想在本机开着 herdrex:用法三。远端要装 herdrex。
 
 ### 1.1 和监听方式组合
@@ -32,7 +32,7 @@ herdrex 把一个 Herdr server 当作 Rex host 提供出去,Rex.app 和 `rex` �
 
 - 三种 HTTP 可以叠加:`--ts`、`--lan` 在回环地址之外另加地址,例如 `herdrex --ts --lan --allow 192.168.1.0/24`。
 - Unix socket 只能单独用,不能和 `--ip`、`--port`、`--ts`、`--lan`、`--allow`、`--allow-for` 一起用。
-- `herdrex ssh` 只在 HTTP 上提供,不接受 `--listen`。
+- `herdrex --remote` 只在 HTTP 上提供,不接受 `--listen`。
 - 每种方式的细节和谁能连进来,见第 6 节。
 
 Herdr 一侧也可以组合,三种用法都能用:连已经在运行的 Herdr(默认找到的,或 `--herdr-socket` 指定的),`--start --herdr-socket X` 在 X 新起一个,`--new` 在 `/tmp` 下新起一个、退出时删掉。用法一、三见第 3.3 节,用法二见第 4 节。
@@ -69,7 +69,7 @@ Rex 的 ID 由 Herdr 的 ID 和 Herdr socket 的绝对路径算出。同一个 s
 
 已经用 Homebrew 装过的,`install.sh` 不会覆盖它,会提示改用 `brew upgrade`。
 
-`herdrex --version` 看版本,`herdrex --help`、`herdrex ssh --help` 看全部参数。
+`herdrex --version` 看版本,`herdrex --help`、`herdrex tmux --help` 这样看各后端的全部参数,包括 `--remote`。
 
 ## 3. 用法一:本机的 Herdr
 
@@ -141,30 +141,33 @@ herdrex --daemon    # 在后台运行,见第 8 节
 herdrex 在本机,Herdr 在远端。远端不用装 herdrex,也不用开端口:能 `ssh HOST` 登录、远端有 Herdr 就行。
 
 ```sh
-herdrex ssh HOST                  # HOST 是 SSH config 里的别名
-herdrex ssh -p 2222 user@host     # ssh 的连接选项写在目标前面,原样传给 ssh
-herdrex ssh --add-host=box HOST   # 同时加成 Rex host "box"
+herdrex --remote ssh://HOST                  # HOST 是 SSH config 里的别名
+herdrex --remote ssh://user@host:2222        # 任意用户、主机和 SSH 端口
+herdrex --remote ssh://HOST --ssh-option ProxyJump=jump  # SSH config 里没设的选项,等同 ssh -o
+herdrex --remote ssh://HOST --add-host=box   # 同时加成 Rex host "box"
 ```
 
-`herdrex ssh` 在远端运行 `herdr status --json` 找到 Herdr 的 socket,把 Herdr 的两个 socket 经 SSH 转到本机,再在本机的 `127.0.0.1` 上提供。那台机器上的 pane 在 Rex.app 里和本地的一样用。它在前台运行,Ctrl+C 关掉桥接和 SSH 连接;没有 `--daemon`。
+`--remote` 的写法与 `rex -S` 的 ssh 地址相同:`ssh://[USER@]HOST[:PORT][/SOCKET]`。PORT 是 SSH 端口;SOCKET 是远端后端的 socket,Herdr 下等同于 `--herdr-socket`;IPv6 地址写在方括号里,如 `ssh://[2001:db8::1]:2222`。URL 里不能带密码、查询串和片段。
+
+`herdrex --remote` 在远端运行 `herdr status --json` 找到 Herdr 的 socket,把 Herdr 的两个 socket 经 SSH 转到本机,再在本机的 `127.0.0.1` 上提供。那台机器上的 pane 在 Rex.app 里和本地的一样用。它默认在前台运行,Ctrl+C 关掉桥接和 SSH 连接;加 `--daemon` 改在后台运行。
 
 远端用哪个 Herdr:
 
 | 命令 | 远端的 Herdr | 退出时 |
 |---|---|---|
-| `herdrex ssh HOST` | `herdr` 在远端找到的那个,必须已在运行 | 不动它 |
-| `herdrex ssh --herdr-socket /tmp/x.sock HOST` | 远端这个 socket 上的 | 不动它 |
-| `herdrex ssh --start --herdr-socket /tmp/x.sock HOST` | 在远端这个 socket 新起一个 | 停掉它,删掉它的文件 |
-| `herdrex ssh --new HOST` | 在远端 `/tmp/herdrex-XXXX/herdr.sock` 新起一个 | 停掉它,删掉它的文件 |
+| `herdrex --remote ssh://HOST` | `herdr` 在远端找到的那个,必须已在运行 | 不动它 |
+| `herdrex --remote ssh://HOST/tmp/x.sock` | 远端这个 socket 上的 | 不动它 |
+| `herdrex --remote ssh://HOST/tmp/x.sock --start` | 在远端这个 socket 新起一个 | 停掉它,删掉它的文件 |
+| `herdrex --remote ssh://HOST --new` | 在远端 `/tmp/herdrex-XXXX/herdr.sock` 新起一个 | 停掉它,删掉它的文件 |
 
 要注意的:
 
 - 本地端口默认 17388(hc 17389、tmux 17390),被占用时从 17395 到 17400 取第一个空闲的;给了 `--port` 就只用那个端口。
-- 只在 HTTP 上提供:不接受 `--ip`、`--listen`,总在 `127.0.0.1` 上,`--ts`、`--lan` 另加地址,把远端的 Herdr 再给其他设备用(第 6 节)。`--lan`、`--ts`、`--allow`、`--allow-for` 写在目标前后都可以。
+- 只在 HTTP 上提供:不接受 `--ip`、`--listen`,总在 `127.0.0.1` 上,`--ts`、`--lan` 另加地址,把远端的 Herdr 再给其他设备用(第 6 节)。
 - 远端的 `herdr` 要在 PATH 上,或者在 `~/.local/bin`、`~/.cargo/bin`、`~/bin`、`/opt/homebrew/bin`、`/usr/local/bin` 里。在别处时,在远端的 `~/.zshenv`(或非交互 shell 会读的其他文件)里把它加进 PATH:非交互 SSH 不读 `.zshrc`。
-- `--herdr-socket` 写远端的绝对路径,不能含 `:`。
-- 不接受远端命令,也不接受 ssh 的 `-N` 和 `-f`(包括 `-vN` 这样的合并写法):这条 SSH 连接就是要一直开着的隧道。
-- 同一个目标同时只能有一个 `herdrex ssh`。
+- 远端的 socket(URL 路径或 `--herdr-socket`)写绝对路径,不能含 `:`。
+- `--ssh-option` 不接受 `ForkAfterAuthentication`、`SessionType`、`StdinNull`、`RemoteCommand` 和 `RequestTTY`(即 ssh 的 `-f`、`-N`、`-n`、远端命令和 `-t`):这条 SSH 连接就是要一直开着的隧道。
+- 同一个目标同时只能有一个 `herdrex --remote`。
 - 粘贴进 pane 的文件经同一条 SSH 连接写到远端的 `$TMPDIR/herdrex-upload-*`,pane 里拿到的是远端的路径。
 - 远端 pane 里用不了本机的 ssh-agent。
 
@@ -208,7 +211,7 @@ herdrex hc --new --daemon          # 在 /tmp 下起隔离 hc 并在后台运行
 
 ## 6. 监听方式
 
-herdrex 没有鉴权:能连上的人能读每个 pane,也能往里打字。所以默认只监听 `127.0.0.1`,其他设备连进来要显式打开。下面四种方式在三种用法里通用(Unix socket 除外,`herdrex ssh` 不能用),组合见第 1.1 节。
+herdrex 没有鉴权:能连上的人能读每个 pane,也能往里打字。所以默认只监听 `127.0.0.1`,其他设备连进来要显式打开。下面四种方式在三种用法里通用(Unix socket 除外,`herdrex --remote` 不能用),组合见第 1.1 节。
 
 ### 6.1 回环 HTTP(默认)
 
@@ -364,7 +367,7 @@ stop it with: kill 43985
 - 日志默认在 `<用户缓存目录>/herdrex/herdrex-PORT.log`:macOS 是 `~/Library/Caches/herdrex/`,Linux 是 `~/.cache/herdrex/`(设了 `XDG_CACHE_HOME` 时在它下面)。在 Unix socket 上提供时文件名不同,见第 6.4 节。`--log FILE` 换一个文件,只能和 `--daemon` 一起用。
 - `kill PID` 的效果和 Ctrl+C 一样。和 `--start`、`--new` 一起用时,它起的 Herdr 也一起停掉。
 - 后台运行时不打印二维码,Rex.app 要填的地址在日志里。
-- `herdrex ssh` 和 `herdrex test` 没有 `--daemon`,只在前台运行。
+- `herdrex test` 没有 `--daemon`,只在前台运行。
 
 ## 9. 升级
 
@@ -404,9 +407,9 @@ Herdr 和 Rex 的模型不完全一样,下面这些会影响使用（其中命�
 | `--listen: unix socket PATH: another server listens there` | 已经有程序在这个 socket 上监听,比如另一个 herdrex。停掉它,或者换一个路径 |
 | `--listen: unix socket PATH: the path is N bytes; ...` | socket 路径太长,换一个短一些的 |
 | 另一台机器连不上 `ssh://` 的 host | SSH 登录用户要和运行 herdrex 的用户相同,sshd 要允许 Unix socket 转发,路径要和 herdrex 打印的一致,见第 6.4 节 |
-| `herdr not found on PATH ...`(`herdrex ssh`) | 远端非交互 shell 找不到 `herdr`,见第 4 节 |
-| `Herdr is not running on HOST ...`(`herdrex ssh`) | 远端 Herdr 没在运行。到远端启动它,或者加 `--new` |
-| `an SSH bridge for HOST is already running` | 已经有一个 `herdrex ssh HOST` 在运行。用那一个,或者先停掉它 |
+| `herdr not found on PATH ...`(`herdrex --remote`) | 远端非交互 shell 找不到 `herdr`,见第 4 节 |
+| `Herdr is not running on HOST ...`(`herdrex --remote`) | 远端 Herdr 没在运行。到远端启动它,或者加 `--new` |
+| `an SSH bridge for HOST is already running` | 已经有一个 `herdrex --remote ssh://HOST` 在运行。用那一个,或者先停掉它 |
 | Rex.app 停在 "Opening terminal..." | 另一个客户端正在读同一个 pane 的长回滚(最长约 20 秒),Herdr 暂时拒绝连接,稍后重连就好。用法二走第三种转发时,也可能是 SSH 会话数用完了,见第 4 节 |
 | `rex split -- htop` 只出来一个空 shell | 新建时的命令不会运行,建好后用 `rex send`,见第 7.2 节 |
 | Herdr TUI 里某个 pane 显示不全 | Rex 正连着它,尺寸跟 Rex.app 走。关掉 Rex 里这个终端后恢复 |

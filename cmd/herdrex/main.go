@@ -102,7 +102,7 @@ type options struct {
 	socket    string           // --listen unix:///PATH: serve on this socket alone
 	listeners []net.Listener   // sockets already bound by a subcommand; nil binds addr and the --lan, --ts ones
 	files     backend.Files    // where the panes' files are, for uploads and downloads; nil for this machine
-	sshHost   string           // herdrex ssh: the destination, for the registry record
+	sshHost   string           // --remote: [USER@]HOST[:PORT], for the registry record
 	backend   registry.Backend // "" / "herdr" for legacy Herdr, "hc" for herdr-core
 }
 

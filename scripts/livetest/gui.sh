@@ -5,7 +5,7 @@
 # keeps one test host, 127.0.0.1, and reconnects to whichever bridge serves
 # it.
 #
-#   scripts/livetest/gui.sh ctr-herdr ssh -p 2222 hx@127.0.0.1 --new
+#   scripts/livetest/gui.sh ctr-herdr --remote ssh://hx@127.0.0.1:2222 --new
 #   GUI_ARGS=--remove-host scripts/livetest/gui.sh tmux tmux --new
 . "$(dirname "$0")/lib.sh"
 GUI_PORT=${GUI_PORT:-7399}

@@ -52,25 +52,30 @@ func (o *tmuxOptions) info() hostInfo {
 		title:       "a tmux server",
 		defaultHost: defaultTmuxHost,
 		port:        7390,
+		socketFlag:  "tmux-socket",
 		backend:     registry.BackendTmux,
 		long:        tmuxLong,
 		example:     tmuxExample,
 		testLong: `test starts a tmux server of its own under /tmp, serves it as a Rex host and adds that host to your Rex hosts, so you can try the tmux backend in Rex.app or with rex -S ` + testTmuxHost + ` without touching your own tmux.
 
 Ctrl+C removes the Rex host (or restores an existing one), stops the isolated tmux server and removes its files.`,
-		sshLong:    "By default it serves the remote host's default tmux server. --tmux-socket PATH and --tmux-name NAME name another one there (spelled long: -S and -L are ssh's). --start starts a server there and stops it on exit; --new starts one of its own and stops it on exit. Every tmux command runs over the shared SSH connection.",
-		sshExample: "\n  herdrex tmux ssh --tmux-name work HOST\n  herdrex tmux ssh --new HOST",
+		remoteLong: "With --remote it serves HOST's default tmux server; SOCKET (--tmux-socket, -S) or --tmux-name (-L) names another one there. --start starts a server there and stops it on exit; --new starts one of its own there and stops it on exit. Every tmux command, and the control-mode client of each attached session, runs over the shared SSH connection.",
+		remoteExample: `
+
+  # serve the tmux server named work on another machine, here on 127.0.0.1:17390
+  herdrex tmux --remote ssh://you@box --tmux-name work
+
+  # serve the tmux server at a socket there
+  herdrex tmux --remote ssh://box/tmp/tmux-501/default
+
+  # start a tmux server of its own there, serve it, stop it on Ctrl+C
+  herdrex tmux --remote ssh://box --new`,
 	}
 }
 
-func (o *tmuxOptions) addFlags(f *pflag.FlagSet, remote bool) {
-	if remote {
-		f.StringVar(&o.tmuxSocket, "tmux-socket", "", "socket path of the tmux server on the remote host (tmux -S); default: its default socket")
-		f.StringVar(&o.tmuxName, "tmux-name", "", "socket name of the tmux server on the remote host (tmux -L)")
-	} else {
-		f.StringVarP(&o.tmuxSocket, "tmux-socket", "S", "", "socket path of the tmux server (tmux -S); default: the tmux this process runs in ($TMUX), else tmux's default socket")
-		f.StringVarP(&o.tmuxName, "tmux-name", "L", "", "socket name of the tmux server (tmux -L)")
-	}
+func (o *tmuxOptions) addFlags(f *pflag.FlagSet) {
+	f.StringVarP(&o.tmuxSocket, "tmux-socket", "S", "", "socket path of the tmux server (tmux -S); default: the tmux this process runs in ($TMUX), else tmux's\ndefault socket; with --remote, on that host, where the default is tmux's default socket")
+	f.StringVarP(&o.tmuxName, "tmux-name", "L", "", "socket name of the tmux server (tmux -L); with --remote, on that host")
 	f.BoolVar(&o.start, "start", false, "start a tmux server at --tmux-socket or --tmux-name, and stop it on exit")
 	f.BoolVar(&o.temp, "new", false, "start a tmux server of its own (tmux -L herdrex-test-XXXX), serve it, and stop it on exit")
 }

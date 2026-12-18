@@ -301,36 +301,44 @@ function M.setup(opts)
     fail("herdrex started as pid " .. tostring(pid) .. " but herdrex ls does not list it")
   end
 
-  -- start_ssh runs herdrex ssh HOST in the background, logging to a file,
-  -- and waits until it serves. herdrex ssh picks its own port.
+  -- start_ssh runs herdrex --remote ssh://HOST in the background, logging to
+  -- a file, and waits until it serves. It picks its own port. HOST may be
+  -- written with or without ssh://; herdrex ls lists it as written, without
+  -- ssh:// and a bare trailing /, which is how a running one is found.
   local function start_ssh(host)
-    if not host:match("^[%w%._@%-]+$") then fail("herdrex: " .. host .. " is not an SSH destination") end
-    for _, b in ipairs(bridges()) do
-      if b.ssh_host == host then return b end
+    local url = host:match("^ssh://") and host or ("ssh://" .. host)
+    local name = (url:sub(7):gsub("^([^/]*)/$", "%1"))
+    local dest = name:match("^[^/]*")
+    if dest == "" or not dest:match("^[%w%._@:%[%]%-]+$") or dest:match("^%-") or dest:match("@%-") then
+      fail("herdrex: " .. host .. " is not an SSH destination")
     end
-    local log = (os.getenv("HOME") or "/tmp") .. "/Library/Logs/herdrex/ssh-" .. host:gsub("[^%w%.%-]", "_") .. ".log"
+    local function mine(b) return b.ssh_host == name and b.backend ~= "hc" and b.backend ~= "tmux" end
+    for _, b in ipairs(bridges()) do
+      if mine(b) then return b end
+    end
+    local log = (os.getenv("HOME") or "/tmp") .. "/Library/Logs/herdrex/ssh-" .. name:gsub("[^%w%.%-]", "_") .. ".log"
     local h, err = rex.exec.start({ "sh", "-c",
-      'mkdir -p "$(dirname "$2")" && exec "$0" ssh "$1" >>"$2" 2>&1 </dev/null', bin, host, log },
+      'mkdir -p "$(dirname "$2")" && exec "$0" --remote "$1" >>"$2" 2>&1 </dev/null', bin, url, log },
       { env = env, detach = true, stdout = false, stderr = false })
-    if h == nil then fail("herdrex ssh: " .. tostring(err)) end
+    if h == nil then fail("herdrex --remote: " .. tostring(err)) end
     local deadline = os.time() + SSH_WAIT
     while os.time() < deadline do
       for _, b in ipairs(bridges()) do
-        if b.ssh_host == host then return b end
+        if mine(b) then return b end
       end
       local r = h:wait(0.5)
       if r ~= nil then
         local f = io.open(log, "r")
         local text = f and f:read("*a") or ""
         if f then f:close() end
-        fail("herdrex ssh " .. host .. " stopped:\n" .. tail(text, 6))
+        fail("herdrex --remote " .. url .. " stopped:\n" .. tail(text, 6))
       end
     end
     for _, b in ipairs(bridges()) do
-      if b.ssh_host == host then return b end
+      if mine(b) then return b end
     end
     h:kill()
-    fail("herdrex ssh " .. host .. " did not serve within " .. SSH_WAIT .. "s; its log is " .. log)
+    fail("herdrex --remote " .. url .. " did not serve within " .. SSH_WAIT .. "s; its log is " .. log)
   end
 
   local function start(ctx, args)
@@ -345,7 +353,7 @@ function M.setup(opts)
           { id = "new", title = "A new Herdr", subtitle = "Under /tmp, removed when the bridge stops", icon = "plus" },
           { id = "hc", title = "This Host's herdr-core (hc)", subtitle = "herdrex hc (local + remote hc machines)", icon = "terminal" },
           { id = "hc-new", title = "A new herdr-core (hc)", subtitle = "Under /tmp, removed when the bridge stops", icon = "plus" },
-          { id = "ssh", title = "A Herdr over SSH…", subtitle = "herdrex ssh HOST", icon = "globe" },
+          { id = "ssh", title = "A Herdr over SSH…", subtitle = "herdrex --remote ssh://HOST", icon = "globe" },
         },
       })
       if source == nil then
@@ -377,7 +385,7 @@ function M.setup(opts)
     local host = args and args.host
     if host == nil then
       local why
-      host, why = rex.ui.input({ title = "SSH host", placeholder = "user@host or ~/.ssh/config Host" })
+      host, why = rex.ui.input({ title = "SSH host", placeholder = "user@host, a ~/.ssh/config Host, or ssh://user@host:port" })
       if host == nil then
         if why == "cancelled" then return nil end
         fail("herdrex: no answer (" .. tostring(why) .. ")")

@@ -4,12 +4,12 @@
 #
 #   local      tmux, Herdr and hc started with --new on this machine:
 #              liveprobe, then the rex CLI.
-#   container  the same through `herdrex BACKEND ssh` to the container that
+#   container  the same through `herdrex BACKEND --remote` to the container that
 #              container.sh runs (start it first).
 #   gui        Rex.app through LCU against the container's three backends,
 #              one after another on port 7399; needs an unlocked screen.
 #              GUI_ARGS goes to gui_test.py, such as GUI_ARGS=--remove-host.
-#   ssh        `herdrex ssh HOST --new` (Herdr) for each HOST in SSH_HOSTS,
+#   ssh        `herdrex --remote ssh://HOST --new` (Herdr) for each HOST in SSH_HOSTS,
 #              and tmux there too if TMUX_SSH_HOSTS lists it.
 #
 # It never touches your running Herdr, hc, tmux, Rex server or bridges: each
@@ -37,29 +37,29 @@ for part in "$@"; do
 		"$D/container.sh" status >/dev/null || { echo "container not running: scripts/livetest/container.sh up" >&2; exit 1; }
 		# shellcheck disable=SC2086
 		{
-			run "$D/probe.sh" ctr-tmux 7396 tmux ssh $CTR_SSH --new
-			run "$D/probe.sh" ctr-herdr 7397 ssh $CTR_SSH --new
-			run "$D/probe.sh" ctr-hc 7398 hc ssh $CTR_SSH
-			run "$D/rex_cli.sh" ctr-tmux 7396 tmux ssh $CTR_SSH --new
-			run "$D/rex_cli.sh" ctr-herdr 7397 ssh $CTR_SSH --new
-			run "$D/rex_cli.sh" ctr-hc 7398 hc ssh $CTR_SSH
+			run "$D/probe.sh" ctr-tmux 7396 tmux $CTR_REMOTE --new
+			run "$D/probe.sh" ctr-herdr 7397 $CTR_REMOTE --new
+			run "$D/probe.sh" ctr-hc 7398 hc $CTR_REMOTE
+			run "$D/rex_cli.sh" ctr-tmux 7396 tmux $CTR_REMOTE --new
+			run "$D/rex_cli.sh" ctr-herdr 7397 $CTR_REMOTE --new
+			run "$D/rex_cli.sh" ctr-hc 7398 hc $CTR_REMOTE
 		}
 		;;
 	gui)
 		"$D/container.sh" status >/dev/null || { echo "container not running: scripts/livetest/container.sh up" >&2; exit 1; }
 		# shellcheck disable=SC2086
 		{
-			run "$D/gui.sh" ctr-herdr ssh $CTR_SSH --new
-			run "$D/gui.sh" ctr-tmux tmux ssh $CTR_SSH --new
-			run "$D/gui.sh" ctr-hc hc ssh $CTR_SSH
+			run "$D/gui.sh" ctr-herdr $CTR_REMOTE --new
+			run "$D/gui.sh" ctr-tmux tmux $CTR_REMOTE --new
+			run "$D/gui.sh" ctr-hc hc $CTR_REMOTE
 		}
 		;;
 	ssh)
 		for h in ${SSH_HOSTS:-}; do
-			run "$D/probe.sh" "ssh-$h" 7394 ssh "$h" --new
+			run "$D/probe.sh" "ssh-$h" 7394 --remote "ssh://$h" --new
 		done
 		for h in ${TMUX_SSH_HOSTS:-}; do
-			run "$D/probe.sh" "ssh-tmux-$h" 7395 tmux ssh "$h" --new
+			run "$D/probe.sh" "ssh-tmux-$h" 7395 tmux --remote "ssh://$h" --new
 		done
 		;;
 	*)

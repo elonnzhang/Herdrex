@@ -6,7 +6,7 @@
 #
 #   HERDR_LINUX=~/Downloads/herdr HC_LINUX=~/Downloads/herdr-core scripts/livetest/container.sh up
 #
-# `up` also starts an hc server in it, for `herdrex hc ssh`. Your first SSH
+# `up` also starts an hc server in it, for `herdrex hc --remote`. Your first SSH
 # public key in ~/.ssh logs in.
 . "$(dirname "$0")/lib.sh"
 NAME=herdrex-test-remote

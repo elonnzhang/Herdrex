@@ -75,25 +75,24 @@ func (o *hcOptions) info() hostInfo {
 		title:       "herdr-core (hc)",
 		defaultHost: defaultHCHost,
 		port:        7389,
+		socketFlag:  "hc-socket",
 		backend:     registry.BackendHC,
 		long:        hcLong,
 		example:     hcExample,
 		testLong: `test starts an isolated herdr-core (hc) server under /tmp, serves it as a Rex host and adds that host to your Rex hosts, so you can try the hc backend in Rex.app or with rex -S ` + testHCHost + ` without touching your own hc or Herdr.
 
 Ctrl+C removes the Rex host (or restores an existing one), stops the isolated hc server and removes its files.`,
-		sshLong:    "It talks to herdr-core on the remote host through hc connect over the shared SSH connection: by default the session hc picks there, or --hc-session NAME, or the socket --hc-socket PATH. --new and --multi-host are not supported over ssh.",
-		sshExample: "\n  herdrex hc ssh --hc-session work HOST",
+		remoteLong: "With --remote it talks to herdr-core on HOST through hc connect over the shared SSH connection: by default the session hc picks there, or --hc-session NAME, or SOCKET (--hc-socket). --new, --connect and --multi-host cannot be used with --remote.",
+		remoteExample: `
+
+  # serve the hc session work on another machine, here on 127.0.0.1:17389
+  herdrex hc --remote ssh://you@box --hc-session work`,
 	}
 }
 
-func (o *hcOptions) addFlags(f *pflag.FlagSet, remote bool) {
-	if remote {
-		f.StringVar(&o.hcSocket, "hc-socket", "", "herdr-core Unix socket path on the remote host (default: the one hc connect finds there)")
-		f.StringVar(&o.hcSession, "hc-session", "", "herdr-core session name on the remote host (default: the one hc connect picks there)")
-		return
-	}
-	f.StringVar(&o.hcSocket, "hc-socket", "", "herdr-core Unix socket path (default: $HC_SOCKET, then $XDG_STATE_HOME/herdr-core/<session>/<session>.sock)")
-	f.StringVar(&o.hcSession, "hc-session", "", "herdr-core session name (default: $HC_SESSION, then \"default\")")
+func (o *hcOptions) addFlags(f *pflag.FlagSet) {
+	f.StringVar(&o.hcSocket, "hc-socket", "", "herdr-core Unix socket path (default: $HC_SOCKET, then $XDG_STATE_HOME/herdr-core/<session>/<session>.sock);\nwith --remote, on that host (default: the one hc connect finds there)")
+	f.StringVar(&o.hcSession, "hc-session", "", "herdr-core session name (default: $HC_SESSION, then \"default\"); with --remote, on that host\n(default: the one hc connect picks there)")
 	f.BoolVar(&o.connect, "connect", false, "connect via 'hc connect' stdin/stdout instead of dialing the Unix socket directly")
 	f.BoolVar(&o.temp, "new", false, "start an isolated herdr-core server under /tmp (/tmp/herdrex-hc-XXXX/hc.sock), serve it, and stop and remove it on exit")
 	f.BoolVar(&o.multiHost, "multi-host", false, "serve local hc on the primary address and each non-temporary remote machine on its own persisted port or sibling Unix socket")
@@ -101,8 +100,10 @@ func (o *hcOptions) addFlags(f *pflag.FlagSet, remote bool) {
 
 func (o *hcOptions) testFlags(*pflag.FlagSet) { o.temp = true }
 
-func (o *hcOptions) check(f *pflag.FlagSet, _ bool) error {
+func (o *hcOptions) check(f *pflag.FlagSet, remote bool) error {
 	switch {
+	case remote && (o.temp || o.connect || o.multiHost):
+		return fmt.Errorf("--new, --connect and --multi-host cannot be used with --remote")
 	case o.temp && f.Changed("hc-socket"):
 		return fmt.Errorf("--new picks the socket itself and cannot be used with --hc-socket")
 	case o.temp && f.Changed("hc-session"):

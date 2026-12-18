@@ -4,12 +4,13 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
-	"io"
 	"log"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,106 +20,125 @@ import (
 	"github.com/elonnzhang/herdrex/pkg/util"
 )
 
-// sshTarget is the destination of herdrex NAME ssh, with ssh's own options.
+// sshTarget is the destination of --remote, with ssh's own options.
 type sshTarget struct {
 	sshArgs []string
-	host    string
+	host    string // [USER@]HOST, as ssh takes it
+	name    string // [USER@]HOST[:PORT][/SOCKET] as given, for herdrex ls
 }
 
-// parseHostSSH splits args into h's flags, which are parsed into h, and ssh's
-// options and destination, which are kept in order for ssh. h's flags are
-// spelled long; a short option is ssh's.
-func parseHostSSH(h host, args []string) (t sshTarget, err error) {
-	fs := pflag.NewFlagSet("herdrex "+h.info().name+" ssh", pflag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	sshFlags(fs, h)
+// remoteUsage is how --remote is written, as Rex writes an ssh:// endpoint.
+const remoteUsage = "ssh://[USER@]HOST[:PORT][/SOCKET]"
 
-	valueOptions := "BbcDEeFikJLlmOoQpRSWw"
-	var own []string
-	args = rewriteLAN(args)
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		name, _, hasValue := strings.Cut(strings.TrimPrefix(arg, "--"), "=")
-		switch f := fs.Lookup(name); {
-		case arg == "--":
-			i++
-			if i == len(args) {
-				return t, fmt.Errorf("SSH destination is required")
-			}
-			if t.host != "" {
-				return t, fmt.Errorf("remote commands are not supported")
-			}
-			t.host = args[i]
-		case strings.HasPrefix(arg, "--") && f != nil:
-			own = append(own, arg)
-			if !hasValue && f.NoOptDefVal == "" { // the value is the next argument
-				i++
-				if i == len(args) {
-					return t, fmt.Errorf("%s needs a value", arg)
-				}
-				own = append(own, args[i])
-			}
-		case strings.HasPrefix(arg, "--"):
-			return t, fmt.Errorf("unknown flag %s for herdrex %s ssh", name, h.info().name)
-		case strings.HasPrefix(arg, "-"):
-			if t.host != "" {
-				return t, fmt.Errorf("SSH options must come before the destination; %q came after it", arg)
-			}
-			if len(arg) < 2 {
-				return t, fmt.Errorf("invalid SSH option %q", arg)
-			}
-			needsValue, err := sshShortOptions(arg, valueOptions)
-			if err != nil {
-				return t, err
-			}
-			t.sshArgs = append(t.sshArgs, arg)
-			if needsValue {
-				i++
-				if i == len(args) {
-					return t, fmt.Errorf("SSH option %q needs a value", arg)
-				}
-				t.sshArgs = append(t.sshArgs, args[i])
-			}
-		default:
-			if t.host != "" {
-				return t, fmt.Errorf("remote commands are not supported; put SSH options before the destination")
-			}
-			t.host = arg
+// parseRemote reads --remote and the --ssh-option values. socket is the
+// URL's path, the backend's socket on HOST; "" when there is none.
+func parseRemote(raw string, sshOptions []string) (t sshTarget, socket string, err error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return t, "", fmt.Errorf("--remote %q must be written as %s: %w", raw, remoteUsage, err)
+	}
+	host := u.Hostname()
+	switch {
+	case u.Scheme != "ssh" || u.Opaque != "" || host == "":
+		return t, "", fmt.Errorf("--remote %q must be written as %s", raw, remoteUsage)
+	case strings.Count(u.Host, ":") > 1 && !strings.HasPrefix(u.Host, "["):
+		return t, "", fmt.Errorf("--remote %q must put an IPv6 address in brackets, as in ssh://[2001:db8::1]:2222", raw)
+	case u.RawQuery != "" || u.ForceQuery || u.Fragment != "":
+		return t, "", fmt.Errorf("--remote %q must not include a query or fragment", raw)
+	case strings.HasSuffix(u.Host, ":"):
+		return t, "", fmt.Errorf("--remote %q has an empty port after ':'", raw)
+	case strings.HasPrefix(host, "-"):
+		return t, "", fmt.Errorf("--remote %q: HOST must not start with '-'", raw)
+	}
+	if u.User != nil {
+		user := u.User.Username()
+		if _, ok := u.User.Password(); ok {
+			return t, "", fmt.Errorf("--remote %q must not include a password; ssh asks for one", raw)
 		}
+		if user == "" {
+			return t, "", fmt.Errorf("--remote %q has an empty user before @", raw)
+		}
+		if strings.HasPrefix(user, "-") { // ssh would read USER@HOST as an option
+			return t, "", fmt.Errorf("--remote %q: USER must not start with '-'", raw)
+		}
+		host = user + "@" + host
 	}
-	if t.host == "" {
-		return t, fmt.Errorf("SSH destination is required")
+	if p := u.Port(); p != "" {
+		if n, err := strconv.Atoi(p); err != nil || n < 1 || n > 65535 {
+			return t, "", fmt.Errorf("--remote %q: port %s: want 1 to 65535", raw, p)
+		}
+		t.sshArgs = append(t.sshArgs, "-p", p)
 	}
-	if strings.HasPrefix(t.host, "-") {
-		return t, fmt.Errorf("SSH destination must not start with '-'")
+	for _, o := range sshOptions {
+		if err := checkSSHOption(o); err != nil {
+			return t, "", err
+		}
+		t.sshArgs = append(t.sshArgs, "-o", o)
 	}
-	if err := fs.Parse(own); err != nil {
-		return t, err
+	if u.Path != "/" {
+		socket = u.Path
 	}
-	h.opts().autoPort = !fs.Changed("port")
-	if fs.Changed("ip") || fs.Changed("listen") {
-		return t, fmt.Errorf("--ip and --listen are not supported by herdrex ssh: it serves on 127.0.0.1, and on the addresses --ts and --lan add")
+	t.host, t.name = host, u.Host
+	if u.User != nil {
+		t.name = u.User.String() + "@" + u.Host
 	}
-	return t, h.check(fs, true)
+	if socket != "" {
+		t.name += u.EscapedPath()
+	}
+	return t, socket, nil
 }
 
-// sshShortOptions reads arg, one argument of ssh short options such as -vN or
-// -p2222, as ssh's getopt does: the option letters in turn, until one in
-// valueOptions, which takes the rest of arg as its value or, when nothing is
-// left, the next argument. needsNext says it is the next argument. It refuses
-// -f and -N, which would detach or idle the connection that is the tunnel.
-func sshShortOptions(arg, valueOptions string) (needsNext bool, err error) {
-	for i, c := range arg[1:] {
-		switch {
-		case c == 'f':
-			return false, fmt.Errorf("SSH option -f cannot be used because the tunnel must remain attached")
-		case c == 'N':
-			return false, fmt.Errorf("Herdrex manages SSH option -N itself")
-		case strings.ContainsRune(valueOptions, c):
-			return i+2 == len(arg), nil
+// checkSSHOption checks one --ssh-option, KEY=VALUE or KEY VALUE as ssh -o
+// takes it. It refuses the options that would detach or idle the connection
+// that the backend's commands run on, or give them a command of their own.
+func checkSSHOption(o string) error {
+	o = strings.TrimSpace(o)
+	i := strings.IndexAny(o, "= \t")
+	if i <= 0 {
+		return fmt.Errorf("--ssh-option %q must be KEY=VALUE, as ssh -o takes it", o)
+	}
+	switch key := o[:i]; strings.ToLower(key) {
+	case "forkafterauthentication", "sessiontype", "stdinnull", "remotecommand", "requesttty":
+		return fmt.Errorf("--ssh-option %s cannot be used: herdrex runs its own commands over the connection", key)
+	}
+	return nil
+}
+
+// remoteTarget reads --remote and --ssh-option into the destination; nil
+// without --remote. A socket in the URL goes into the backend's socket flag,
+// and the default --port moves up by sshPortOffset.
+func remoteTarget(f *pflag.FlagSet, h host, raw string, sshOptions []string) (*sshTarget, error) {
+	if raw == "" {
+		if f.Changed("remote") {
+			return nil, fmt.Errorf("--remote needs a URL, %s", remoteUsage)
+		}
+		if f.Changed("ssh-option") {
+			return nil, fmt.Errorf("--ssh-option needs --remote")
+		}
+		return nil, nil
+	}
+	t, socket, err := parseRemote(raw, sshOptions)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range []string{"ip", "listen"} {
+		if f.Changed(name) {
+			return nil, fmt.Errorf("--%s cannot be used with --remote: a remote backend is served on 127.0.0.1, and on the addresses --ts and --lan add", name)
 		}
 	}
-	return false, nil
+	in := h.info()
+	if socket != "" {
+		if f.Changed(in.socketFlag) {
+			return nil, fmt.Errorf("--remote %s names the socket already; drop --%s", raw, in.socketFlag)
+		}
+		if err := f.Set(in.socketFlag, socket); err != nil {
+			return nil, err
+		}
+	}
+	if !f.Changed("port") {
+		h.opts().port = in.port + sshPortOffset
+	}
+	return &t, nil
 }
 
 // remote is an SSH destination that a backend runs its commands on. They
@@ -163,7 +183,7 @@ func openRemote(host string, sshArgs []string) (*remote, error) {
 	keepAlive := []string{"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"}
 	r := &remote{ssh: sshPath, args: sshArgs, host: host}
 	if userControlPath(sshPath, sshArgs, host) {
-		log.Printf("herdrex ssh: using the SSH master connection that your SSH config sets up for %s", host)
+		log.Printf("herdrex: using the SSH master connection that your SSH config sets up for %s", host)
 		r.base = append(slices.Clone(sshArgs), keepAlive...)
 		return r, nil
 	}

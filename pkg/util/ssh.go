@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -37,11 +36,6 @@ func RemoteCommand(script string, args ...string) string {
 		parts = append(parts, ShellQuote(a))
 	}
 	return strings.Join(parts, " ")
-}
-
-// SignalContext returns a context that ends on Ctrl+C or SIGTERM.
-func SignalContext(parent context.Context) (context.Context, context.CancelFunc) {
-	return signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 }
 
 // ErrLocked is returned by LockDir when another process holds the directory.

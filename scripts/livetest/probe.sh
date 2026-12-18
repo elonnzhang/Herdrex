@@ -4,7 +4,7 @@
 # and check that it exits 0. Run build first, or through all.sh.
 #
 #   scripts/livetest/probe.sh tmux 7391 tmux --new
-#   scripts/livetest/probe.sh ctr-hc 7398 hc ssh -p 2222 hx@127.0.0.1
+#   scripts/livetest/probe.sh ctr-hc 7398 hc --remote ssh://hx@127.0.0.1:2222
 . "$(dirname "$0")/lib.sh"
 name=$1 port=$2
 shift 2

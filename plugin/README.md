@@ -55,7 +55,7 @@ The plugin registers eight custom actions under the `herdrex` command palette ca
   - `new`: Starts an isolated temporary Herdr under `/tmp` (`herdrex --daemon --new`) that is removed when stopped.
   - `hc`: Serves this host's default `herdr-core` (`hc`) daemon and its connected remote machines (`herdrex hc --daemon`). Reuses an already-running bridge for that `hc` socket.
   - `hc-new`: Starts an isolated temporary `hc` daemon under `/tmp` (`herdrex hc --daemon --new`).
-  - `ssh`: Starts `herdrex ssh HOST` detached in the background, waits up to 20 seconds for it to register, and reuses an existing bridge for the same `HOST`.
+  - `ssh`: Starts `herdrex --remote ssh://HOST` detached in the background, waits up to 20 seconds for it to register, and reuses an existing bridge for the same `HOST`.
 - **Port selection**: Local daemons use the backend's default port (Herdr 7388, hc 7389, tmux 7390), or the first free one from `7395` through `7400`.
 - **Add host prompt**: When triggered from the command palette or a key binding, offers to open Rex.app's Add Remote Host dialog (`client.host.add`) with the bridge's URL.
 - **CLI usage**:
@@ -161,7 +161,7 @@ require("plugins.herdrex").setup({
   - `herdrex ls --json`
   - `herdrex --daemon --port PORT [--new]`
   - `herdrex hc --daemon --port PORT [--new]`
-  - `herdrex ssh HOST` (detached via `sh -c`)
+  - `herdrex --remote ssh://HOST` (detached via `sh -c`)
   - `herdrex stop --wait 10s [PID | --all]`
   - `herdrex rex hc --pid PID ls --json [--all]`
   - `herdrex rex hc --pid PID focus --json [--client-label LABEL] -- TERMINAL`

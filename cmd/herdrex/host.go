@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -27,16 +28,17 @@ import (
 var hostNames = []string{"herdr", "hc", "tmux"}
 
 // A host is one backend as its flags configure it: how to reach its server,
-// on this machine or, after ssh DESTINATION, on that one. serveHost does the
+// on this machine or, with --remote, on another one. serveHost does the
 // rest, which is the same for every backend.
 type host interface {
 	opts() *options
 	info() hostInfo
-	// addFlags adds the backend's own flags; remote says they follow ssh.
-	addFlags(f *pflag.FlagSet, remote bool)
+	// addFlags adds the backend's own flags.
+	addFlags(f *pflag.FlagSet)
 	// testFlags sets up herdrex NAME test: a server of its own, and its flags.
 	testFlags(f *pflag.FlagSet)
-	// check checks the backend's own flags once they are parsed.
+	// check checks the backend's own flags once they are parsed; remote says
+	// --remote was given.
 	check(f *pflag.FlagSet, remote bool) error
 	// open reaches the server, through r unless it is nil, then registers the
 	// backend and reads its state. What has to be undone on exit goes on undo.
@@ -55,16 +57,17 @@ func newHost(name string) host {
 }
 
 type hostInfo struct {
-	name        string // the first argument
-	title       string // the server it serves, for help, such as "a Herdr server"
-	defaultHost string // the Rex host that a bare --add-host adds
-	port        int    // the port it serves on by default; over SSH, plus sshPortOffset
-	backend     registry.Backend
-	long        string
-	example     string
-	testLong    string
-	sshLong     string // what ssh adds for this backend
-	sshExample  string
+	name          string // the first argument
+	title         string // the server it serves, for help, such as "a Herdr server"
+	defaultHost   string // the Rex host that a bare --add-host adds
+	port          int    // the port it serves on by default; with --remote, plus sshPortOffset
+	socketFlag    string // the flag of the server's socket, which a --remote URL's path sets
+	backend       registry.Backend
+	long          string
+	example       string
+	testLong      string
+	remoteLong    string // what --remote does for this backend
+	remoteExample string
 }
 
 // opened is a backend that serves Rex.
@@ -107,19 +110,28 @@ func logPrefix(h host) string {
 	return "herdrex"
 }
 
-// hostCommand is herdrex NAME, with its ssh and test subcommands.
+// runHost serves a host once its flags are read; tests replace it.
+var runHost = serveHost
+
+// hostCommand is herdrex NAME, with its test subcommand.
 func hostCommand(name, use string) *cobra.Command {
 	h := newHost(name)
 	o, in := h.opts(), h.info()
+	var remoteURL string
+	var sshOptions []string
 	cmd := &cobra.Command{
 		Use:          use,
 		Short:        "Serve " + in.title + " as a Rex host",
-		Long:         in.long,
-		Example:      in.example,
+		Long:         in.long + "\n\n" + remoteLong(in),
+		Example:      in.example + in.remoteExample,
 		Args:         noArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := h.check(cmd.Flags(), false); err != nil {
+			t, err := remoteTarget(cmd.Flags(), h, remoteURL, sshOptions)
+			if err != nil {
+				return err
+			}
+			if err := h.check(cmd.Flags(), t != nil); err != nil {
 				return err
 			}
 			if o.logFile != "" && !o.daemon {
@@ -131,16 +143,27 @@ func hostCommand(name, use string) *cobra.Command {
 			if o.daemon && os.Getenv(readyEnv) == "" {
 				return background(*o)
 			}
-			return serveHost(cmd.Context(), h, nil)
+			return runHost(cmd.Context(), h, t)
 		},
 	}
 	f := cmd.Flags()
-	h.addFlags(f, false)
+	h.addFlags(f)
 	netFlags(f, o, in.defaultHost, "", in.port)
+	f.Lookup("port").Usage += fmt.Sprintf("; with --remote, %d, or the first free one from %d through %d", in.port+sshPortOffset, fallbackFirst+sshPortOffset, fallbackLast+sshPortOffset)
+	f.StringVar(&remoteURL, "remote", "", "serve the backend on another machine, reached over SSH: "+remoteUsage+"; SOCKET is --"+in.socketFlag+" there")
+	f.StringArrayVar(&sshOptions, "ssh-option", nil, "an ssh option for --remote, KEY=VALUE as ssh -o takes it, such as ProxyJump=jump; repeat for more")
 	f.BoolVar(&o.daemon, "daemon", false, "run in the background, in a session of its own, until killed; kill PID stops it\nas Ctrl+C would")
 	f.StringVar(&o.logFile, "log", "", "log file of --daemon (default <user cache dir>/herdrex/herdrex-PORT.log)")
-	cmd.AddCommand(hostSSHCommand(name), hostTestCommand(name))
+	cmd.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
+		return cmp.Or(oldSSHForm(cmd, cmd.Flags().Args()), err)
+	})
+	cmd.AddCommand(hostTestCommand(name))
 	return cmd
+}
+
+// remoteLong is what herdrex NAME's help says about --remote.
+func remoteLong(in hostInfo) string {
+	return "--remote " + remoteUsage + " serves " + in.title + " on HOST instead, reached over SSH and served here on 127.0.0.1, and on the addresses --ts and --lan add. HOST may be a Host of your SSH config, which also sets everything else about the connection; --ssh-option KEY=VALUE adds what it does not, as ssh -o would. PORT is HOST's SSH port, and SOCKET the same as --" + in.socketFlag + " there. Uploads and downloads go to HOST's files.\n\n" + in.remoteLong
 }
 
 // hostTestCommand is herdrex NAME test: a server of its own, served and added
@@ -173,51 +196,10 @@ func hostTestCommand(name string) *cobra.Command {
 	return cmd
 }
 
-// hostSSHCommand is herdrex NAME ssh: the same backend, on an SSH destination.
-func hostSSHCommand(name string) *cobra.Command {
-	in := newHost(name).info()
-	cmd := &cobra.Command{
-		Use:   "ssh [SSH_OPTIONS...] DESTINATION [OPTIONS]",
-		Short: "Serve " + in.title + " on an SSH destination",
-		Long: "Reach " + in.title + " on DESTINATION over SSH and serve it here. DESTINATION accepts an SSH config alias or a destination such as user@host; SSH options go before it and are passed to ssh, herdrex's own options go anywhere, spelled long (--name). Remote commands are not accepted because the SSH connection stays open for the backend. Uploads and downloads go to DESTINATION's files.\n\n" +
-			in.sshLong,
-		Example: "  herdrex " + in.name + " ssh HOST\n  herdrex " + in.name + " ssh -p 2222 user@host\n  herdrex " + in.name + " ssh --port 7390 user@host\n  herdrex " + in.name + " ssh --lan HOST" +
-			in.sshExample,
-		DisableFlagParsing: true,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
-				return cmd.Help()
-			}
-			h := newHost(name)
-			t, err := parseHostSSH(h, args)
-			if err != nil {
-				return err
-			}
-			ctx, stop := util.SignalContext(cmd.Context())
-			defer stop()
-			return serveHost(ctx, h, &t)
-		},
-	}
-	// DisableFlagParsing leaves parseHostSSH to parse them; these are for --help.
-	sshFlags(cmd.Flags(), newHost(name))
-	return cmd
-}
-
-// sshFlags adds the flags of herdrex NAME ssh.
-func sshFlags(f *pflag.FlagSet, h host) {
-	h.addFlags(f, true)
-	in := h.info()
-	netFlags(f, h.opts(), in.defaultHost, "", in.port+sshPortOffset)
-	f.Lookup("port").Usage = fmt.Sprintf("local Rex port; if omitted, %d, or the first free one from %d through %d", in.port+sshPortOffset, fallbackFirst+sshPortOffset, fallbackLast+sshPortOffset)
-	for _, name := range []string{"ip", "listen"} {
-		f.Lookup(name).Hidden = true // herdrex ssh serves on 127.0.0.1 and what --ts and --lan add
-	}
-}
-
 // Each backend serves on a port of its own by default (hostInfo.port), and
-// over SSH on that plus sshPortOffset, so that a local and a remote bridge of
+// with --remote on that plus sshPortOffset, so that a local and a remote bridge of
 // every backend can run at once. When that port is taken, herdrex tries
-// fallbackFirst through fallbackLast, plus sshPortOffset over SSH.
+// fallbackFirst through fallbackLast, plus sshPortOffset with --remote.
 const (
 	sshPortOffset = 10000
 	fallbackFirst = 7395
@@ -308,7 +290,7 @@ func serveHost(parent context.Context, h host, t *sshTarget) (err error) {
 			return err
 		}
 		undo.add(r.close)
-		o.sshHost = t.host
+		o.sshHost = t.name
 	}
 	op, err := h.open(sigCtx, r, &undo)
 	if err != nil {
@@ -465,7 +447,19 @@ func logAdmission(prefix string, addrs []netip.AddrPort, allowed util.AllowList)
 	}
 }
 
+// oldSSHForm is the error for herdrex NAME ssh HOST, which --remote replaced,
+// or nil when args do not start with ssh.
+func oldSSHForm(cmd *cobra.Command, args []string) error {
+	if len(args) == 0 || args[0] != "ssh" {
+		return nil
+	}
+	return fmt.Errorf("%s ssh HOST is now %s --remote ssh://HOST, with SSH options as --ssh-option KEY=VALUE; see --help", cmd.CommandPath(), cmd.CommandPath())
+}
+
 func noArgs(cmd *cobra.Command, args []string) error {
+	if err := oldSSHForm(cmd, args); err != nil {
+		return err
+	}
 	if len(args) > 0 && cmd.Flags().Changed("lan") {
 		arg, isSelector := unexpectedLANArg(args)
 		if isSelector {

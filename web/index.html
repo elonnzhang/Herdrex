@@ -504,7 +504,7 @@
             <span aria-hidden="true">←</span><code>upload_begin</code>
           </summary>
           <div class="tab-panels">
-            <p data-for="herdr" data-zh="Herdrex 通过 rex.data.bytes.v1 接收文件，写入目标终端所在机器的临时目录，再将路径粘贴进窗格。使用 herdrex ssh 时，文件经同一条 SSH 连接传到远端。">Herdrex receives the file over rex.data.bytes.v1, stores it in a temporary directory and pastes its path into the pane. With herdrex ssh, the file travels over the same SSH connection to the remote machine.</p>
+            <p data-for="herdr" data-zh="Herdrex 通过 rex.data.bytes.v1 接收文件，写入目标终端所在机器的临时目录，再将路径粘贴进窗格。使用 herdrex --remote 时，文件经同一条 SSH 连接传到远端。">Herdrex receives the file over rex.data.bytes.v1, stores it in a temporary directory and pastes its path into the pane. With herdrex --remote, the file travels over the same SSH connection to the remote machine.</p>
             <p data-for="hc" data-zh="Herdrex 通过 rex.data.bytes.v1 接收文件，再用 terminal.put 将文件写到终端所在的机器。远端单个文件上限为 8 MiB。">Herdrex receives the file over rex.data.bytes.v1 and uses terminal.put to write it on the terminal’s machine. Remote uploads support up to 8 MiB per file.</p>
           </div>
         </details>
@@ -545,12 +545,12 @@ brew install elonnzhang/tap/herdrex</code>
         <div class="snippet">
           <code>herdrex --add-host</code>
           <code hidden>herdrex hc --add-host</code>
-          <code hidden>herdrex ssh HOST</code>
+          <code hidden>herdrex --remote ssh://HOST</code>
         </div>
         <div class="tab-panels">
           <p data-zh="同时为 rex 命令行注册 herdr 主机。在另一个终端运行 rex -S herdr ls 查看工作区。">This also registers the herdr host for the CLI. Run rex -S herdr ls in a second terminal to list workspaces.</p>
           <p hidden data-zh="将 herdr-core 管理的本机和已挂载的非临时远端机器合并到 hc 主机。在另一个终端运行 rex -S hc ls 查看会话。">Local and persistent remote machines managed by herdr-core share the hc host. Run rex -S hc ls in a second terminal to list sessions.</p>
-          <p hidden data-zh="把 HOST 换成 SSH 别名或 user@host。Herdrex 将远端运行中的 Herdr 转发到本机。">Replace HOST with an SSH alias or user@host. Herdrex forwards the remote Herdr server to this machine.</p>
+          <p hidden data-zh="把 HOST 换成 SSH 别名、user@host 或 user@host:PORT。Herdrex 将远端运行中的 Herdr 转发到本机。">Replace HOST with an SSH alias, user@host or user@host:PORT. Herdrex forwards the remote Herdr server to this machine.</p>
         </div>
       </div>
     </section>

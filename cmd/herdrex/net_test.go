@@ -63,31 +63,17 @@ func TestDefaultPorts(t *testing.T) {
 		{[]string{"herdr"}, 7388},
 		{[]string{"hc"}, 7389},
 		{[]string{"tmux"}, 7390},
-		{[]string{"ssh", "host"}, 17388},
-		{[]string{"herdr", "ssh", "host"}, 17388},
-		{[]string{"hc", "ssh", "host"}, 17389},
-		{[]string{"tmux", "ssh", "host"}, 17390},
+		{[]string{"--remote", "ssh://host"}, 17388},
+		{[]string{"herdr", "--remote", "ssh://host"}, 17388},
+		{[]string{"hc", "--remote", "ssh://host"}, 17389},
+		{[]string{"tmux", "--remote", "ssh://host"}, 17390},
 	} {
-		cmd, rest, err := command().Find(tc.args)
+		h, _, err := parseHost(tc.args...)
 		if err != nil {
 			t.Fatalf("%v: %v", tc.args, err)
 		}
-		if cmd.Name() == "ssh" {
-			name := cmd.Parent().Name()
-			if name == "herdrex" {
-				name = "herdr"
-			}
-			h := newHost(name)
-			if _, err := parseHostSSH(h, rest); err != nil {
-				t.Fatalf("%v: %v", tc.args, err)
-			}
-			if got := h.opts().port; got != tc.want || !h.opts().autoPort {
-				t.Errorf("%v: port %d auto %v, want %d auto", tc.args, got, h.opts().autoPort, tc.want)
-			}
-			continue
-		}
-		if got, _ := cmd.Flags().GetInt("port"); got != tc.want {
-			t.Errorf("%v: --port defaults to %d, want %d", tc.args, got, tc.want)
+		if got := h.opts().port; got != tc.want || !h.opts().autoPort {
+			t.Errorf("%v: port %d auto %v, want %d auto", tc.args, got, h.opts().autoPort, tc.want)
 		}
 	}
 }

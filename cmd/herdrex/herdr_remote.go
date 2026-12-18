@@ -20,26 +20,6 @@ import (
 	"github.com/elonnzhang/herdrex/pkg/util"
 )
 
-// sshOptionsArgs are herdrex herdr ssh's options: the flags it shares with
-// herdrex, where sock, start and temp (--herdr-socket, --start, --new) apply
-// to the remote host, and the SSH destination.
-type sshOptionsArgs struct {
-	options
-	sshTarget
-}
-
-// parseSSHArgs parses the arguments of herdrex herdr ssh.
-func parseSSHArgs(args []string) (sshOptionsArgs, error) {
-	h := &herdrOptions{}
-	t, err := parseHostSSH(h, args)
-	return sshOptionsArgs{h.options, t}, err
-}
-
-// runSSH serves the Herdr on o's destination.
-func runSSH(ctx context.Context, o sshOptionsArgs) error {
-	return serveHost(ctx, &herdrOptions{o.options}, &o.sshTarget)
-}
-
 // remoteHerdrDirs are where the remote Herdr scripts look for herdr.
 var remoteHerdrDirs = remoteDirs
 
@@ -133,7 +113,7 @@ func openRemoteHerdr(ctx context.Context, r *remote, o *options, undo *undoStack
 		return "", "", nil, err
 	}
 	undo.add(func(context.Context) error { tr.Stop(); return nil })
-	log.Printf("herdrex ssh: %s reached through SSH (%s)", host, tr.Mode())
+	log.Printf("herdrex: %s reached through SSH (%s)", host, tr.Mode())
 	return localSocket, remoteSocket, tr, nil
 }
 
@@ -168,7 +148,7 @@ func reachHerdr(ctx context.Context, sshPath string, base []string, host string,
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		log.Printf("herdrex ssh: %s to %s failed (%v)", step.name, host, err)
+		log.Printf("herdrex: %s to %s failed (%v)", step.name, host, err)
 	}
 
 	bridge := func(sub string) string {

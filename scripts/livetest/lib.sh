@@ -21,6 +21,7 @@ REX=${REX:-$(command -v rex || echo "$REX_APP_CLI")}
 # The container that container.sh runs.
 CTR_PORT=${CTR_PORT:-2222}
 CTR_SSH="-p $CTR_PORT -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR hx@127.0.0.1"
+CTR_REMOTE="--remote ssh://hx@127.0.0.1:$CTR_PORT --ssh-option StrictHostKeyChecking=no --ssh-option UserKnownHostsFile=/dev/null --ssh-option LogLevel=ERROR"
 
 build() {
 	(cd "$ROOT" && go build -o "$HERDREX" ./cmd/herdrex && go build -o "$PROBE" ./tools/liveprobe)

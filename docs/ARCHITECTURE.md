@@ -228,22 +228,23 @@ SchemaSHA256   = "..."
 
 ## 10. 现状
 
-命令行统一为 `herdrex BACKEND [ssh [SSH_OPTIONS] HOST] [OPTIONS]`，`herdrex` 单独运行等同于 `herdrex herdr`：
+命令行统一为 `herdrex BACKEND [--remote ssh://[USER@]HOST[:PORT][/SOCKET]] [OPTIONS]`，`herdrex` 单独运行等同于 `herdrex herdr`：
 
 | 命令 | 后端 |
 |---|---|
-| `herdrex`、`herdrex herdr`（以及其下的 `ssh`、`test`） | `internal/backend/herdr`；`internal/e2e` 也测它 |
-| `herdrex hc`（以及其下的 `ssh`、`test`） | `internal/backend/hc` |
-| `herdrex tmux`（以及其下的 `ssh`、`test`） | `internal/backend/tmux` |
+| `herdrex`、`herdrex herdr`（以及其下的 `test`） | `internal/backend/herdr`；`internal/e2e` 也测它 |
+| `herdrex hc`（以及其下的 `test`） | `internal/backend/hc` |
+| `herdrex tmux`（以及其下的 `test`） | `internal/backend/tmux` |
 
 `cmd/herdrex` 里：
 
 - `newHost(第一个参数)` 返回该后端的 `host`（`herdrOptions`、`hcOptions`、`tmuxOptions`），由它定义自己的参数（`addFlags`、`check`），并用 `open` 连上服务端、`Register` 后端。
 - 其余流程是公共的 `serveHost`：监听、`--allow`、`--add-host`、注册到 `herdrex ls`、提供服务。
-- 带 `ssh HOST` 时，`serveHost` 先 `openRemote` 建立共享的 SSH ControlMaster 连接（`remote`），再把它交给 `open`。`ssh -G HOST` 报出用户自己的 `controlpath` 时共用那条 master，退出时不 `-O exit`；否则用 `/tmp/herdrex-ssh-*` 下私有的 ControlPath：
+- `remoteTarget` 读 `--remote` 和 `--ssh-option`：`parseRemote` 按 Rex 的 ssh 地址规则解析 URL，端口变成 `ssh -p`，每个 `--ssh-option` 变成 `ssh -o`；URL 的路径写进 `hostInfo.socketFlag` 指的那个参数（`--herdr-socket`、`--tmux-socket`、`--hc-socket`），默认 `--port` 加 `sshPortOffset`。之后 `check(f, remote)` 检查各后端在远端不能用的参数。
+- 带 `--remote` 时，`serveHost` 先 `openRemote` 建立共享的 SSH ControlMaster 连接（`remote`），再把它交给 `open`。`ssh -G HOST` 报出用户自己的 `controlpath` 时共用那条 master，退出时不 `-O exit`；否则用 `/tmp/herdrex-ssh-*` 下私有的 ControlPath：
   - Herdr 把远端的两个 socket 转发到本机（`herdr_remote.go`）。
   - tmux 经 `tmux.Target.Via` 把每条 tmux 命令跑在 SSH 上；先 `tmux.CheckVersion`，要求 3.2 及以上（顶层 `-N`、`attach-session -f`）。
   - hc 经 `hc.ExecDialer` 在远端跑 `hc connect`，默认目录用远端 home（`SetHome`）；`terminal.run` 因 cwd 不存在报 `spawn_failed` 时去掉 cwd 重试。
   - 三者都把 `Files` 设为 `remote.files()`，上传和下载落在远端；`Hostname` 设为远端 `uname -n`，pwd 的 `file://` URL 用它。
-- 默认端口来自 `hostInfo.port`（herdr 7388、hc 7389、tmux 7390），经 SSH 加 `sshPortOffset`（10000）。没给 `--port`、`--listen` 时 `options.autoPort` 为真，`candidatePorts` 在默认端口之后接上 7395–7400（经 SSH 为 17395–17400），`listen` 用 `util.ListenPorts` 取第一个空闲的。
+- 默认端口来自 `hostInfo.port`（herdr 7388、hc 7389、tmux 7390），带 `--remote` 时加 `sshPortOffset`（10000）。没给 `--port`、`--listen` 时 `options.autoPort` 为真，`candidatePorts` 在默认端口之后接上 7395–7400（带 `--remote` 时为 17395–17400），`listen` 用 `util.ListenPorts` 取第一个空闲的。
 - 各后端的 `open` 填 `opened.where` 和 `opened.attach`：后端在哪里运行，以及用原生客户端连上去的命令（远端的经 `remote.attachCommand` 包成 `ssh -t`）。`serveHost` 启动时打印这两行。
