@@ -7,8 +7,6 @@
 package model
 
 import (
-	_ "embed"
-	"encoding/json"
 	"strings"
 	"sync"
 
@@ -19,22 +17,6 @@ import (
 )
 
 var ns = uuid.MustParse("6f1c2f58-8f0e-4c0e-9d57-2d3f1b7a0001")
-
-// terminal_creator.json is the real Rex server's block_creator.list entry for
-// the terminal creator, cut down to the methods and events the bridge implements.
-//
-//go:embed terminal_creator.json
-var terminalCreator []byte
-
-// CreatorInfo returns the block_creator.list entry for Herdr panes.
-func (i *IDs) CreatorInfo() map[string]any {
-	var m map[string]any
-	if err := json.Unmarshal(terminalCreator, &m); err != nil {
-		panic(err)
-	}
-	m["host_id"] = i.HostID
-	return m
-}
 
 // IDs gives each Herdr id a stable Rex id and remembers the reverse.
 type IDs struct {

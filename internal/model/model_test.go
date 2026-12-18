@@ -24,9 +24,6 @@ func TestIDsPerHost(t *testing.T) {
 			t.Errorf("%s ids changed for the same host: %s, %s", kind, x, y)
 		}
 	}
-	if got := a.CreatorInfo()["host_id"]; got != a.HostID {
-		t.Errorf("creator host_id %v, want %s", got, a.HostID)
-	}
 }
 
 func TestPublishedIDsStayStable(t *testing.T) {
