@@ -126,6 +126,33 @@ func (b *Backend) view(ctx context.Context, sessionID string) (*rex.View, error)
 	return v, nil
 }
 
+// FocusPlace reads from the snapshot alone what the view gives as the active
+// window and its focused block, without the view's layout.export per window.
+func (b *Backend) FocusPlace(ctx context.Context, sessionID string) (rexsvr.Place, error) {
+	wid, err := b.herdrID(sessionID, "session")
+	if err != nil {
+		return rexsvr.Place{}, err
+	}
+	s, err := b.current(ctx)
+	if err != nil {
+		return rexsvr.Place{}, err
+	}
+	ws := workspace(s, wid)
+	if ws == nil {
+		return rexsvr.Place{}, rex.NewError("session_not_found", "unknown session "+sessionID, 404)
+	}
+	at := rexsvr.Place{SessionID: sessionID}
+	for _, l := range s.Layouts {
+		if l.TabID == ws.ActiveTabID {
+			at.WindowID = b.IDs.Rex("window", l.TabID)
+			if l.FocusedPaneID != "" {
+				at.BlockID = b.IDs.Rex("block", l.FocusedPaneID)
+			}
+		}
+	}
+	return at, nil
+}
+
 // agree keeps the tab's panes that both the snapshot and the layout hold,
 // in each of them. It returns a nil layout when they share none.
 func agree(tab string, panes []jsonapi.Pane, l *jsonapi.LayoutNode) ([]jsonapi.Pane, *jsonapi.LayoutNode) {

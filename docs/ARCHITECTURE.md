@@ -150,6 +150,7 @@ Go 没有虚方法，`Common` 里调用 `c.SessionView(...)` 只会调到自己�
 |---|---|
 | `Sizer{BlockSize, ApplyBlockSize}` | Common 仲裁出尺寸后，用它读和应用 block 的实际尺寸；没实现时 terminal.resize 返回 `not_supported` |
 | `OwnerWatcher{OwnersChanged}` | owner 变化后通知后端，让会话 revision 前进并发 `session_view_changed` |
+| `FocusPlacer{FocusPlace}` | 记录焦点时代替 `SessionView`，读活动窗口和它的焦点 block；结果必须和视图一致。Herdr 从 snapshot 读，省掉每个窗口一次 `layout.export` |
 | `FileSource{BlockFiles}` | block 的文件不在本机时（比如经 SSH 的远端 Herdr），返回那边的 `Files`；默认用本机的 `LocalFiles` |
 | `UploadLimit{MaxUploadSize}` | `Files` 能存的单文件上限比 Common 的小时实现 |
 

@@ -93,6 +93,7 @@ var (
 	_ backend.Sizer        = (*Backend)(nil)
 	_ backend.OwnerWatcher = (*Backend)(nil)
 	_ backend.FileSource   = (*Backend)(nil)
+	_ backend.FocusPlacer  = (*Backend)(nil)
 )
 
 // New serves the Herdr at socket. The socket's absolute path names the Herdr

@@ -98,9 +98,19 @@ func (c *Common) setClientSession(clientID, sid string) {
 	c.clientSession[clientID] = sid
 }
 
+// FocusPlacer is implemented by a backend that finds where focus is in a
+// session for less than a view costs. FocusPlace must agree with the view's
+// active_window_id and that window's focused_block_id.
+type FocusPlacer interface {
+	FocusPlace(ctx context.Context, sessionID string) (server.Place, error)
+}
+
 // focusIn is where focus is in a session: its active window and that
-// window's focused block, from the implementation's view.
+// window's focused block, from the implementation's FocusPlace or its view.
 func (c *Common) focusIn(ctx context.Context, caller *server.Client, sid string) (server.Place, error) {
+	if f, ok := c.Self.(FocusPlacer); ok {
+		return f.FocusPlace(ctx, sid)
+	}
 	v, err := c.Self.SessionView(ctx, caller, &SessionViewParams{SessionID: sid})
 	if err != nil {
 		return server.Place{}, err
