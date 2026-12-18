@@ -297,8 +297,8 @@ SchemaSHA256   = "..."
 | 命令 | 后端 |
 |---|---|
 | `herdrex`、`herdrex herdr`（以及其下的 `test`） | `internal/backend/herdr`；`internal/e2e` 也测它 |
-| `herdrex hc`（以及其下的 `test`） | `internal/backend/hc` |
-| `herdrex tmux`（以及其下的 `test`） | `internal/backend/tmux` |
+| `herdrex hc`（以及其下的 `test`） | `internal/backend/hc`；`internal/e2e` 也测它 |
+| `herdrex tmux`（以及其下的 `test`） | `internal/backend/tmux`；`internal/e2e` 也测它 |
 
 ### 11.1 `host` 组装与 `--remote`
 

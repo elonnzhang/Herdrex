@@ -1,5 +1,7 @@
-// Package e2e tests the Herdr backend end to end through the herdr and rex command
-// lines (AGENTS.md).
+// Package e2e tests the Herdr, tmux and hc backends end to end: each test
+// changes an isolated server through its own command line (herdr, tmux,
+// hc) or through rex, and checks that the other side then agrees
+// (AGENTS.md).
 package e2e
 
 import (
@@ -7,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -26,8 +29,8 @@ import (
 // wait bounds every wait for the other side to catch up.
 const wait = 5 * time.Second
 
-// env is an isolated Herdr server, the backend serving it, and the two
-// command lines pointed at them.
+// env is an isolated multiplexer server, the backend serving it, and the
+// command lines pointed at them. herdr is nil when the server is not Herdr.
 type env struct {
 	herdr  *cli.CLI
 	rexBin string
@@ -87,25 +90,45 @@ func start(t *testing.T) *env {
 		}
 	})
 
-	ctx, cancel := context.WithCancel(context.Background())
 	b := herdr.New(socket)
 	if err := backend.Register(rexsvr.New(), b); err != nil {
-		cancel()
 		t.Fatal(err)
 	}
+	e.serve(t, b, b.Handler(), b.WatchStatus)
+	return e
+}
+
+// watcher is what serve needs of a registered backend.
+type watcher interface {
+	Refresh(context.Context) error
+	Watch(context.Context)
+	Poll(context.Context, time.Duration)
+}
+
+// serve refreshes b, starts its watchers and those in also, serves h over
+// HTTP at e.addr, and attaches a connection to every session whose events
+// go to e.events.
+func (e *env) serve(t *testing.T, b watcher, h http.Handler, also ...func(context.Context)) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
 	if err := b.Refresh(ctx); err != nil {
 		cancel()
 		t.Fatal(err)
 	}
 	go b.Watch(ctx)
-	go b.WatchStatus(ctx)
+	for _, f := range also {
+		go f(ctx)
+	}
 	go b.Poll(ctx, 5*time.Second)
-	hs := httptest.NewServer(b.Handler())
+	hs := httptest.NewServer(h)
 	t.Cleanup(func() {
 		cancel()
 		hs.Close()
 	})
 	e.addr = strings.TrimPrefix(hs.URL, "http://")
+	if e.events == nil {
+		e.events = make(chan rex.Event, 1024)
+	}
 
 	w, err := client.Dial(ctx, hs.URL, &client.Options{
 		Kind: "cli",
@@ -126,7 +149,6 @@ func start(t *testing.T) *env {
 			}
 		}
 	}()
-	return e
 }
 
 // rexEnviron is this process's environment with HOME at home and without
