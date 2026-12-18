@@ -142,7 +142,8 @@ type SessionStreamConn interface {
 // Client is a client attached to the tmux server.
 type Client struct {
 	Control  bool   // a control-mode client, such as herdrex's own
-	Activity int64  // when a key was last pressed in it, in Unix seconds
+	Activity int64  // when a key was last pressed in it, or its terminal got the focus, in Unix seconds
+	Focused  bool   // its terminal has the focus; always true where tmux does not report focus
 	Session  string // the session it shows, such as $1
 	Window   string // that session's current window, such as @2
 }

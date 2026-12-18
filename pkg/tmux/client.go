@@ -327,18 +327,26 @@ func (d *CLIDriver) WindowOption(ctx context.Context, id, key string) (string, e
 }
 
 func (d *CLIDriver) Clients(ctx context.Context) ([]Client, error) {
-	out, err := d.runNoStart(ctx, "list-clients", "-F", "#{client_control_mode}\t#{client_activity}\t#{session_id}\t#{window_id}")
+	out, err := d.runNoStart(ctx, "list-clients", "-F", "#{client_control_mode}\t#{client_activity}\t#{session_id}\t#{window_id}\t#{client_flags}")
 	if err != nil {
 		return nil, err
 	}
 	var cs []Client
+	reported := false // tmux 3.3 and newer list focused, on control clients too
 	for _, line := range lines(out) {
 		f := strings.Split(line, "\t")
-		if len(f) < 4 {
+		if len(f) < 5 {
 			continue
 		}
 		act, _ := strconv.ParseInt(f[1], 10, 64)
-		cs = append(cs, Client{Control: f[0] == "1", Activity: act, Session: f[2], Window: f[3]})
+		focused := slices.Contains(strings.Split(f[4], ","), "focused")
+		reported = reported || focused
+		cs = append(cs, Client{Control: f[0] == "1", Activity: act, Focused: focused, Session: f[2], Window: f[3]})
+	}
+	if !reported {
+		for i := range cs {
+			cs[i].Focused = true
+		}
 	}
 	return cs, nil
 }

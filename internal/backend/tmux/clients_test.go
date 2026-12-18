@@ -26,7 +26,7 @@ func sharedWindow(t *testing.T) (*tmuxctl.FakeServer, *Backend, tmuxctl.SpawnRes
 	if err := b.Refresh(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	b.natives[res.WindowID] = time.Now().Add(-time.Minute)
+	b.natives[res.WindowID] = nativeUse{at: time.Now().Add(-time.Minute), focused: true}
 	return fake, b, res
 }
 
@@ -59,7 +59,7 @@ func TestSizeGoesToTheSideUsedLast(t *testing.T) {
 		t.Fatalf("after Rex input: window-size %q, size %v; want manual, 160x45", own, size)
 	}
 
-	b.natives[win] = time.Now().Add(time.Second) // a key in the native client
+	b.natives[win] = nativeUse{at: time.Now().Add(time.Second), focused: true} // a key in the native client
 	if !b.arbitrate(t.Context(), win) {
 		t.Fatal("arbitrate after a native key changed nothing")
 	}
@@ -70,12 +70,36 @@ func TestSizeGoesToTheSideUsedLast(t *testing.T) {
 		t.Fatalf("holds = %v after the native client took the window", b.holds)
 	}
 
-	b.natives[win] = time.Now().Add(-time.Minute)
+	b.natives[win] = nativeUse{at: time.Now().Add(-time.Minute), focused: true}
 	b.usedByRex(t.Context(), win)
 	b.releaseHolds(t.Context())
 	if own, _ := windowSize(t, fake, win); own != "smallest" {
 		t.Fatalf("after releaseHolds: window-size %q, want smallest", own)
 	}
+}
+
+func TestSizeGoesToTheFocusedSide(t *testing.T) {
+	fake, b, res := sharedWindow(t)
+	win := res.WindowID
+	b.rexWant[win] = [2]int{160, 45}
+	b.rexUsed[win] = time.Now().Add(-time.Minute)
+	sideIs := func(want, why string) {
+		t.Helper()
+		b.arbitrate(t.Context(), win)
+		if own, _ := windowSize(t, fake, win); own != want {
+			t.Fatalf("%s: window-size %q, want %q", why, own, want)
+		}
+	}
+
+	b.natives[win] = nativeUse{at: time.Now(), focused: true}
+	sideIs("smallest", "the native terminal got the focus")
+	b.natives[win] = nativeUse{at: time.Now(), focused: false}
+	sideIs("manual", "the native terminal lost the focus")
+	b.natives[win] = nativeUse{at: time.Now(), focused: true}
+	sideIs("smallest", "the native terminal got the focus back")
+	b.natives[win] = nativeUse{at: time.Now().Add(-nativeIdle - time.Second), focused: true}
+	b.rexUsed[win] = time.Now().Add(-time.Hour)
+	sideIs("manual", "the focused native terminal was left alone")
 }
 
 // countResizes counts the windows the backend resizes itself.
@@ -130,7 +154,7 @@ func TestBlocksOfAWindowResizeItOnce(t *testing.T) {
 
 func TestApplyBlockSizeReportsOnlyARealSize(t *testing.T) {
 	fake, b, res := sharedWindow(t)
-	b.natives[res.WindowID] = time.Now().Add(time.Hour) // the native client was used last
+	b.natives[res.WindowID] = nativeUse{at: time.Now().Add(time.Hour), focused: true} // the native client was used last
 	target := backend.BlockTarget{SessionID: b.IDs.Rex("session", res.SessionID), BlockID: b.IDs.Rex("block", res.PaneID)}
 	_, before := windowSize(t, fake, res.WindowID)
 	// apply gives the window the size at once, rather than a moment later.
@@ -153,7 +177,7 @@ func TestApplyBlockSizeReportsOnlyARealSize(t *testing.T) {
 		t.Fatalf("size %v; want no change from %v while the native client holds the window", size, before)
 	}
 
-	b.natives[res.WindowID] = time.Now().Add(-time.Minute)
+	b.natives[res.WindowID] = nativeUse{at: time.Now().Add(-time.Minute), focused: true}
 	if changed := apply(150, 40); !changed {
 		t.Fatalf("resize did not change the window once Rex was used last")
 	}

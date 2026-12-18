@@ -10,15 +10,32 @@ import (
 // same window at once. tmux gives the window the size of the client used
 // last (window-size latest), but it never counts a control client as used,
 // and ignores a control client's size while a native client is attached. So
-// herdrex decides between the two sides, the one used last winning, as tmux
-// does between its own clients: Rex input, or a new size from Rex, gives the
-// window the size Rex wants with resize-window, which makes its window-size
-// manual; a key pressed in a native client after that gives the window its
-// own window-size back, and tmux sizes it for that client again.
+// herdrex decides between the two sides: the window has the size of a
+// native client while that client's terminal has the focus, was used in the
+// last nativeIdle, and was used, or got the focus, no earlier than Rex; it
+// has the size Rex wants otherwise. Switching to Rex.app takes the focus
+// from the native terminal, and switching back gives it the window again,
+// without a key pressed on either side. Where a terminal does not report
+// focus, its client counts as focused, and the side used last wins.
+//
+// Rex gets its size with resize-window, which makes the window's
+// window-size manual; the native side gets the window's own window-size
+// back, and tmux sizes it for that client again.
 
-// clientsEvery is how often watchClients looks for native clients and their
-// keys while Rex shows something or holds a window's size.
-const clientsEvery = time.Second
+const (
+	// clientsEvery is how often watchClients looks for native clients, their
+	// keys and their focus while Rex shows something or holds a window's size.
+	clientsEvery = 250 * time.Millisecond
+	// nativeIdle is how long a native client keeps a window without a key or
+	// the focus coming back, as when its terminal was left open.
+	nativeIdle = 5 * time.Minute
+)
+
+// nativeUse is how the native clients on a tmux window use it.
+type nativeUse struct {
+	at      time.Time // the last key in one of them, or its terminal getting the focus
+	focused bool      // one of them is in the terminal that has the focus
+}
 
 // sizeHold is a window that Rex holds at its size while native clients
 // share it.
@@ -52,7 +69,7 @@ func (b *Backend) usedByRex(ctx context.Context, win string) {
 	}
 }
 
-// arbitrate gives a tmux window the size of the side that used it last, and
+// arbitrate gives a tmux window the size of the side that has it, and
 // reports whether it changed anything. With no native client on the window,
 // a hold ends and the control connection's size applies again.
 func (b *Backend) arbitrate(ctx context.Context, win string) bool {
@@ -65,8 +82,10 @@ func (b *Backend) arbitrate(ctx context.Context, win string) bool {
 	hold, held := b.holds[win]
 	b.mu.Unlock()
 
-	// client_activity has whole seconds: a tie goes to Rex.
-	rexWins := shared && wanted && !used.IsZero() && used.Unix() >= native.Unix()
+	// client_activity has whole seconds: a tie goes to the native client,
+	// whose terminal getting the focus is what a tie usually is.
+	nativeHas := native.focused && time.Since(native.at) < nativeIdle && native.at.Unix() >= used.Unix()
+	rexWins := shared && wanted && !used.IsZero() && !nativeHas
 	switch {
 	case rexWins && (!held || hold.size != want):
 		if !held {
@@ -107,8 +126,8 @@ func (b *Backend) arbitrate(ctx context.Context, win string) bool {
 	return false
 }
 
-// watchClients follows the native clients and their keys, and arbitrates
-// every window they or Rex hold, until ctx ends.
+// watchClients follows the native clients, their keys and their focus, and
+// arbitrates every window they or Rex hold, until ctx ends.
 func (b *Backend) watchClients(ctx context.Context) {
 	t := time.NewTicker(clientsEvery)
 	defer t.Stop()
@@ -136,14 +155,17 @@ func (b *Backend) watchClients(ctx context.Context) {
 			cancel()
 			continue
 		}
-		natives := map[string]time.Time{}
+		natives := map[string]nativeUse{}
 		for _, c := range clients {
 			if c.Control || c.Window == "" {
 				continue
 			}
-			if at := time.Unix(c.Activity, 0); at.After(natives[c.Window]) {
-				natives[c.Window] = at
+			n := natives[c.Window]
+			if at := time.Unix(c.Activity, 0); at.After(n.at) {
+				n.at = at
 			}
+			n.focused = n.focused || c.Focused
+			natives[c.Window] = n
 		}
 		b.mu.Lock()
 		// The windows that the last native client left, and the size Rex wants

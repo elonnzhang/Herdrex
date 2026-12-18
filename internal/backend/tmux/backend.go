@@ -66,7 +66,7 @@ type Backend struct {
 	pending       map[string]*pendingResize // tmux window id -> a size it is about to get
 	rexWant       map[string][2]int         // tmux window id -> the size Rex wants for it
 	rexUsed       map[string]time.Time      // tmux window id -> when Rex last used it
-	natives       map[string]time.Time      // tmux window id -> last key in a native client on it, while one is
+	natives       map[string]nativeUse      // tmux window id -> how native clients use it, while one is on it
 	holds         map[string]sizeHold       // tmux window id -> Rex holds it at its size over native clients
 	nextRev       int64
 
@@ -112,7 +112,7 @@ func New(d tmuxctl.Driver, serverID string) *Backend {
 		pending:       map[string]*pendingResize{},
 		rexWant:       map[string][2]int{},
 		rexUsed:       map[string]time.Time{},
-		natives:       map[string]time.Time{},
+		natives:       map[string]nativeUse{},
 		holds:         map[string]sizeHold{},
 		hubs:          map[string]*sessionHub{},
 		monitors:      map[string]*paneMonitor{},
