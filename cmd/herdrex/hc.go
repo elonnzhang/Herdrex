@@ -15,7 +15,6 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -23,12 +22,13 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/spf13/cobra"
-
-	"github.com/elonnzhang/herdrex/internal/hcbridge"
+	"github.com/elonnzhang/herdrex/internal/backend"
+	hcbackend "github.com/elonnzhang/herdrex/internal/backend/hc"
 	"github.com/elonnzhang/herdrex/internal/registry"
 	"github.com/elonnzhang/herdrex/pkg/hc"
+	rexsvr "github.com/elonnzhang/herdrex/pkg/rex/server"
 	"github.com/elonnzhang/herdrex/pkg/util"
+	"github.com/spf13/pflag"
 )
 
 const (
@@ -47,7 +47,7 @@ non-temporary remote machine its own Rex host listener on a persisted port or
 sibling Unix socket.`
 
 const hcExample = `
-  # serve local and remote hc terminals on one Rex host at 127.0.0.1:7388
+  # serve local and remote hc terminals on one Rex host at 127.0.0.1:7389
   herdrex hc --add-host
 
   # serve over Tailscale (one QR code reaches local and remote hc machines)
@@ -67,123 +67,55 @@ type hcOptions struct {
 	multiHost bool
 }
 
-func hcCommand() *cobra.Command {
-	var o hcOptions
-	cmd := &cobra.Command{
-		Use:          "hc",
-		Short:        "Serve herdr-core (hc) terminals and machines as Rex hosts",
-		Long:         hcLong,
-		Example:      hcExample,
-		SilenceUsage: true,
-		Args: func(cmd *cobra.Command, args []string) error {
-			if len(args) > 0 && cmd.Flags().Changed("lan") {
-				arg, isSelector := unexpectedLANArg(args)
-				if isSelector {
-					return fmt.Errorf("unexpected LAN selector %q; give each one its own --lan, such as --lan=%s", arg, arg)
-				}
-				return fmt.Errorf("unexpected argument %q; give a host name as --add-host=NAME", arg)
-			}
-			if len(args) > 0 {
-				return fmt.Errorf("unexpected argument %q; give a host name as --add-host=NAME", args[0])
-			}
-			return nil
-		},
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			if o.temp {
-				switch {
-				case cmd.Flags().Changed("hc-socket"):
-					return fmt.Errorf("--new picks the socket itself and cannot be used with --hc-socket")
-				case cmd.Flags().Changed("hc-session"):
-					return fmt.Errorf("--new picks its own session and cannot be used with --hc-session")
-				case o.connect:
-					return fmt.Errorf("--new cannot be used with --connect")
-				}
-			} else if cmd.Flags().Changed("hc-socket") {
-				if cmd.Flags().Changed("hc-session") {
-					return fmt.Errorf("--hc-socket cannot be used with --hc-session")
-				}
-				if o.connect {
-					return fmt.Errorf("--hc-socket cannot be used with --connect")
-				}
-			}
-			if o.logFile != "" && !o.daemon {
-				return fmt.Errorf("--log needs --daemon")
-			}
-			if err := resolveNetworkOptions(cmd, &o.options); err != nil {
-				return err
-			}
-			if o.daemon && os.Getenv(readyEnv) == "" {
-				return background(o.options)
-			}
-			return runHC(cmd.Context(), o)
-		},
+func (o *hcOptions) opts() *options { return &o.options }
+
+func (o *hcOptions) info() hostInfo {
+	return hostInfo{
+		name:        "hc",
+		title:       "herdr-core (hc)",
+		defaultHost: defaultHCHost,
+		port:        7389,
+		socketFlag:  "hc-socket",
+		backend:     registry.BackendHC,
+		long:        hcLong,
+		example:     hcExample,
+		testLong: `test starts an isolated herdr-core (hc) server under /tmp, serves it as a Rex host and adds that host to your Rex hosts, so you can try the hc backend in Rex.app or with rex -S ` + testHCHost + ` without touching your own hc or Herdr.
+
+Ctrl+C removes the Rex host (or restores an existing one), stops the isolated hc server and removes its files.`,
+		remoteLong: "With --remote it talks to herdr-core on HOST through hc connect over the shared SSH connection: by default the session hc picks there, or --hc-session NAME, or SOCKET (--hc-socket). --new, --connect and --multi-host cannot be used with --remote.",
+		remoteExample: `
+
+  # serve the hc session work on another machine, here on 127.0.0.1:17389
+  herdrex hc --remote ssh://you@box --hc-session work`,
 	}
-	f := cmd.Flags()
-	f.StringVar(&o.hcSocket, "hc-socket", "", "herdr-core Unix socket path (default: $HC_SOCKET, then $XDG_STATE_HOME/herdr-core/<session>/<session>.sock)")
-	f.StringVar(&o.hcSession, "hc-session", "", "herdr-core session name (default: $HC_SESSION, then \"default\")")
+}
+
+func (o *hcOptions) addFlags(f *pflag.FlagSet) {
+	f.StringVar(&o.hcSocket, "hc-socket", "", "herdr-core Unix socket path (default: $HC_SOCKET, then $XDG_STATE_HOME/herdr-core/<session>/<session>.sock);\nwith --remote, on that host (default: the one hc connect finds there)")
+	f.StringVar(&o.hcSession, "hc-session", "", "herdr-core session name (default: $HC_SESSION, then \"default\"); with --remote, on that host\n(default: the one hc connect picks there)")
 	f.BoolVar(&o.connect, "connect", false, "connect via 'hc connect' stdin/stdout instead of dialing the Unix socket directly")
 	f.BoolVar(&o.temp, "new", false, "start an isolated herdr-core server under /tmp (/tmp/herdrex-hc-XXXX/hc.sock), serve it, and stop and remove it on exit")
 	f.BoolVar(&o.multiHost, "multi-host", false, "serve local hc on the primary address and each non-temporary remote machine on its own persisted port or sibling Unix socket")
-	f.StringVar(&o.ip, "ip", "127.0.0.1", "address to serve Rex on: a loopback address, a Tailscale address, or a LAN\naddress with --lan")
-	f.IntVar(&o.port, "port", 7388, "port to serve Rex on, for every address")
-	f.StringVar(&o.listen, "listen", "", "ip:port to serve Rex on, instead of --ip and --port; or unix:///PATH to serve on that Unix socket alone (mode 0600)")
-	f.BoolVar(&o.ts, "ts", false, "also serve on this machine's Tailscale address, on --port")
-	f.StringArrayVar(&o.lan, "lan", nil, "also serve on LAN addresses; bare --lan uses en0, values select by prefix (192, 172, 10), ipv6, IP or CIDR; repeat to add addresses")
-	f.StringSliceVar(&o.allow, "allow", nil, "LAN addresses that may use the bridge, as networks in CIDR form, bare addresses or \"all\"")
-	f.DurationVar(&o.allowFor, "allow-for", 0, "how long --allow admits LAN callers after start, such as 30m or 2h; 0 means no limit")
-	f.BoolVar(&o.notify, "notify", true, "send a desktop notification when an agent needs attention or finishes")
-	f.StringVar(&o.addHost, "add-host", "", "add the bridge to your Rex hosts (rex hosts add) as "+defaultHCHost+", or as NAME with --add-host=NAME")
-	f.Lookup("add-host").NoOptDefVal = defaultHCHost
-	f.BoolVar(&o.daemon, "daemon", false, "run in the background, in a session of its own, until killed")
-	f.StringVar(&o.logFile, "log", "", "log file of --daemon (default <user cache dir>/herdrex/herdrex-PORT.log)")
-	cmd.AddCommand(hcTestCommand())
-	return cmd
 }
 
-func hcTestCommand() *cobra.Command {
-	o := hcOptions{
-		temp:    true,
-		cleanup: true,
-	}
-	cmd := &cobra.Command{
-		Use:   "test",
-		Short: "Try herdr-core in Rex: start an isolated hc, serve it, add it to Rex hosts; Ctrl+C undoes it all",
-		Long: `test starts an isolated herdr-core (hc) server under /tmp, serves it as a Rex host and adds that host to your Rex hosts, so you can try the hc backend in Rex.app or with rex -S ` + testHCHost + ` without touching your own hc or Herdr.
+func (o *hcOptions) testFlags(*pflag.FlagSet) { o.temp = true }
 
-Ctrl+C removes the Rex host (or restores an existing one), stops the isolated hc server and removes its files.`,
-		Example:      "  herdrex hc test\n  herdrex hc test --port 7390\n  rex -S " + testHCHost + " ls   # in another terminal",
-		SilenceUsage: true,
-		Args: func(cmd *cobra.Command, args []string) error {
-			if len(args) > 0 && cmd.Flags().Changed("lan") {
-				arg, isSelector := unexpectedLANArg(args)
-				if isSelector {
-					return fmt.Errorf("unexpected LAN selector %q; give each one its own --lan, such as --lan=%s", arg, arg)
-				}
-				return fmt.Errorf("unexpected argument %q", arg)
-			}
-			return cobra.NoArgs(cmd, args)
-		},
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			if o.addHost == "" {
-				return fmt.Errorf("--add-host must name a host")
-			}
-			if err := resolveNetworkOptions(cmd, &o.options); err != nil {
-				return err
-			}
-			return runHC(cmd.Context(), o)
-		},
+func (o *hcOptions) check(f *pflag.FlagSet, remote bool) error {
+	switch {
+	case remote && (o.temp || o.connect || o.multiHost):
+		return fmt.Errorf("--new, --connect and --multi-host cannot be used with --remote")
+	case o.temp && f.Changed("hc-socket"):
+		return fmt.Errorf("--new picks the socket itself and cannot be used with --hc-socket")
+	case o.temp && f.Changed("hc-session"):
+		return fmt.Errorf("--new picks its own session and cannot be used with --hc-session")
+	case o.temp && o.connect:
+		return fmt.Errorf("--new cannot be used with --connect")
+	case f.Changed("hc-socket") && f.Changed("hc-session"):
+		return fmt.Errorf("--hc-socket cannot be used with --hc-session")
+	case f.Changed("hc-socket") && o.connect:
+		return fmt.Errorf("--hc-socket cannot be used with --connect")
 	}
-	f := cmd.Flags()
-	f.StringVar(&o.ip, "ip", "127.0.0.1", "address to serve Rex on: a loopback address, a Tailscale address, or a LAN\naddress with --lan")
-	f.IntVar(&o.port, "port", 7388, "port to serve Rex on, for every address")
-	f.StringVar(&o.listen, "listen", "", "ip:port to serve Rex on, instead of --ip and --port; or unix:///PATH to serve on that Unix socket alone (mode 0600)")
-	f.BoolVar(&o.ts, "ts", false, "also serve on this machine's Tailscale address, on --port")
-	f.StringArrayVar(&o.lan, "lan", nil, "also serve on LAN addresses; bare --lan uses en0, values select by prefix (192, 172, 10), ipv6, IP or CIDR; repeat to add addresses")
-	f.StringSliceVar(&o.allow, "allow", nil, "LAN addresses that may use the bridge, as networks in CIDR form, bare addresses or \"all\"")
-	f.DurationVar(&o.allowFor, "allow-for", 0, "how long --allow admits LAN callers after start, such as 30m or 2h; 0 means no limit")
-	f.BoolVar(&o.notify, "notify", true, "send a desktop notification when an agent needs attention or finishes")
-	f.StringVar(&o.addHost, "add-host", testHCHost, "name of the Rex host to add for this run")
-	return cmd
+	return nil
 }
 
 type tempHCServer struct {
@@ -275,190 +207,125 @@ func (s *tempHCServer) stop() {
 	}
 }
 
-func runHC(ctx context.Context, o hcOptions) (err error) {
-	var addrs []netip.AddrPort
-	if o.socket == "" {
-		if addrs, err = util.ListenSelected(o.addr, o.lanIPs, o.ts); err != nil {
-			return err
-		}
-	}
-	allowed, err := util.ParseAllow(o.allow)
-	if err != nil {
-		return err
-	}
-	if o.allowFor < 0 || (o.allowFor > 0 && allowed.Empty()) {
-		return fmt.Errorf("--allow-for needs a positive duration and --allow to apply to")
-	}
-	allowed.ExpireAfter(o.allowFor)
-	if o.addHost != "" {
-		if _, err := rexBin(); err != nil {
-			return fmt.Errorf("--add-host: %w", err)
-		}
-	}
-	ready := daemonReady()
-	if ready != nil {
-		defer ready.Close()
-	}
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-	defer stop()
+// runHC serves o's herdr-core on this machine.
+func runHC(ctx context.Context, o hcOptions) error { return serveHost(ctx, &o, nil) }
 
+// hcWhere describes a herdr-core server, at socket or else in session (the
+// default one when both are empty), and gives the hc command line that picks
+// one of its terminals and attaches to it. stateDir is an isolated server's
+// state directory, which hc needs too.
+func hcWhere(socket, session, stateDir string) (where, attach string) {
+	var env []string
+	switch {
+	case socket != "":
+		where = "herdr-core at " + socket
+		env = append(env, "HC_SOCKET="+shellWord(socket))
+	case session != "":
+		where = "herdr-core session " + session
+		env = append(env, "HC_SESSION="+shellWord(session))
+	default:
+		where = "herdr-core's default session"
+	}
+	if stateDir != "" {
+		env = append(env, "XDG_STATE_HOME="+shellWord(stateDir))
+	}
+	return where, strings.Join(append(env, "hc"), " ")
+}
+
+// hcConnectScript runs hc connect on a remote host: $1 is the session, $2
+// the socket, each used when not empty.
+const hcConnectScript = `if [ -n "$2" ]; then HC_SOCKET=$2; export HC_SOCKET; fi; exec hc connect ${1:+--session "$1"}`
+
+func (o *hcOptions) open(ctx context.Context, r *remote, undo *undoStack) (*opened, error) {
+	stateDir := ""
 	if o.temp {
 		srv, err := startTempHC(ctx)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		defer srv.stop()
-		o.hcSocket = srv.sock
-		log.Printf("started isolated herdr-core at %s; try `HC_SOCKET=%s XDG_STATE_HOME=%s hc ls` in another terminal", srv.sock, srv.sock, srv.stateDir)
+		undo.add(func(context.Context) error { srv.stop(); return nil })
+		o.hcSocket, stateDir = srv.sock, srv.stateDir
+		log.Printf("started isolated herdr-core at %s", srv.sock)
 	}
 
 	var dialer hc.Dialer
 	targetLabel := o.hcSocket
-	if o.connect {
+	var where, attach string
+	switch {
+	case r != nil:
+		session, socket := o.hcSession, o.hcSocket
+		dialer = hc.ExecDialer(func() *exec.Cmd { return r.command(nil, hcConnectScript, session, socket) })
+		targetLabel = r.id() + ":" + cmp.Or(socket, "connect:"+cmp.Or(session, "default"))
+		where, attach = hcWhere(socket, session, "")
+		where += " on " + r.id()
+		attach = r.attachCommand(attach)
+	case o.connect:
 		dialer = hc.CommandDialer("hc", o.hcSession)
-		sess := cmp.Or(o.hcSession, os.Getenv("HC_SESSION"), "default")
-		targetLabel = "connect:" + sess
-	} else {
+		targetLabel = "connect:" + cmp.Or(o.hcSession, os.Getenv("HC_SESSION"), "default")
+		where, attach = hcWhere("", o.hcSession, "")
+	default:
 		if targetLabel == "" {
 			targetLabel = hc.SocketPath(o.hcSession)
 		}
 		dialer = hc.UnixDialer(targetLabel)
+		where, attach = hcWhere(targetLabel, "", stateDir)
 	}
 
 	client := hc.NewClient(dialer)
-	defer client.Close()
-
+	undo.add(func(context.Context) error { return client.Close() })
 	hello, err := client.Ping(ctx)
 	if err != nil {
-		return fmt.Errorf("cannot reach herdr-core (%s): %w", targetLabel, err)
+		return nil, fmt.Errorf("cannot reach herdr-core (%s): %w", targetLabel, err)
 	}
-	coreID := hello.Core.ID
-	if coreID == "" {
-		coreID = targetLabel
-	}
+	coreID := cmp.Or(hello.Core.ID, targetLabel)
 
 	scope := ""
 	if o.multiHost {
 		scope = "local"
 	}
-	b := hcbridge.New(client, coreID, scope)
+	b := hcbackend.New(client, coreID, scope)
 	b.Notify = o.notify
-	defer b.Close()
+	if r != nil {
+		b.Files, b.Hostname, b.RemotePATH = r.files(), r.hostname(ctx), r.remotePATH(ctx)
+		b.SetHome("")
+		if home, err := b.Files.HomeDir(ctx); err == nil {
+			b.SetHome(home)
+		}
+	}
+	undo.add(func(context.Context) error { b.Close(); return nil })
+	if err := backend.Register(rexsvr.New(), b); err != nil {
+		return nil, err
+	}
 	if err := b.Refresh(ctx); err != nil {
-		return fmt.Errorf("cannot read herdr-core state (%s): %w", targetLabel, err)
+		return nil, fmt.Errorf("cannot read herdr-core state (%s): %w", targetLabel, err)
 	}
-
-	var listeners []net.Listener
-	var urls []string
-	if o.socket != "" {
-		ln, err := util.ListenUnix(o.socket)
-		if err != nil {
-			return fmt.Errorf("--listen: %w", err)
-		}
-		listeners, urls = []net.Listener{ln}, []string{unixURL(o.socket)}
-	} else {
-		listeners, urls, err = util.ListenAll(addrs)
-		if err != nil {
-			return err
-		}
+	op := &opened{
+		handler:      b.Srv,
+		setListeners: func(l []backend.Listener) { b.Listeners = l },
+		watch: func(ctx context.Context) {
+			go b.Watch(ctx)
+			go b.Poll(ctx, 5*time.Second)
+		},
+		label:  targetLabel,
+		where:  where,
+		attach: attach,
 	}
-	defer func() {
-		for _, ln := range listeners {
-			_ = ln.Close()
-		}
-	}()
-
-	pubURL := firstPublic(urls, allowed)
-	b.Listeners = listenerStatuses(listeners, urls, primaryListenerURL(urls, pubURL, o.allowFor))
-	if o.addHost != "" {
-		hcChange, err := addHost(ctx, o.addHost, pubURL)
-		if err != nil {
-			return fmt.Errorf("rex hosts: %w", err)
-		}
-		if o.cleanup {
-			defer func() {
-				uCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				defer cancel()
-				if err := hcChange.undo(uCtx); err != nil {
-					log.Printf("rex hosts: %v", err)
-				}
-			}()
-		}
-	}
-
-	go b.Watch(ctx)
-	go b.Poll(ctx, 5*time.Second)
-
-	var sup *multiHostSupervisor
-	var supDone chan struct{}
 	if o.multiHost {
-		sup = newMultiHostSupervisor(o, client, coreID, addrs, allowed)
-		sup.sync(ctx)
-		supDone = make(chan struct{})
-		go func() {
-			defer close(supDone)
-			sup.loop(ctx)
-		}()
-		defer func() {
-			stop()
-			<-supDone
-			sup.closeAll()
-		}()
-	}
-
-	srv := &http.Server{Handler: allowed.Middleware(b.Handler()), ConnContext: allowed.ConnContext}
-	go func() { <-ctx.Done(); _ = srv.Close() }()
-
-	for _, u := range urls {
-		log.Printf("herdrex hc listening on %s (hc: %s, multi-host: %v)", u, targetLabel, o.multiHost)
-	}
-	for _, a := range addrs {
-		if a.Addr().IsLoopback() {
-			continue
-		}
-		switch {
-		case util.Tailscale(a.Addr()):
-			log.Printf("herdrex hc: no authentication on %s; every tailnet device that can reach it can use every pane", a.Addr())
-		case !allowed.Empty() && allowed.String() == util.AllowAll:
-			log.Printf("herdrex hc: no authentication on %s; --allow all admits every device that can reach it%s", a.Addr(), allowedUntil(allowed))
-		case !allowed.Empty():
-			log.Printf("herdrex hc: on %s only %s may connect from the LAN%s; every other LAN caller is refused", a.Addr(), allowed, allowedUntil(allowed))
-		default:
-			log.Printf("herdrex hc: %s is served, but without --allow no device on the LAN may use it", a.Addr())
+		op.extra = func(ctx context.Context, addrs []netip.AddrPort, allowed util.AllowList) ([]string, func()) {
+			sup := newMultiHostSupervisor(*o, client, coreID, addrs, allowed)
+			sup.sync(ctx)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				sup.loop(ctx)
+			}()
+			return sup.allURLs(), func() {
+				<-done
+				sup.closeAll()
+			}
 		}
 	}
-	if until := allowed.Until(); !until.IsZero() {
-		timer := time.AfterFunc(time.Until(until), func() {
-			n := allowed.CloseAllowed()
-			log.Printf("herdrex hc: --allow expired; closed %d LAN connections", n)
-		})
-		defer timer.Stop()
-	}
-	hintName := cmp.Or(o.addHost, defaultHCHost)
-	if o.socket != "" {
-		sshHint(hintName, o.socket)
-	} else {
-		appHint(hintName, pubURL)
-		showQRCodes(urls, allowed)
-	}
-
-	allURLs := slices.Clone(urls)
-	if sup != nil {
-		allURLs = append(allURLs, sup.allURLs()...)
-	}
-	regOpts := o.options
-	regOpts.backend = registry.BackendHC
-	regOpts.sock = targetLabel
-	if unregister, err := register(regOpts, allURLs, pubURL); err != nil {
-		log.Printf("herdrex hc: not listed by herdrex ls: %v", err)
-	} else {
-		defer unregister()
-	}
-	if ready != nil {
-		_, _ = ready.WriteString(readyMsg)
-		_ = ready.Close()
-	}
-	return serve(srv, listeners)
+	return op, nil
 }
 
 // hcPortStore persists machine -> port assignments under
@@ -518,7 +385,12 @@ func (s *hcPortStore) pick(machine string, basePort uint16, taken map[uint16]boo
 	if p, ok := s.ports[machine]; ok && p > 0 && p != basePort && !taken[p] {
 		return p, nil
 	}
+	// A new port keeps off Herdrex's default ports (herdr 7388, hc, tmux 7390)
+	// and the range they fall back to, which other hosts on this machine use.
 	reserved := map[uint16]bool{basePort: true}
+	for p := 7388; p <= fallbackLast; p++ {
+		reserved[uint16(p)] = true
+	}
 	for m, p := range s.ports {
 		if m != machine && p > 0 {
 			reserved[p] = true
@@ -589,7 +461,7 @@ type machineHost struct {
 	machine    string
 	port       uint16
 	urls       []string
-	bridge     *hcbridge.Bridge
+	bridge     *hcbackend.Backend
 	srv        *http.Server
 	listeners  []net.Listener
 	cancel     context.CancelFunc
@@ -697,8 +569,13 @@ func (m *multiHostSupervisor) sync(ctx context.Context) {
 
 func (m *multiHostSupervisor) startOne(ctx context.Context, name string) error {
 	mctx, cancel := context.WithCancel(ctx)
-	b := hcbridge.New(m.client, m.coreID, name)
+	b := hcbackend.New(m.client, m.coreID, name)
 	b.Notify = m.o.notify
+	if err := backend.Register(rexsvr.New(), b); err != nil {
+		cancel()
+		b.Close()
+		return err
+	}
 	if err := b.Refresh(mctx); err != nil {
 		cancel()
 		b.Close()
@@ -727,9 +604,14 @@ func (m *multiHostSupervisor) startOne(ctx context.Context, name string) error {
 		}
 		m.mu.Unlock()
 
+		// The port the supervisor serves on, after any fallback from addr's.
+		basePort := m.o.addr.Port()
+		if len(m.addrs) > 0 {
+			basePort = m.addrs[0].Port()
+		}
 		var err error
 		for attempt := range 16 {
-			p, perr := m.store.pick(name, m.o.addr.Port(), taken)
+			p, perr := m.store.pick(name, basePort, taken)
 			if perr != nil {
 				cancel()
 				b.Close()
@@ -755,8 +637,8 @@ func (m *multiHostSupervisor) startOne(ctx context.Context, name string) error {
 	}
 
 	pubURL := firstPublic(urls, m.allowed)
-	b.Listeners = listenerStatuses(listeners, urls, primaryListenerURL(urls, pubURL, m.o.allowFor))
-	srv := &http.Server{Handler: m.allowed.Middleware(b.Handler()), ConnContext: m.allowed.ConnContext}
+	b.Listeners = rexListeners(listenerStatuses(listeners, urls, primaryListenerURL(urls, pubURL, m.o.allowFor)))
+	srv := &http.Server{Handler: m.allowed.Middleware(b.Srv), ConnContext: m.allowed.ConnContext}
 	go b.Watch(mctx)
 	go b.Poll(mctx, 5*time.Second)
 	for _, ln := range listeners {
@@ -773,9 +655,7 @@ func (m *multiHostSupervisor) startOne(ctx context.Context, name string) error {
 			hcChange = &ch
 		}
 	}
-	for _, u := range urls {
-		log.Printf("herdrex hc [%s] listening on %s (host: %s)", name, u, hostLabel)
-	}
+	logListening("herdrex hc ["+name+"]", urls, tailscaleNames(mctx, urls), "host: "+hostLabel)
 
 	mh := &machineHost{
 		machine:    name,

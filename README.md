@@ -4,7 +4,7 @@
 
 Bridge of Herdr and Rex. [中文](README.zh-CN.md)
 
-Herdrex serves a Herdr server as a Rex host. Rex.app and the `rex` CLI connect to it like any other host and see Herdr's workspaces as sessions, its tabs as windows and its panes as blocks. Typing, pasting, mouse and wheel input go to the Herdr pane, and the pane's screen streams back through Herdr's direct terminal protocol.
+Herdrex serves a Herdr server, a herdr-core (`hc`) daemon or a tmux server as a Rex host. Rex.app and the `rex` CLI connect to it like any other host and see Herdr's workspaces as sessions, its tabs as windows and its panes as blocks; with tmux, its sessions, windows and panes. Typing, pasting, mouse and wheel input go to the pane, and the pane's screen streams back from the backend.
 
 ![Herdr workspaces shown in Rex.app](imgs/herdrex-in-rex.png)
 
@@ -13,7 +13,9 @@ Herdrex serves a Herdr server as a Rex host. Rex.app and the `rex` CLI connect t
 - [Rex](https://www.superlogical.com/rex/docs): download [Rex.app for macOS](https://blob.superlogical.com/download/rex-app/preview/latest.dmg). Linux has only the server: see [Linux installation](https://www.superlogical.com/rex/docs/linux/installation).
 - [herdr](https://herdr.dev/)
 - [hc: herdr-core](https://herdr.dev/core/)
-- For `herdrex ssh`: `ssh` on this machine, and Herdr running on the other one.
+- [tmux](https://github.com/tmux/tmux/wiki) 3.2 or newer, for `herdrex tmux`
+- For `herdrex BACKEND --remote`: `ssh` on this machine, and the backend (Herdr, `hc`, or tmux 3.2 or newer) on the other one.
+- macOS or Linux. Herdrex does not run on Windows itself; there, run it and Herdr inside [WSL](https://learn.microsoft.com/windows/wsl/), which is Linux.
 
 ## Install
 
@@ -35,22 +37,23 @@ curl -fsSL https://raw.githubusercontent.com/elonnzhang/Herdrex/main/install.sh 
 
 ## Usage
 
-There are two ways to run it: serve the Herdr on this machine, or serve one on another machine over SSH.
+Every command has the same shape: `herdrex BACKEND [--remote ssh://[USER@]HOST[:PORT][/SOCKET]] [OPTIONS]`. The first argument picks the backend, `herdr`, `hc` or `tmux` (`herdrex` alone is `herdrex herdr`); with `--remote` it drives that backend on another machine and serves it here, without it the one on this machine.
 
 | Command | What it does |
 |---|---|
-| `herdrex` | serves a Herdr running on this machine |
+| `herdrex` | serves a Herdr running on this machine; the same as `herdrex herdr` |
 | `herdrex hc` | serves a `herdr-core` (`hc`) daemon and its remote machines as Rex host(s) |
-| `herdrex ssh HOST` | reaches a Herdr on another machine, then serves it here |
+| `herdrex tmux` | serves a tmux server: the one you are in, or `-S`/`-L`; `herdrex tmux test` tries it on a throwaway tmux |
+| `herdrex BACKEND --remote ssh://HOST` | reaches that backend on another machine, then serves it here; `herdrex --remote ssh://HOST` is `herdrex herdr --remote ssh://HOST` |
 | `herdrex --listen unix:///PATH` | serves this machine's Herdr on a Unix socket, which rex on another machine reaches as `ssh://USER@HOST/PATH` |
 | `herdrex test` | starts a throwaway Herdr and serves it, to try Rex without touching yours |
 
 ### Serve `herdr-core` (`hc`)
 
 ```sh
-herdrex hc --add-host              # serve local + remote hc machines on 127.0.0.1:7388 (Rex host "hc")
+herdrex hc --add-host              # serve local + remote hc machines on 127.0.0.1:7389 (Rex host "hc")
 herdrex hc --ts --add-host=hc      # also serve over Tailscale (one QR code reaches all machines)
-herdrex hc --multi-host --add-host # serve local on 7388 and each non-temporary remote machine on its own persisted port
+herdrex hc --multi-host --add-host # serve local on 7389 and each non-temporary remote machine on its own persisted port
 herdrex hc --connect               # connect via `hc connect` stdin/stdout
 herdrex hc --hc-session dev --daemon # named hc session (defaults to $HC_SESSION, then "default")
 herdrex hc --hc-socket /tmp/hc.sock --daemon # explicit Unix socket in the background
@@ -63,6 +66,20 @@ herdrex hc test                    # start an isolated hc, serve it as "hc-in-Re
 - **Session** -> `rex.session` label, else read-only `herdr.space` label, else the root terminal's immutable launch `cwd` Git repo name (or directory basename).
 - **Window** -> `rex.window` / `herdr.tab` label, else each root terminal (orphaned `--outlive-parent` terminals promote cleanly to their own window).
 - **Block** -> flattened parent-child descendants arranged in a Master-Stack BSP layout with sticky ratios/floats persisted best-effort via `hc` `doc.set("herdrex")`. Rex splits spawn with `no_parent: true` and `no_notify: true` so closing one pane never cascades to siblings or injects `<hc>` notes into interactive shells.
+
+### Serve a tmux server
+
+```sh
+herdrex tmux --add-host                        # the tmux you are in ($TMUX), else tmux's default server, on 127.0.0.1:7390
+herdrex tmux --tmux-name work --add-host=work  # tmux -L work
+herdrex tmux --tmux-socket /tmp/t.sock         # tmux -S /tmp/t.sock
+herdrex tmux --new --add-host=x                # a tmux of its own under /tmp; Ctrl+C stops it and removes its files
+herdrex tmux test                              # the same, as Rex host "tmux-in-Rex"; Ctrl+C undoes it all
+```
+
+tmux's sessions are Rex sessions, its windows are windows and its panes are blocks. herdrex attaches one control-mode client (`tmux -C`) to each session, runs its tmux commands through it and streams the panes' output from it, so tmux clients and Rex work on the same panes at once. Rex's floating layers have no tmux counterpart: each one is a pane in a window of its own, which a tmux client sees as a window.
+
+When a tmux window is open both in Rex and in a tmux client, the tmux client gets its size while that client's terminal has the focus and was used in the last 5 minutes, no earlier than Rex; otherwise Rex does. So switching to Rex.app hands the window to Rex and switching back hands it back, without a key press. Focus needs tmux 3.3 or newer with `focus-events` on; a terminal that does not report it always counts as focused, and the window follows the side used last.
 
 ### Serve the Herdr on this machine
 
@@ -87,20 +104,25 @@ herdrex --daemon                           # in the background, until kill PID
 
 Without `--start` the bridge serves the Herdr already running at the socket. With `--start` it starts a new Herdr server there, with its config and state beside the socket (`x.sock`: `x.d`), and stops it on exit; it refuses a socket where a server is running, or one that would share your own Herdr's config. `--new` does the same at a socket of its own, `/tmp/herdrex-XXXX/herdr.sock`, and removes the server's files on exit too.
 
+Without `--port` or `--listen`, each backend has a port of its own: Herdr 7388, hc 7389, tmux 7390, and with `--remote` 17388, 17389 and 17390. When that port is taken, herdrex takes the first free one from 7395 through 7400 (17395 through 17400 with `--remote`). An explicit `--port` is used as given. On start, herdrex also logs where the backend runs and the command that opens it in its own client, such as `HERDR_SOCKET_PATH=… herdr`, `tmux -S … attach`, or `ssh -t HOST …` for a remote one.
+
 herdrex runs in the foreground until Ctrl+C. `--daemon` runs it in the background instead, in a session of its own so that it outlives the terminal: it returns once the bridge serves, or prints why it failed, and logs to `<user cache dir>/herdrex/herdrex-PORT.log` (`--log FILE` picks another). `kill PID`, with the pid it prints, stops it as Ctrl+C would.
 
 ### Serve a Herdr on another machine
 
 ```sh
-herdrex ssh HOST                 # HOST is an SSH config alias
-herdrex ssh -p 2222 user@host    # or any destination, with SSH's own options
-herdrex ssh HOST --lan           # also serve it on this machine's LAN address
-herdrex ssh HOST --herdr-socket /tmp/x.sock          # the Herdr at an existing remote socket
-herdrex ssh HOST --start --herdr-socket /tmp/x.sock  # start a new one there; Ctrl+C stops it
-herdrex ssh HOST --new                               # start a new one under /tmp; Ctrl+C stops it
+herdrex --remote ssh://HOST                  # HOST is an SSH config alias
+herdrex --remote ssh://user@host:2222        # or any user, host and SSH port
+herdrex --remote ssh://HOST --ssh-option ProxyJump=jump  # what your SSH config does not set
+herdrex --remote ssh://HOST --lan            # also serve it on this machine's LAN address
+herdrex --remote ssh://HOST/tmp/x.sock         # the Herdr at an existing remote socket
+herdrex --remote ssh://HOST/tmp/x.sock --start # start a new one there; Ctrl+C stops it
+herdrex --remote ssh://HOST --new              # start a new one under /tmp; Ctrl+C stops it
 ```
 
-`herdrex ssh` reads the socket of the Herdr running on the remote host, carries both of Herdr's sockets to this machine, and serves them as a Rex host here, so the panes on that machine appear in Rex.app as if they were local. Unless you start one with `--start` or `--new`, the remote Herdr must already be running; a server started that way runs on the remote host with its config and state beside its socket (`x.sock`: `x.d`), refuses to touch your own Herdr, and is stopped, with its files removed, when you press Ctrl+C. Ctrl+C closes the bridge and the SSH connection.
+`--remote` takes the URL as `rex -S` does: `ssh://[USER@]HOST[:PORT][/SOCKET]`, with an IPv6 address in brackets. PORT is the SSH port. SOCKET, the URL's path, is the backend's socket on HOST, the same as `--herdr-socket`, `--tmux-socket` or `--hc-socket` there. Everything else about the connection comes from your SSH config; `--ssh-option KEY=VALUE`, which you can repeat, adds what it does not, as `ssh -o` would.
+
+`herdrex --remote` reads the socket of the Herdr running on the remote host, carries both of Herdr's sockets to this machine, and serves them as a Rex host here, so the panes on that machine appear in Rex.app as if they were local. Unless you start one with `--start` or `--new`, the remote Herdr must already be running; a server started that way runs on the remote host with its config and state beside its socket (`x.sock`: `x.d`), refuses to touch your own Herdr, and is stopped, with its files removed, when you press Ctrl+C. Ctrl+C closes the bridge and the SSH connection.
 
 It picks the best transport the SSH server allows:
 
@@ -108,9 +130,22 @@ It picks the best transport the SSH server allows:
 2. One SSH session carrying every connection, with a small Perl relay on the remote host.
 3. Herdr's own `remote-api-bridge` and `remote-client-bridge`, one SSH session per connection, as `herdr --remote` does.
 
-The local bridge starts at 7388 and moves to the next free port when `--port` is omitted; an explicit `--port` is used as given. `herdrex ssh` takes the same bridge flags as `herdrex` (`--port`, `--ts`, `--lan`, `--allow`, `--allow-for`, `--notify`, `--add-host`); `--ip` and `--listen` are not supported. SSH connection options go to `ssh`, before the destination; `herdrex ssh` refuses remote commands, `-N`, and `-f`, also inside combined options such as `-vN`, since the connection is the tunnel.
+When your SSH config sets a `ControlPath` for the host, herdrex shares that master connection and leaves it open on exit; otherwise it opens a private one and closes it on exit. With `--remote`, herdrex takes the same bridge flags as without it (`--port`, `--ts`, `--lan`, `--allow`, `--allow-for`, `--notify`, `--add-host`, `--daemon`); `--ip` and `--listen` do not go with it, since it serves on 127.0.0.1. Because the connection is the tunnel, `--ssh-option` refuses the options that would detach it, idle it or give it a command: `ForkAfterAuthentication`, `SessionType`, `StdinNull`, `RemoteCommand` and `RequestTTY`.
 
-`--lan`, `--ts`, `--allow` and `--allow-for` work as they do for `herdrex`, before or after the destination. Files pasted into a pane (Rex's file upload) are written to the remote host's temporary directory over the same SSH connection, so the path typed into the pane exists where that pane's programs run.
+Files pasted into a pane (Rex's file upload) are written to the remote host's temporary directory over the same SSH connection, so the path typed into the pane exists where that pane's programs run.
+
+### Serve `hc` or tmux on another machine
+
+```sh
+herdrex tmux --remote ssh://HOST                  # the remote host's default tmux server
+herdrex tmux --remote ssh://HOST --tmux-name work # tmux -L work there
+herdrex tmux --remote ssh://HOST/tmp/tmux.sock    # tmux -S /tmp/tmux.sock there
+herdrex tmux --remote ssh://HOST --new            # a throwaway tmux there; Ctrl+C stops it
+herdrex hc --remote ssh://HOST                    # herdr-core there, through hc connect
+herdrex hc --remote ssh://HOST --hc-session dev
+```
+
+They take the same SSH and bridge options as `herdrex --remote`. `herdrex tmux --remote` runs every tmux command, and the control-mode client of each attached session, over one shared SSH connection; `herdrex hc --remote` runs `hc connect` there. Uploads and downloads go to the remote host's files. `herdrex hc --remote` does not take `--new`, `--connect` or `--multi-host`. A new terminal whose directory does not exist over there, such as one a Rex client on another machine sends, starts in `hc`'s default directory instead.
 
 ### Or run herdrex on the other machine
 
@@ -124,20 +159,20 @@ rex -S box ls
 
 `--listen unix:///PATH` serves on that Unix socket alone, with mode 0600, so that only your user on that machine can connect; `--port`, `--ts`, `--lan`, `--allow` and `--allow-for` do not go with it. For an `ssh://USER@HOST/PATH` host, rex and Rex.app forward the socket at PATH with `ssh -L` and run nothing on that machine, so herdrex must already be serving there (`--daemon` keeps it running after you log out). Every device that can `ssh` to the machine can use the host, and nothing runs on this one.
 
-The SSH server must allow Unix socket forwarding (OpenSSH does by default). Through a relay that refuses it, as some company jump hosts do, rex reports "no Rex server is running at PATH"; use `herdrex ssh`, which falls back to one SSH session.
+The SSH server must allow Unix socket forwarding (OpenSSH does by default). Through a relay that refuses it, as some company jump hosts do, rex reports "no Rex server is running at PATH"; use `herdrex --remote`, which falls back to one SSH session.
 
 ## Who may connect
 
 The bridge has no authentication, so by default it listens on loopback only, where only this machine can reach it.
 
 - `--listen unix:///PATH` serves on a Unix socket instead, with mode 0600: only your user and root can connect, on this machine or through `ssh -L`.
-- `--ts` also serves this machine's Tailscale address (100.64.0.0/10, fd7a:115c:a1e0::/48). Every tailnet device that Tailscale lets reach this machine may use it, since Tailscale has already authenticated that device. This holds only on the Tailscale address: 100.64.0.0/10 is also the CGNAT range of carriers and cloud VPCs, so a caller from that range on a LAN address needs `--allow` like any LAN caller. `--ts` picks addresses by range, so a non-Tailscale interface with a 100.64.0.0/10 address is served too; that is a known limit.
+- `--ts` also serves this machine's Tailscale IPv4 addresses (100.64.0.0/10), and the log shows each by its MagicDNS name. Every tailnet device that Tailscale lets reach this machine may use them, since Tailscale has already authenticated that device. This holds only on the Tailscale address: 100.64.0.0/10 is also the CGNAT range of carriers and cloud VPCs, so a caller from that range on a LAN address needs `--allow` like any LAN caller. `--ts` picks addresses by range, so a non-Tailscale interface with a 100.64.0.0/10 address is served too; that is a known limit.
 - `--lan` also serves LAN addresses: bare `--lan` takes the LAN address on `en0`, and `192`, `172`, `10`, `ipv6`, an IP or a CIDR select others. Repeat `--lan` for several. If `en0` has no LAN address, name one explicitly, as `--lan 192` or `--lan 192.168.1.5`.
 - A LAN address is served, but no LAN device may connect until `--allow` names the networks or addresses that may, as CIDR or bare addresses, comma-separated or repeated. Every other LAN caller gets 403. `--allow all` admits every address. `--allow-for 2h` limits `--allow` to that long after start (`30m`, `2h`); after that LAN callers get 403 and the LAN connections it admitted are closed, while loopback and Tailscale callers are not affected. It needs `--allow`. So `--lan` alone opens nothing.
 
 A browser handshake (one with `Origin`) must name the bridge by IP address or `localhost` in `Host`, or it gets 403, so a web page whose name rebinds to this machine cannot connect. `rex` and Rex.app send no `Origin`, and Unix socket callers are not checked.
 
-In a foreground terminal, herdrex prints each address it serves with its QR code, loopback included.
+In a foreground terminal, herdrex prints each address it serves with its QR code, loopback included, as many side by side as the terminal is wide.
 
 ```sh
 # this machine only
@@ -169,10 +204,10 @@ herdrex rex uninstall
 
 | Action | What it does |
 |---|---|
-| hix: Serve Herdr in Rex… | Starts a bridge for this host's Herdr or a new one (`herdrex --daemon`, on the first free port from 7388), for `herdr-core` (`herdrex hc --daemon` or `--new`), or for a Herdr over SSH (`herdrex ssh HOST` in the background, logging to `~/Library/Logs/herdrex/`), then offers Rex.app's Add Remote Host dialog with the address |
+| hix: Serve Herdr in Rex… | Starts a bridge for this host's Herdr or a new one (`herdrex --daemon`, on the backend's default port or a free fallback), for `herdr-core` (`herdrex hc --daemon` or `--new`), or for a Herdr over SSH (`herdrex --remote ssh://HOST` in the background, logging to `~/Library/Logs/herdrex/`), then offers Rex.app's Add Remote Host dialog with the address |
 | hix: Running Bridges | Lists the bridges on this Mac; for one, opens its Herdr or `hc` TUI, runs `hc` terminal actions (`hc ls`, `hc ls --all`, `hc rm`, `hc prune`), adds it as a host, or stops it |
 | hix: Stop a Bridge… | Stops one or all of them; a Herdr or `hc` a bridge started goes with it |
-| hix: Open Herdr TUI in a Floating Pane | Runs Herdr's or `hc`'s TUI in a floating pane, attached to a bridge's Herdr/`hc` (also one over SSH, through the forwarded socket), or to this Mac's Herdr when no bridge runs |
+| hix: Open Herdr TUI in a Floating Pane | Runs Herdr's or `hc`'s TUI, or `tmux attach` for a `herdrex tmux` bridge on this Mac (the `tmux` binary is `opts.tmux`), in a floating pane attached to the bridge's server, or to this Mac's Herdr when no bridge runs. Over SSH it works only for a Herdr bridge, through the forwarded socket; `hc` and `tmux` bridges over SSH are refused |
 | hix: hc ls | Lists live terminals on a running `herdrex hc` bridge |
 | hix: hc ls --all | Lists live and finished terminals on a running `herdrex hc` bridge |
 | hix: hc rm… | Removes a finished terminal on a running `herdrex hc` bridge |
@@ -190,8 +225,9 @@ When an agent in a pane is blocked or done, the bridge sends Rex.app a `desktop_
 
 ## Limits
 
-- **Herdr (`herdrex`, `herdrex ssh`)**: Herdr has no floating layers, so herdrex keeps them in memory (after a restart floating panes return to tiled). New panes inherit `cwd` only (commands, env, and initial input are ignored). Herdr has no detached blocks, Lua scripts, or client actions, so the Rex methods for them fail.
+- **Herdr (`herdrex`, `herdrex --remote`)**: Herdr has no floating layers, so herdrex keeps them in memory (after a restart floating panes return to tiled). New panes support `cwd`, `env`, `path_prepend`, `theme`, and `initial_input`, while custom `command` / `shell` options are ignored. Herdr has no detached blocks or Lua scripts, so the Rex methods for them fail.
 - **`herdr-core` (`herdrex hc`)**: Layout ratios, focus, zoom, and floating layers are kept in an overlay and persisted best-effort to `hc`'s core document (`doc.set("herdrex")`). Commands, env, cwd, themes, initial input, and real process exit codes are supported on new terminals; remote file uploads use `terminal.put` (up to 8 MiB raw). `hc` likewise has no detached blocks, undo-close, Lua scripts, or `split:` anchors.
+- **tmux (`herdrex tmux`)**: Floating layers are windows of their own in tmux, so they outlive a restart and show in tmux clients. New panes take a command, env and cwd. tmux has no detached blocks or `split:` anchors, and a block cannot live outside a window.
 
 ## Development
 
@@ -203,6 +239,7 @@ The docs are in Chinese.
 
 - [Usage guide](docs/USAGE.md) covers local and remote setups, listeners, and troubleshooting.
 - [Herdr method reference](docs/ref/herdr-methods.md) and [Rex method reference](docs/ref/rex-methods.md) list API fields.
+- [Architecture](docs/ARCHITECTURE.md) explains the backend layer: one Go method per Rex call, the shared Common, and the Herdr, hc and tmux backends.
 
 ## License
 

@@ -123,7 +123,7 @@ func herdrDir(sock string) string {
 }
 
 // checkStartFlags checks --start, --new and --herdr-socket against each other
-// for herdrex and herdrex ssh. sock is the value of --herdr-socket, empty when
+// for herdrex and herdrex --remote. sock is the value of --herdr-socket, empty when
 // it was not given.
 func checkStartFlags(start, temp bool, sock string) error {
 	switch {

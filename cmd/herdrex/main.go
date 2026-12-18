@@ -2,9 +2,8 @@
 package main
 
 import (
-	"context"
 	"crypto/sha256"
-	"errors"
+	"encoding/json"
 	"fmt"
 	"log"
 	"net"
@@ -12,23 +11,19 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
-	"os/signal"
 	"os/user"
 	"path/filepath"
 	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
-	"github.com/elonnzhang/herdrex/internal/bridge"
+	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/internal/registry"
-	"github.com/elonnzhang/herdrex/pkg/herdr"
 	"github.com/elonnzhang/herdrex/pkg/util"
 
 	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
 )
 
 // version is set with -ldflags "-X main.version=..."; otherwise it comes
@@ -102,12 +97,13 @@ type options struct {
 	daemon   bool   // run in the background
 	logFile  string // where the background process logs; "" for daemonLog
 
-	addr      netip.AddrPort     // resolved by resolveAddr before run
-	socket    string             // --listen unix:///PATH: serve on this socket alone
-	listeners []net.Listener     // sockets already bound by a subcommand; nil binds addr and the --lan, --ts ones
-	uploads   bridge.UploadStore // where uploaded files go; nil for this machine's temporary directory
-	sshHost   string             // herdrex ssh: the destination, for the registry record
-	backend   registry.Backend   // "" / "herdr" for legacy Herdr, "hc" for herdr-core
+	addr      netip.AddrPort   // resolved by resolveAddr before run
+	autoPort  bool             // --port was not given: serve on the first free port from addr's upward
+	socket    string           // --listen unix:///PATH: serve on this socket alone
+	listeners []net.Listener   // sockets already bound by a subcommand; nil binds addr and the --lan, --ts ones
+	files     backend.Files    // where the panes' files are, for uploads and downloads; nil for this machine
+	sshHost   string           // --remote: [USER@]HOST[:PORT], for the registry record
+	backend   registry.Backend // "" / "herdr" for legacy Herdr, "hc" for herdr-core
 }
 
 // Defaults of herdrex test.
@@ -141,62 +137,12 @@ func main() {
 }
 
 func command() *cobra.Command {
-	var o options
-	cmd := &cobra.Command{
-		Use:     "herdrex",
-		Short:   "Serve a Herdr server as a Rex host",
-		Long:    long,
-		Example: example,
-		Args: func(cmd *cobra.Command, args []string) error {
-			if len(args) > 0 && cmd.Flags().Changed("lan") {
-				arg, isSelector := unexpectedLANArg(args)
-				if isSelector {
-					return fmt.Errorf("unexpected LAN selector %q; give each one its own --lan, such as --lan=%s", arg, arg)
-				}
-				return fmt.Errorf("unexpected argument %q; give a host name as --add-host=NAME", arg)
-			}
-			if len(args) > 0 {
-				return fmt.Errorf("unexpected argument %q; give a host name as --add-host=NAME", args[0])
-			}
-			return nil
-		},
-		Version:      buildVersion(),
-		SilenceUsage: true,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			given := ""
-			if cmd.Flags().Changed("herdr-socket") {
-				given = o.sock
-			}
-			if err := checkStartFlags(o.start, o.temp, given); err != nil {
-				return err
-			}
-			if o.logFile != "" && !o.daemon {
-				return fmt.Errorf("--log needs --daemon")
-			}
-			if err := resolveNetworkOptions(cmd, &o); err != nil {
-				return err
-			}
-			if o.daemon && os.Getenv(readyEnv) == "" {
-				return background(o)
-			}
-			if o.temp { // after --daemon's parent: the child picks its own socket
-				var err error
-				if o.sock, err = newTempSocket(); err != nil {
-					return err
-				}
-				o.start = true
-			}
-			return run(cmd.Context(), o)
-		},
+	cmd := hostCommand("herdr", "herdrex")
+	cmd.Short = "Serve Herdr, herdr-core (hc) or tmux as a Rex host"
+	cmd.Version = buildVersion()
+	for _, name := range hostNames {
+		cmd.AddCommand(hostCommand(name, name))
 	}
-	cmd.AddCommand(sshCommand())
-	cmd.AddCommand(hcCommand())
-	f := cmd.Flags()
-	flags(f, &o, herdr.SocketPath(""), "")
-	startFlags(f, &o)
-	f.BoolVar(&o.daemon, "daemon", false, "run in the background, in a session of its own, until killed; kill PID stops it\nas Ctrl+C would")
-	f.StringVar(&o.logFile, "log", "", "log file of --daemon (default <user cache dir>/herdrex/herdrex-PORT.log)")
-	cmd.AddCommand(testCommand())
 	cmd.AddCommand(updateCommand())
 	cmd.AddCommand(lsCommand())
 	cmd.AddCommand(stopCommand())
@@ -210,6 +156,9 @@ func background(o options) error {
 	file := o.logFile
 	if file == "" {
 		name := strconv.Itoa(int(o.addr.Port()))
+		if o.autoPort { // the child picks the port; this keeps two of them apart
+			name += "-" + strconv.Itoa(os.Getpid())
+		}
 		if o.socket != "" {
 			name = fmt.Sprintf("unix-%x", sha256.Sum256([]byte(o.socket)))[:len("unix-")+8]
 		}
@@ -232,7 +181,7 @@ func resolveAddr(cmd *cobra.Command, o options) (netip.AddrPort, error) {
 		if err != nil {
 			return netip.AddrPort{}, fmt.Errorf("--listen: %w", err)
 		}
-		return addr, nil
+		return netip.AddrPortFrom(addr.Addr().Unmap(), addr.Port()), nil
 	}
 	ip, err := netip.ParseAddr(o.ip)
 	if err != nil {
@@ -263,6 +212,7 @@ func resolveNetworkOptions(cmd *cobra.Command, o *options) error {
 		return err
 	}
 	o.addr = addr
+	o.autoPort = !cmd.Flags().Changed("port") && o.listen == ""
 	changedLAN := cmd.Flags().Changed("lan")
 	if selection, ok := os.LookupEnv(daemonLANSelectionEnv); ok {
 		os.Unsetenv(daemonLANSelectionEnv)
@@ -298,9 +248,6 @@ func unixListen(listen string) (path string, ok bool, err error) {
 func unixURL(path string) string { return (&url.URL{Scheme: "unix", Path: path}).String() }
 
 func normalizeLANArgs(args []string) []string {
-	if len(args) > 0 && args[0] == "ssh" {
-		return slices.Clone(args) // its own parser calls rewriteLAN
-	}
 	if len(args) >= 2 && args[0] == "rex" && args[1] == "hc" {
 		args = rewriteRexHCArgs(args)
 	}
@@ -382,70 +329,6 @@ func unexpectedLANArg(args []string) (string, bool) {
 	return args[len(args)-1], true
 }
 
-func testCommand() *cobra.Command {
-	o := options{
-		start:   true,
-		cleanup: true,
-	}
-	cmd := &cobra.Command{
-		Use:     "test",
-		Short:   "Try Herdr in Rex: start a Herdr, serve it, add it to Rex hosts; Ctrl+C undoes it all",
-		Long:    testLong,
-		Example: "  herdrex test\n  rex -S " + testHost + " new   # in another terminal",
-		Args: func(cmd *cobra.Command, args []string) error {
-			if len(args) > 0 && cmd.Flags().Changed("lan") {
-				arg, isSelector := unexpectedLANArg(args)
-				if isSelector {
-					return fmt.Errorf("unexpected LAN selector %q; give each one its own --lan, such as --lan=%s", arg, arg)
-				}
-				return fmt.Errorf("unexpected argument %q", arg)
-			}
-			return cobra.NoArgs(cmd, args)
-		},
-		SilenceUsage: true,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			if o.addHost == "" {
-				return fmt.Errorf("--add-host must name a host")
-			}
-			if err := resolveNetworkOptions(cmd, &o); err != nil {
-				return err
-			}
-			return run(cmd.Context(), o)
-		},
-	}
-	flags(cmd.Flags(), &o, testSocket, testHost)
-	return cmd
-}
-
-// startFlags adds --start and --new, which herdrex and herdrex ssh share.
-func startFlags(f *pflag.FlagSet, o *options) {
-	f.BoolVar(&o.start, "start", false, "start a new Herdr server at --herdr-socket (on the remote host with ssh), with its config and state beside it\n(x.sock: x.d), and stop it on exit")
-	f.BoolVar(&o.temp, "new", false, "start a new Herdr server at a socket of its own under /tmp (/tmp/herdrex-XXXX/herdr.sock), serve it,\nand stop it and remove its files on exit")
-}
-
-// flags adds the flags that herdrex, herdrex test and herdrex ssh share.
-func flags(f *pflag.FlagSet, o *options, sock, host string) {
-	sockHelp := "Herdr API socket path; found as herdr finds it: $HERDR_SOCKET_PATH,\n$HERDR_SESSION, then the default session"
-	hostHelp := "add the bridge to your Rex hosts (rex hosts add) as " + defaultHost + ", or as NAME with --add-host=NAME;\nthe list syncs to every device that follows your Rex home"
-	if host != "" {
-		sockHelp = "socket path of the Herdr server to start"
-		hostHelp = "name of the Rex host to add for this run"
-	}
-	f.StringVar(&o.sock, "herdr-socket", sock, sockHelp)
-	f.StringVar(&o.ip, "ip", "127.0.0.1", "address to serve Rex on: a loopback address, a Tailscale address, or a LAN\naddress with --lan")
-	f.IntVar(&o.port, "port", 7388, "port to serve Rex on, for every address")
-	f.StringVar(&o.listen, "listen", "", "ip:port to serve Rex on, instead of --ip and --port; or unix:///PATH to serve on that Unix socket\nalone (mode 0600), which another machine reaches as ssh://USER@HOST/PATH")
-	f.BoolVar(&o.ts, "ts", false, "also serve on this machine's Tailscale address, on --port")
-	f.StringArrayVar(&o.lan, "lan", nil, "also serve on LAN addresses; bare --lan uses en0, values select by prefix (192, 172, 10), ipv6, IP or CIDR; repeat to add addresses")
-	f.StringSliceVar(&o.allow, "allow", nil, "LAN addresses that may use the bridge, as networks in CIDR form, bare addresses or\n\"all\" for every address, comma-separated or repeated. Loopback and Tailscale callers always may; without\n--allow no LAN device may connect; \"all\" admits every address")
-	f.DurationVar(&o.allowFor, "allow-for", 0, "how long --allow admits LAN callers after start, such as 30m or 2h; after that only loopback and\nTailscale callers may connect. 0 means no limit")
-	f.BoolVar(&o.notify, "notify", true, "send a desktop notification when an agent needs attention or finishes")
-	f.StringVar(&o.addHost, "add-host", host, hostHelp)
-	if host == "" {
-		f.Lookup("add-host").NoOptDefVal = defaultHost
-	}
-}
-
 // buildVersion is version, or the module version go install records.
 func buildVersion() string {
 	if version != "" {
@@ -455,149 +338,6 @@ func buildVersion() string {
 		return bi.Main.Version
 	}
 	return "(devel)"
-}
-
-// run serves Rex until Ctrl+C or SIGTERM. What it set up on the way, a
-// Herdr server and a Rex host change, it undoes when it returns, the host
-// change only with o.cleanup.
-func run(ctx context.Context, o options) (err error) {
-	var addrs []netip.AddrPort
-	if o.socket == "" {
-		if addrs, err = util.ListenSelected(o.addr, o.lanIPs, o.ts); err != nil {
-			return err
-		}
-	}
-	allowed, err := util.ParseAllow(o.allow)
-	if err != nil {
-		return err
-	}
-	if o.allowFor < 0 || (o.allowFor > 0 && allowed.Empty()) {
-		return fmt.Errorf("--allow-for needs a positive duration and --allow to apply to")
-	}
-	allowed.ExpireAfter(o.allowFor)
-	if o.addHost != "" { // before anything starts that would need undoing
-		if _, err := rexBin(); err != nil {
-			return fmt.Errorf("--add-host: %w", err)
-		}
-	}
-	ready := daemonReady()
-	if ready != nil {
-		defer ready.Close()
-	}
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	// Cleanup runs after ctx has ended, so it gets a context of its own.
-	var undo []func(context.Context) error
-	defer func() {
-		cctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		for _, f := range slices.Backward(undo) {
-			err = errors.Join(err, f(cctx))
-		}
-	}()
-	if o.start {
-		h, err := startHerdr(ctx, o.sock)
-		if err != nil {
-			return err
-		}
-		undo = append(undo, func(ctx context.Context) error { return h.stop(ctx, o.cleanup || o.temp) })
-	}
-	b := bridge.New(o.sock)
-	b.Notify = o.notify
-	b.Uploads = o.uploads
-	if err := b.Refresh(ctx); err != nil {
-		return fmt.Errorf("cannot reach Herdr at %s: %w", o.sock, err)
-	}
-	var listeners []net.Listener
-	var urls []string
-	switch {
-	case len(o.listeners) > 0: // already bound by a subcommand, which serves these exact addresses
-		listeners, urls = o.listeners, nil
-		addrs = addrs[:0]
-		for _, ln := range listeners {
-			urls = append(urls, "http://"+ln.Addr().String())
-			if ap, err := netip.ParseAddrPort(ln.Addr().String()); err == nil {
-				addrs = append(addrs, ap)
-			}
-		}
-	case o.socket != "":
-		ln, err := util.ListenUnix(o.socket)
-		if err != nil {
-			return fmt.Errorf("--listen: %w", err)
-		}
-		listeners, urls = []net.Listener{ln}, []string{unixURL(o.socket)}
-	default:
-		listeners, urls, err = util.ListenAll(addrs)
-		if err != nil {
-			return err
-		}
-	}
-	defer func() {
-		for _, ln := range listeners {
-			ln.Close()
-		}
-	}()
-	url := firstPublic(urls, allowed)
-	b.Listeners = listenerStatuses(listeners, urls, primaryListenerURL(urls, url, o.allowFor))
-	if o.addHost != "" {
-		c, err := addHost(ctx, o.addHost, url)
-		if err != nil {
-			return fmt.Errorf("rex hosts: %w", err)
-		}
-		if o.cleanup {
-			undo = append(undo, c.undo)
-		}
-	}
-	go b.Watch(ctx)
-	go b.WatchStatus(ctx)
-	go b.Poll(ctx, 5*time.Second) // safety net if an event is missed
-	srv := &http.Server{Handler: allowed.Middleware(b.Handler()), ConnContext: allowed.ConnContext}
-	go func() { <-ctx.Done(); srv.Close() }()
-	for _, u := range urls {
-		log.Printf("herdrex listening on %s (herdr: %s)", u, o.sock)
-	}
-	for _, a := range addrs {
-		if a.Addr().IsLoopback() {
-			continue
-		}
-		switch {
-		case util.Tailscale(a.Addr()):
-			log.Printf("herdrex: no authentication on %s; every tailnet device that can reach it can use every pane", a.Addr())
-		case !allowed.Empty() && allowed.String() == util.AllowAll:
-			log.Printf("herdrex: no authentication on %s; --allow all admits every device that can reach it%s", a.Addr(), allowedUntil(allowed))
-		case !allowed.Empty():
-			log.Printf("herdrex: on %s only %s may connect from the LAN%s; every other LAN caller is refused", a.Addr(), allowed, allowedUntil(allowed))
-		default:
-			log.Printf("herdrex: %s is served, but without --allow no device on the LAN may use it", a.Addr())
-		}
-	}
-	if until := allowed.Until(); !until.IsZero() {
-		timer := time.AfterFunc(time.Until(until), func() {
-			n := allowed.CloseAllowed()
-			log.Printf("herdrex: --allow has expired; closed %d LAN connections, and LAN callers are refused from now on; loopback and Tailscale still may connect", n)
-		})
-		defer timer.Stop()
-	}
-	if o.socket != "" {
-		sshHint(o.addHost, o.socket)
-	} else {
-		appHint(o.addHost, url)
-		showQRCodes(urls, allowed)
-	}
-	if o.cleanup {
-		log.Printf("try `HERDR_SOCKET_PATH=%s herdr` in another terminal to watch the same Herdr in its own TUI", o.sock)
-		log.Printf("try `rex -S %s ls`; Ctrl+C undoes it all, except a host added in Rex.app", o.addHost)
-	}
-	if unregister, err := register(o, urls, url); err != nil {
-		log.Printf("herdrex: not listed by herdrex ls: %v", err)
-	} else {
-		defer unregister()
-	}
-	if ready != nil {
-		ready.WriteString(readyMsg)
-		ready.Close()
-	}
-	return serve(srv, listeners)
 }
 
 // primaryListenerURL picks the primary URL advertised in server.status. When
@@ -653,6 +393,14 @@ func listenerStatuses(listeners []net.Listener, urls []string, primary string) [
 	return out
 }
 
+// rexListeners is listenerStatuses as server.status reports them.
+func rexListeners(statuses []map[string]any) []backend.Listener {
+	var out []backend.Listener
+	raw, _ := json.Marshal(statuses)
+	_ = json.Unmarshal(raw, &out)
+	return out
+}
+
 // firstPublic picks the URL to hand out: the first one that is not loopback
 // and that allowed admits, so that other devices can reach it and this
 // machine, connecting to its own address from that address, is let in; the
@@ -684,8 +432,8 @@ func allowedUntil(allowed util.AllowList) string {
 // loopback included, then says when the LAN codes refuse every device.
 func showQRCodes(urls []string, allowed util.AllowList) {
 	closed, loopback := 0, ""
+	util.ShowQRCodes(urls, styleURL)
 	for _, url := range urls {
-		util.ShowQRCode(url)
 		ap, err := netip.ParseAddrPort(strings.TrimPrefix(url, "http://"))
 		if err != nil {
 			continue
@@ -697,7 +445,7 @@ func showQRCodes(urls []string, allowed util.AllowList) {
 		}
 	}
 	if closed > 0 && loopback != "" {
-		log.Printf("herdrex: this machine can use %s; devices that scan a LAN code are refused until --allow names their network", loopback)
+		log.Printf("herdrex: this machine can use %s; devices that scan a LAN code are refused until %s names their network", styleURL(loopback), styleWarn("--allow"))
 	}
 }
 
@@ -723,7 +471,7 @@ func appHint(name, url string) {
 	if name == "" {
 		name = defaultHost
 	}
-	log.Printf("to use it in Rex.app: Settings > Remote Host, add a host named %s at %s", name, url)
+	log.Printf("to use it in Rex.app: Settings > Remote Host, add a host named %s at %s", styleCmd(name), styleURL(url))
 }
 
 // sshHint tells how another machine reaches the bridge on the Unix socket at
@@ -733,7 +481,7 @@ func sshHint(name, path string) {
 	if name == "" {
 		name = defaultHost
 	}
-	log.Printf("from another machine: rex hosts add %s %s (or Rex.app: Settings > Remote Host); HOST may be your SSH alias for this machine", name, sshEndpoint(path))
+	log.Printf("from another machine: %s (or Rex.app: Settings > Remote Host); HOST may be your SSH alias for this machine", styleCmd("rex hosts add "+name+" "+sshEndpoint(path)))
 }
 
 // sshEndpoint is the ssh:// address of the socket at path on this machine,

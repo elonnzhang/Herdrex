@@ -92,6 +92,7 @@ func TestListenAddrs(t *testing.T) {
 		return []netip.Addr{
 			netip.MustParseAddr("192.168.1.5"),
 			netip.MustParseAddr("100.64.0.9"),
+			netip.MustParseAddr("fd7a:115c:a1e0::9"),
 			netip.MustParseAddr("127.0.0.1"),
 			netip.MustParseAddr("8.8.8.8"),
 		}, nil
@@ -526,4 +527,45 @@ func ctx(t *testing.T) context.Context {
 	c, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	t.Cleanup(cancel)
 	return c
+}
+
+func TestListenPorts(t *testing.T) {
+	var busy []net.Listener
+	var ports []uint16
+	for range 2 {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ln.Close()
+		busy = append(busy, ln)
+		ports = append(ports, uint16(ln.Addr().(*net.TCPAddr).Port))
+	}
+	loopback := netip.MustParseAddr("127.0.0.1")
+	if _, err := ListenPorts(loopback, ports[:1], nil, false); !errors.Is(err, syscall.EADDRINUSE) {
+		t.Errorf("one busy port: %v, want address in use", err)
+	}
+	if _, err := ListenPorts(loopback, ports, nil, false); !errors.Is(err, syscall.EADDRINUSE) || !strings.Contains(err.Error(), "no free port") {
+		t.Errorf("every port busy: %v, want no free port", err)
+	}
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := uint16(free.Addr().(*net.TCPAddr).Port)
+	free.Close()
+	lns, err := ListenPorts(loopback, append(ports, want), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lns[0].Close()
+	if got := uint16(lns[0].Addr().(*net.TCPAddr).Port); got != want {
+		t.Errorf("took port %d, want the first free one, %d", got, want)
+	}
+}
+
+func TestPortList(t *testing.T) {
+	if got := portList([]uint16{7388, 7395, 7396, 7397, 7400}); got != "7388, 7395-7397, 7400" {
+		t.Errorf("portList = %q", got)
+	}
 }

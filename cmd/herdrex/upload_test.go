@@ -24,7 +24,7 @@ func TestSSHUploads(t *testing.T) {
 
 	s := sshUploads{ssh: fake, base: []string{"-o", "ControlPath=/nonexistent"}, host: "host"}
 	for _, name := range []string{"a.png", "x;id;#", "it's $(id).png", "图片.png"} {
-		path, err := s.Store(t.Context(), name, []byte("data:"+name))
+		path, discard, err := s.Store(t.Context(), name, []byte("data:"+name))
 		if err != nil {
 			t.Fatalf("%q: %v", name, err)
 		}
@@ -39,6 +39,10 @@ func TestSSHUploads(t *testing.T) {
 		if err != nil || info.Mode().Perm() != 0o700 {
 			t.Fatalf("%q: directory mode %v %v", name, info.Mode(), err)
 		}
+		discard()
+		if _, err := os.Stat(filepath.Dir(path)); !os.IsNotExist(err) {
+			t.Fatalf("%q: after discard, the directory: %v", name, err)
+		}
 	}
 }
 
@@ -48,7 +52,7 @@ func TestSSHUploadsFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := sshUploads{ssh: fake, host: "host"}
-	if _, err := s.Store(t.Context(), "a.png", []byte("x")); err == nil || !strings.Contains(err.Error(), "Permission denied") {
+	if _, _, err := s.Store(t.Context(), "a.png", []byte("x")); err == nil || !strings.Contains(err.Error(), "Permission denied") {
 		t.Fatalf("err = %v", err)
 	}
 }

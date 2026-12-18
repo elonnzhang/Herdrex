@@ -16,8 +16,6 @@ local M = {}
 
 local SHELL = "com.superlogical.terminal.shell"
 local CATEGORY = "herdrex"
--- The first port herdrex serves on, and how many to try after it.
-local FIRST_PORT, PORTS = 7388, 12
 -- How long a bridge started over SSH may take to show up in herdrex ls,
 -- staying under Rex's 30s action timeout so h:kill() can run on timeout.
 local SSH_WAIT = 20
@@ -123,7 +121,10 @@ local function default_hc_socket()
   return primary
 end
 
-local function hc_target(socket)
+local function hc_target(b, socket)
+  if b and b.ssh_host and b.ssh_host ~= "" then
+    return b.ssh_host, "hc: " .. b.ssh_host .. " over SSH"
+  end
   if type(socket) == "string" then
     local tmp_id = socket:match("^/tmp/herdrex%-hc%-([%w]+)/hc%.sock$")
     if tmp_id then return "new " .. tmp_id:sub(1, 6), "a new herdr-core (hc)" end
@@ -134,8 +135,27 @@ local function hc_target(socket)
     local dir, base = socket:match("/herdr%-core/([^/]+)/([^/]+)%.sock$")
     if dir and dir == base then return dir, "herdr-core (" .. dir .. ")" end
   end
+  if b and b.temporary then
+    return short(socket or default_hc_socket()), "a new herdr-core (hc)"
+  end
   local s = short(socket or default_hc_socket())
   return s, "hc: " .. s
+end
+
+local function tmux_target(b, socket)
+  local sock = (type(socket) == "string" and socket ~= "") and socket or "default"
+  if b and b.ssh_host and b.ssh_host ~= "" then
+    return b.ssh_host, "tmux: " .. b.ssh_host .. " over SSH"
+  end
+  if b and b.temporary then
+    return short(sock), "a new tmux"
+  end
+  local s = short(sock)
+  return s, "tmux: " .. s
+end
+
+local function has_local_tui(b)
+  return not (b and (b.backend == "hc" or b.backend == "tmux") and b.ssh_host and b.ssh_host ~= "")
 end
 
 local function herdr_target(b, socket)
@@ -168,8 +188,12 @@ end
 
 local function tui_label(b, socket)
   if b and b.backend == "hc" then
-    local lbl = hc_target(socket or default_hc_socket())
+    local lbl = hc_target(b, socket or default_hc_socket())
     return "hc TUI (" .. lbl .. ")"
+  end
+  if b and b.backend == "tmux" then
+    local lbl = tmux_target(b, socket)
+    return "tmux (" .. lbl .. ")"
   end
   local lbl = herdr_target(b, socket)
   return TUI_LABEL .. " (" .. lbl .. ")"
@@ -187,6 +211,7 @@ function M.setup(opts)
   local bin = opts.bin or "herdrex"
   local herdr = opts.herdr or "herdr"
   local hc_bin = opts.hc or "hc"
+  local tmux_bin = opts.tmux or "tmux"
   local prefix = opts.prefix
   if prefix == nil then
     prefix = "hix"
@@ -237,8 +262,11 @@ function M.setup(opts)
 
   local function what(b)
     if b.backend == "hc" then
-      if b.temporary then return "a new herdr-core (hc)" end
-      local _, desc = hc_target(b.herdr_socket)
+      local _, desc = hc_target(b, b.herdr_socket)
+      return desc
+    end
+    if b.backend == "tmux" then
+      local _, desc = tmux_target(b, b.herdr_socket)
       return desc
     end
     local _, desc = herdr_target(b, b.herdr_socket)
@@ -286,59 +314,68 @@ function M.setup(opts)
     return { pid = b.pid, url = url_of(b) }
   end
 
-  -- start_daemon runs herdrex [subcmd] --daemon with args on the first free port.
+  -- start_daemon runs herdrex [subcmd] --daemon with args. herdrex picks the
+  -- port: the backend's own, or the first free one of its fallbacks.
   local function start_daemon(subcmd, args)
-    local last
-    for port = FIRST_PORT, FIRST_PORT + PORTS - 1 do
-      local argv = {}
-      if subcmd ~= nil then argv[#argv + 1] = subcmd end
-      argv[#argv + 1] = "--daemon"
-      argv[#argv + 1] = "--port"
-      argv[#argv + 1] = tostring(port)
-      for _, a in ipairs(args) do argv[#argv + 1] = a end
-      local r = herdrex(argv, 15)
-      if r.ok then
-        for _, b in ipairs(bridges()) do
-          if b.urls and b.urls[1] == "http://127.0.0.1:" .. port then return b end
-        end
-        fail("herdrex started on port " .. port .. " but herdrex ls does not list it")
-      end
-      last = trim(r.stderr .. "\n" .. r.stdout)
-      if not last:find("address already in use", 1, true) then break end
+    local argv = {}
+    if subcmd ~= nil then argv[#argv + 1] = subcmd end
+    argv[#argv + 1] = "--daemon"
+    for _, a in ipairs(args) do argv[#argv + 1] = a end
+    local r = herdrex(argv, 15)
+    local out = trim(r.stderr .. "\n" .. r.stdout)
+    if not r.ok then fail("herdrex did not start:\n" .. tail(out, 6)) end
+    local pid = tonumber(out:match("in the background as pid (%d+)"))
+    for _, b in ipairs(bridges()) do
+      if b.pid == pid then return b end
     end
-    fail("herdrex did not start:\n" .. tail(last, 6))
+    fail("herdrex started as pid " .. tostring(pid) .. " but herdrex ls does not list it")
   end
 
-  -- start_ssh runs herdrex ssh HOST in the background, logging to a file,
-  -- and waits until it serves. herdrex ssh picks its own port.
+  -- start_ssh runs herdrex --remote ssh://HOST in the background, logging to
+  -- a file, and waits until it serves. It picks its own port. HOST may be
+  -- written with or without ssh:// (in any case). A running one is found by
+  -- its log, which herdrex ls reports, or by ssh_host, which herdrex ls lists
+  -- as written but URL-escaped, without ssh:// and a bare trailing /.
   local function start_ssh(host)
-    if not host:match("^[%w%._@%-]+$") then fail("herdrex: " .. host .. " is not an SSH destination") end
-    for _, b in ipairs(bridges()) do
-      if b.ssh_host == host then return b end
+    local url = host:match("^[Ss][Ss][Hh]://") and ("ssh://" .. host:sub(7)) or ("ssh://" .. host)
+    local name = (url:sub(7):gsub("^([^/]*)/$", "%1"))
+    local dest = name:match("^[^/]*")
+    if dest == "" or not dest:match("^[%w%._@:%[%]%-]+$") or dest:match("^%-") or dest:match("@%-") then
+      fail("herdrex: " .. host .. " is not an SSH destination")
     end
-    local log = (os.getenv("HOME") or "/tmp") .. "/Library/Logs/herdrex/ssh-" .. host:gsub("[^%w%.%-]", "_") .. ".log"
+    local log = (os.getenv("HOME") or "/tmp") .. "/Library/Logs/herdrex/ssh-" .. name:gsub("[^%w%.%-]", "_") .. ".log"
+    local function mine(b)
+      return (b.log == log or b.ssh_host == name) and b.backend ~= "hc" and b.backend ~= "tmux"
+    end
+    for _, b in ipairs(bridges()) do
+      if mine(b) then return b end
+    end
+    -- HERDREX_DAEMON_LOG puts the log in the bridge's registry record.
+    local start_env = {}
+    for k, v in pairs(env) do start_env[k] = v end
+    start_env.HERDREX_DAEMON_LOG = log
     local h, err = rex.exec.start({ "sh", "-c",
-      'mkdir -p "$(dirname "$2")" && exec "$0" ssh "$1" >>"$2" 2>&1 </dev/null', bin, host, log },
-      { env = env, detach = true, stdout = false, stderr = false })
-    if h == nil then fail("herdrex ssh: " .. tostring(err)) end
+      'mkdir -p "$(dirname "$2")" && exec "$0" --remote "$1" >>"$2" 2>&1 </dev/null', bin, url, log },
+      { env = start_env, detach = true, stdout = false, stderr = false })
+    if h == nil then fail("herdrex --remote: " .. tostring(err)) end
     local deadline = os.time() + SSH_WAIT
     while os.time() < deadline do
       for _, b in ipairs(bridges()) do
-        if b.ssh_host == host then return b end
+        if mine(b) then return b end
       end
       local r = h:wait(0.5)
       if r ~= nil then
         local f = io.open(log, "r")
         local text = f and f:read("*a") or ""
         if f then f:close() end
-        fail("herdrex ssh " .. host .. " stopped:\n" .. tail(text, 6))
+        fail("herdrex --remote " .. url .. " stopped:\n" .. tail(text, 6))
       end
     end
     for _, b in ipairs(bridges()) do
-      if b.ssh_host == host then return b end
+      if mine(b) then return b end
     end
     h:kill()
-    fail("herdrex ssh " .. host .. " did not serve within " .. SSH_WAIT .. "s; its log is " .. log)
+    fail("herdrex --remote " .. url .. " did not serve within " .. SSH_WAIT .. "s; its log is " .. log)
   end
 
   local function start(ctx, args)
@@ -353,7 +390,7 @@ function M.setup(opts)
           { id = "new", title = "A new Herdr", subtitle = "Under /tmp, removed when the bridge stops", icon = "plus" },
           { id = "hc", title = "This Host's herdr-core (hc)", subtitle = "herdrex hc (local + remote hc machines)", icon = "terminal" },
           { id = "hc-new", title = "A new herdr-core (hc)", subtitle = "Under /tmp, removed when the bridge stops", icon = "plus" },
-          { id = "ssh", title = "A Herdr over SSH…", subtitle = "herdrex ssh HOST", icon = "globe" },
+          { id = "ssh", title = "A Herdr over SSH…", subtitle = "herdrex --remote ssh://HOST", icon = "globe" },
         },
       })
       if source == nil then
@@ -364,7 +401,7 @@ function M.setup(opts)
     if source == "default" then
       local sock = default_socket()
       for _, b in ipairs(bridges()) do
-        if b.backend ~= "hc" and not b.temporary and (not b.ssh_host or b.ssh_host == "") and b.herdr_socket == sock then
+        if (not b.backend or b.backend == "" or b.backend == "herdr") and not b.temporary and (not b.ssh_host or b.ssh_host == "") and b.herdr_socket == sock then
           return served(ctx, b, ask)
         end
       end
@@ -374,7 +411,7 @@ function M.setup(opts)
     if source == "hc" then
       local sock = default_hc_socket()
       for _, b in ipairs(bridges()) do
-        if b.backend == "hc" and not b.temporary and b.herdr_socket == sock then
+        if b.backend == "hc" and not b.temporary and (not b.ssh_host or b.ssh_host == "") and b.herdr_socket == sock then
           return served(ctx, b, ask)
         end
       end
@@ -385,7 +422,7 @@ function M.setup(opts)
     local host = args and args.host
     if host == nil then
       local why
-      host, why = rex.ui.input({ title = "SSH host", placeholder = "user@host or ~/.ssh/config Host" })
+      host, why = rex.ui.input({ title = "SSH host", placeholder = "user@host, a ~/.ssh/config Host, or ssh://user@host:port" })
       if host == nil then
         if why == "cancelled" then return nil end
         fail("herdrex: no answer (" .. tostring(why) .. ")")
@@ -439,9 +476,19 @@ function M.setup(opts)
           picked, socket = b, b.herdr_socket
         end
       end
-      if socket == nil then fail("herdrex: no bridge runs as pid " .. args.pid) end
+      if picked == nil then fail("herdrex: no bridge runs as pid " .. args.pid) end
+      if not has_local_tui(picked) then
+        fail("herdrex: bridge pid " .. picked.pid .. " serves " .. picked.backend .. " over SSH (" .. picked.ssh_host .. ") and has no local TUI socket")
+      end
     elseif #list > 0 then
-      picked = pick_bridge(list, "Open which TUI?")
+      local tui_list = {}
+      for _, b in ipairs(list) do
+        if has_local_tui(b) then tui_list[#tui_list + 1] = b end
+      end
+      if #tui_list == 0 then
+        fail("herdrex: running bridges are over SSH without a local TUI socket")
+      end
+      picked = pick_bridge(tui_list, "Open which TUI?")
       if picked == nil then return nil end
       socket = picked.herdr_socket
     end
@@ -487,6 +534,21 @@ function M.setup(opts)
         env = hc_env,
         exit = { on_completion = true },
       }
+    elseif picked and picked.backend == "tmux" then
+      local tmux_cmd = { resolve_bin(tmux_bin), "-u" }
+      if type(socket) == "string" and socket:find("/", 1, true) then
+        tmux_cmd[#tmux_cmd + 1] = "-S"
+        tmux_cmd[#tmux_cmd + 1] = socket
+      elseif type(socket) == "string" and socket ~= "" then
+        tmux_cmd[#tmux_cmd + 1] = "-L"
+        tmux_cmd[#tmux_cmd + 1] = socket
+      end
+      tmux_cmd[#tmux_cmd + 1] = "attach"
+      options = {
+        command = tmux_cmd,
+        env = { TMUX = false, TMUX_PANE = false, HERDR_ENV = false },
+        exit = { on_completion = true },
+      }
     else
       options = {
         command = { resolve_bin(herdr) },
@@ -506,13 +568,24 @@ function M.setup(opts)
 
   local function pick_hc_bridge(args, title)
     local all_list = bridges()
-    local list = {}
+    local list, remote_list = {}, {}
     for _, b in ipairs(all_list) do
-      if b.backend == "hc" then list[#list + 1] = b end
+      if b.backend == "hc" then
+        if b.ssh_host and b.ssh_host ~= "" then
+          remote_list[#remote_list + 1] = b
+        else
+          list[#list + 1] = b
+        end
+      end
     end
     if args and args.pid then
       for _, b in ipairs(list) do
         if b.pid == args.pid then return b end
+      end
+      for _, b in ipairs(remote_list) do
+        if b.pid == args.pid then
+          fail("herdrex: bridge pid " .. args.pid .. " serves remote herdr-core on " .. b.ssh_host .. " and has no local hc socket")
+        end
       end
       for _, b in ipairs(all_list) do
         if b.pid == args.pid then
@@ -522,6 +595,9 @@ function M.setup(opts)
       fail("herdrex: no herdrex hc bridge runs as pid " .. args.pid .. "; start one first with `herdrex hc`")
     end
     if #list == 0 then
+      if #remote_list > 0 then
+        fail("herdrex: bridge pid " .. remote_list[1].pid .. " serves remote herdr-core on " .. remote_list[1].ssh_host .. " and has no local hc socket; start a local bridge with `herdrex hc`")
+      end
       fail("herdrex: no herdrex hc bridge is running; start one first with `herdrex hc`")
     end
     return pick_bridge(list, title)
@@ -808,11 +884,14 @@ function M.setup(opts)
     local tui_title = "Open Herdr TUI in a floating pane"
     if b.backend == "hc" then
       tui_title = "Open hc TUI in a floating pane"
+    elseif b.backend == "tmux" then
+      tui_title = "Open tmux in a floating pane"
     end
-    local bridge_items = {
-      { id = "tui", title = tui_title, subtitle = what(b), icon = "terminal" },
-    }
-    if b.backend == "hc" then
+    local bridge_items = {}
+    if has_local_tui(b) then
+      bridge_items[#bridge_items + 1] = { id = "tui", title = tui_title, subtitle = what(b), icon = "terminal" }
+    end
+    if b.backend == "hc" and (not b.ssh_host or b.ssh_host == "") then
       bridge_items[#bridge_items + 1] = { id = "hc_ls", title = "hc ls", subtitle = "List live terminals", icon = "terminal" }
       bridge_items[#bridge_items + 1] = { id = "hc_ls_all", title = "hc ls --all", subtitle = "List live and finished terminals", icon = "terminal" }
       bridge_items[#bridge_items + 1] = { id = "hc_rm", title = "hc rm…", subtitle = "Remove a finished terminal", icon = "gear" }

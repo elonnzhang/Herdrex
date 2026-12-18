@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -146,16 +147,21 @@ func TestHerdrServerClean(t *testing.T) {
 }
 
 func TestNewFlagConflicts(t *testing.T) {
-	for _, args := range [][]string{
-		{"--new", "--start"},
-		{"--new", "--herdr-socket", "/tmp/x.sock"},
-		{"--start"},
-	} {
-		cmd := command()
-		cmd.SetArgs(args)
-		cmd.SilenceErrors = true
-		if err := cmd.Execute(); err == nil {
-			t.Errorf("herdrex %v: no error", args)
+	for _, prefix := range [][]string{nil, {"herdr"}} {
+		for _, args := range [][]string{
+			{"--new", "--start"},
+			{"--new", "--herdr-socket", "/tmp/x.sock"},
+			{"--start"},
+			{"--log", "/tmp/a.log"},
+		} {
+			args = append(slices.Clone(prefix), args...)
+			cmd := command()
+			cmd.SetArgs(args)
+			cmd.SilenceErrors = true
+			cmd.SetOut(io.Discard)
+			if err := cmd.Execute(); err == nil {
+				t.Errorf("herdrex %v: no error", args)
+			}
 		}
 	}
 }

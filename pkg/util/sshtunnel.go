@@ -53,7 +53,7 @@ const ReadyLine = "herdr-remote-output-ready:1"
 // through ControlMaster.
 func Stdio(ctx context.Context, sshPath string, base []string, host string, eps []Endpoint) (*Tunnel, error) {
 	remote := func(cmd string) string {
-		return "printf '\\n%s\\n' " + ShellQuote(ReadyLine) + "; exec " + cmd
+		return RemoteCommand("printf '\\n%s\\n' " + ShellQuote(ReadyLine) + "; exec " + cmd)
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	t := &Tunnel{mode: "stdio", done: make(chan struct{})}

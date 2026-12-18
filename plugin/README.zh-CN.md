@@ -1,6 +1,6 @@
 # Herdrex Rex 插件
 
-在 Rex 命令面板或 `rex do` 中启动、查看与停止本地或 SSH 的 `herdr` / `herdr-core`（`hc`）桥接，并在浮动 pane 中打开对应的 TUI。[English](README.md)
+在 Rex 命令面板或 `rex do` 中启动、查看与停止本地或 SSH 的 `herdr` / `herdr-core`（`hc`）桥接，并在浮动 pane 中打开对应的 TUI（本机 `herdrex tmux` 桥接则是 `tmux attach`）。[English](README.md)
 
 ## 安装
 
@@ -42,7 +42,7 @@ rex config reload
 | `herdrex_start` | `hix: Serve Herdr in Rex…` | 为本机或 SSH 上的 Herdr / `herdr-core`（`hc`）启动桥接，自动复用已存在的匹配桥接，随后提示打开 Rex.app 的 **Add Remote Host** 对话框。 |
 | `herdrex_list` | `hix: Running Bridges` | 列出本机正在运行的所有桥接，可直接打开对应 TUI、调用 `hc` 终端快捷操作（`hc ls` / `hc ls --all` / `hc rm` / `hc prune`）、添加为远端 Host、停止桥接或启动新的桥接。 |
 | `herdrex_stop` | `hix: Stop a Bridge…` | 停止指定的单个桥接或全部桥接；由桥接临时启动的 Herdr / `hc` 会一并停止并清理。 |
-| `herdrex_herdr_tui` | `hix: Open Herdr TUI in a Floating Pane` | 在居中浮动层中打开对应桥接（或本机默认 Herdr）的 `herdr` / `hc` TUI，并自动复用同一目标已打开的浮动 pane。 |
+| `herdrex_herdr_tui` | `hix: Open Herdr TUI in a Floating Pane` | 在居中浮动层中打开对应桥接（或本机默认 Herdr）的 `herdr` / `hc` TUI，本机 tmux 桥接则运行 `tmux attach`，并自动复用同一目标已打开的浮动 pane。经 SSH 的桥接只支持 Herdr。 |
 | `herdrex_hc_ls` | `hix: hc ls` | 列出运行中 `herdrex hc` 桥接上的活跃终端（传入 `all=true` 可包含已退出终端）。 |
 | `herdrex_hc_ls_all` | `hix: hc ls --all` | 列出运行中 `herdrex hc` 桥接上的全部终端（含已退出），并可直接删除单个或全部已退出终端。 |
 | `herdrex_hc_rm` | `hix: hc rm…` | 删除运行中 `herdrex hc` 桥接上指定的已退出终端（或一键清理全部已退出终端）。 |
@@ -55,8 +55,8 @@ rex config reload
   - `new`：在 `/tmp` 下启动一个临时隔离的 Herdr（`herdrex --daemon --new`），桥接停止时自动移除。
   - `hc`：服务本机默认的 `herdr-core`（`hc`）守护进程及其连接的远端机器（`herdrex hc --daemon`）；若该 `hc` socket 已有桥接则直接复用。
   - `hc-new`：在 `/tmp` 下启动一个临时隔离的 `hc` 守护进程（`herdrex hc --daemon --new`）。
-  - `ssh`：以分离后台进程运行 `herdrex ssh HOST`，最多等待 20 秒直到桥接注册完成；同一 `HOST` 已有桥接时直接复用。
-- **端口自动选择**：本机 daemon 桥接会自动从 `7388` 到 `7399` 挑选第一个空闲的回环端口。
+  - `ssh`：以分离后台进程运行 `herdrex --remote ssh://HOST`，最多等待 20 秒直到桥接注册完成；同一 `HOST` 已有桥接时直接复用。
+- **端口自动选择**：本机 daemon 桥接用后端的默认端口（Herdr 7388、hc 7389、tmux 7390），被占用时从 `7395` 到 `7400` 取第一个空闲的回环端口。
 - **添加 Host 引导**：从命令面板或快捷键触发启动成功后，会弹窗询问是否打开 Rex.app 的 Add Remote Host 对话框（`client.host.add`）并展示桥接地址。
 - **CLI 用法**：
   ```sh
@@ -89,12 +89,13 @@ rex config reload
   ```
   返回 `{ "stopped": "..." }`。
 
-### `herdrex_herdr_tui` — 浮动窗口打开 Herdr / `hc` TUI
+### `herdrex_herdr_tui` — 浮动窗口打开 Herdr / `hc` / tmux TUI
 
+- 本机 `herdrex tmux` 桥接运行 `tmux -u ... attach`（用 `opts.tmux` 指定的程序，并清除 `TMUX`、`TMUX_PANE`）；其余运行 `herdr` 或 `hc`。
 - 在居中浮动层（`bounds = { 0.06, 0.06, 0.88, 0.88 }`）中运行 `herdr` 或 `hc` TUI，退出时自动关闭该 pane（`exit = { on_completion = true }`）。
 - **目标附着**：
   - 未传 `pid` 时：多个桥接会弹窗选择，仅有一个桥接时自动选中，没有桥接时连接本机默认 Herdr。
-  - 同时兼容 SSH 转发的 Herdr socket、`hc` socket、`connect:` 会话模式以及 `/tmp/herdrex-hc-*` 隔离状态/配置目录。
+  - 同时兼容 SSH 转发的 Herdr socket（`herdrex --remote`；经 SSH 的 `hc` 和 `tmux` 桥接没有本地 socket，会被拒绝）、本机 `hc` socket、`connect:` 会话模式以及 `/tmp/herdrex-hc-*` 隔离状态/配置目录。
   - 启动前自动清除 `HERDR_ENV`、`HC_TERMINAL_ID`、`HC_TERMINAL_SOCKET`，避免嵌套检测阻止 TUI 启动。
 - **浮动 Pane 复用**：每个目标的浮动 pane 带有独立标签（`Herdr TUI (...)` 或 `hc TUI (...)`）。对同一桥接再次触发时，会自动切回对应窗口并恢复原有浮动层（返回 `"reused": true`），避免重复叠开。
 - **CLI 用法**：
@@ -144,7 +145,8 @@ require("plugins.herdrex").setup({
 | --- | --- | --- |
 | `bin` | `"herdrex"` | `herdrex` 可执行文件路径或命令名（`herdrex rex install` 会自动写入解析后的绝对路径）。 |
 | `herdr` | `"herdr"` | 打开 Herdr 浮动 TUI 时使用的 `herdr` 命令或路径。 |
-| `hc` | `"hc"` | 打开 `hc` 桥接浮动 TUI 时使用的 `hc`（`herdr-core`）命令或路径。 |
+| `hc` | `"hc"` | 打开本机 `hc` 桥接浮动 TUI 时使用的 `hc`（`herdr-core`）命令或路径。 |
+| `tmux` | `"tmux"` | 打开本机 `tmux` 桥接浮动窗格时使用的 `tmux` 命令或路径。 |
 | `prefix` | `"hix"` | 命令面板动作的标题前缀（也可通过 `herdrex rex install --prefix PREFIX` 设置；传 `""` 或 `false` 则省略前缀）。所有动作同时支持用 `hix`、`hx`、`hrx`、`herdrex` 快捷搜索。 |
 | `path` | 前置 `~/.local/bin`、`~/go/bin`、`~/.cargo/bin`、`/opt/homebrew/bin`、`/usr/local/bin`、Rex.app Server 目录 + `PATH` | 调用 `herdrex` 及查找 `herdr` / `hc` 时使用的 `PATH`。 |
 | `key` | `nil`（不绑定） | 可选快捷键，传入后绑定到 `herdrex_list`（例如 `"alt+cmd+h"`）。 |
@@ -159,15 +161,15 @@ require("plugins.herdrex").setup({
 
 - **执行的命令**：
   - `herdrex ls --json`
-  - `herdrex --daemon --port PORT [--new]`
-  - `herdrex hc --daemon --port PORT [--new]`
-  - `herdrex ssh HOST`（通过 `sh -c` 后台分离启动）
+  - `herdrex --daemon [--new]`（默认选 7388，冲突时顺延至 7395..7400 中首个空闲端口）
+  - `herdrex hc --daemon [--new]`（默认选 7389，冲突时顺延至 7395..7400 中首个空闲端口）
+  - `herdrex --remote ssh://HOST`（通过 `sh -c` 后台分离启动）
   - `herdrex stop --wait 10s [PID | --all]`
   - `herdrex rex hc --pid PID ls --json [--all]`
   - `herdrex rex hc --pid PID focus --json [--client-label LABEL] -- TERMINAL`
   - `herdrex rex hc --pid PID rm --json -- TERMINAL`
   - `herdrex rex hc --pid PID prune --json`
-  - `sh -c 'command -v "$1"'` 解析 `herdr` / `hc` 路径，并在 Rex 浮动 pane 中启动 `herdr` 或 `hc`
+  - `sh -c 'command -v "$1"'` 解析 `herdr` / `hc` / `tmux` 路径，并在 Rex 浮动 pane 中启动 `herdr`、`hc` 或 `tmux attach`
 - **读取的环境变量与文件**：
   - `HOME`、`PATH`、`TMPDIR`、`XDG_CONFIG_HOME`、`XDG_STATE_HOME`、`XDG_RUNTIME_DIR`、`HERDR_SOCKET_PATH`、`HERDR_SESSION`、`HC_SOCKET`、`HC_SESSION`
   - `$XDG_STATE_HOME/herdrex/bridges` 下的桥接记录（经由 `herdrex ls` 读取）

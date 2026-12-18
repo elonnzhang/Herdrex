@@ -45,6 +45,61 @@ func TestRemoteCommandMultiline(t *testing.T) {
 	}
 }
 
+func TestRemoteCommandMultilineArg(t *testing.T) {
+	line := RemoteCommand(`printf '%s|%s' "$1" "$2"`, "line1\nline2", "it's")
+	if strings.ContainsAny(line, "\r\n") {
+		t.Fatalf("command line has a newline: %q", line)
+	}
+	out, err := exec.Command("sh", "-c", line).Output()
+	if err != nil {
+		t.Fatalf("sh: %v", err)
+	}
+	if got, want := string(out), "line1\nline2|it's"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+// TestRemoteCommandForeignLoginShell: the line reaches a login shell that
+// may be fish or csh, so with any argument, or a script beyond plain words, it
+// holds no backslash, !, newline or nested single quote, and still runs under
+// sh with every argument intact.
+func TestRemoteCommandForeignLoginShell(t *testing.T) {
+	args := []string{`a\'b`, "x!y", "a\nb", `$(touch /tmp/pwned)`, `\\`, "", "it's"}
+	for _, line := range []string{
+		RemoteCommand(`printf '%s|' "$@"`, args...),
+		RemoteCommand("uname -n", "one"),
+		RemoteCommand(`printf '%s' "$PATH"`),
+		RemoteCommand("echo !!"),
+	} {
+		if strings.ContainsAny(line, "\\!\r\n") || strings.Count(line, "'") != 2 {
+			t.Fatalf("line is not safe for every login shell: %q", line)
+		}
+	}
+	out, err := exec.Command("sh", "-c", RemoteCommand(`printf '%s|' "$@"`, args...)).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(out), strings.Join(args, "|")+"|"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	if got, want := RemoteCommand("uname -n"), "sh -c 'uname -n' sh"; got != want {
+		t.Fatalf("plain script: got %q, want %q", got, want)
+	}
+	for _, sh := range []string{"fish", "csh", "bash", "zsh"} {
+		path, err := exec.LookPath(sh)
+		if err != nil {
+			continue
+		}
+		out, err := exec.Command(path, "-c", RemoteCommand(`printf '%s|' "$@"`, args...)).Output()
+		if err != nil {
+			t.Fatalf("%s: %v", sh, err)
+		}
+		if got, want := string(out), strings.Join(args, "|")+"|"; got != want {
+			t.Fatalf("%s: got %q, want %q", sh, got, want)
+		}
+	}
+}
+
 func TestTailWriter(t *testing.T) {
 	w := NewTailWriter("READY")
 	w.Write([]byte("noise REA"))

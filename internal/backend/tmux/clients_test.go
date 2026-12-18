@@ -1,0 +1,257 @@
+package tmux
+
+import (
+	"context"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/elonnzhang/herdrex/internal/backend"
+	tmuxctl "github.com/elonnzhang/herdrex/pkg/tmux"
+)
+
+// sharedWindow starts a fake tmux with one window, whose own window-size is
+// smallest, and a Backend that sees a native client on it.
+func sharedWindow(t *testing.T) (*tmuxctl.FakeServer, *Backend, tmuxctl.SpawnResult) {
+	t.Helper()
+	fake := tmuxctl.NewFakeServer()
+	res, err := fake.NewSession(t.Context(), tmuxctl.SpawnParams{SessionName: "main", CWD: "/tmp", Argv: []string{"sh"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fake.SetOption(t.Context(), "window", res.WindowID, "window-size", "smallest"); err != nil {
+		t.Fatal(err)
+	}
+	b := New(fake, "fake")
+	if err := b.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	b.natives[res.WindowID] = nativeUse{at: time.Now().Add(-time.Minute), focused: true}
+	return fake, b, res
+}
+
+func windowSize(t *testing.T, fake *tmuxctl.FakeServer, win string) (string, [2]int) {
+	t.Helper()
+	own, err := fake.WindowOption(t.Context(), win, "window-size")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := fake.Snapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range snap.Windows {
+		if w.ID == win {
+			return own, [2]int{w.Width, w.Height}
+		}
+	}
+	t.Fatalf("no window %s", win)
+	return "", [2]int{}
+}
+
+func TestSizeGoesToTheSideUsedLast(t *testing.T) {
+	fake, b, res := sharedWindow(t)
+	win := res.WindowID
+	b.rexWant[win] = [2]int{160, 45}
+
+	b.usedByRex(t.Context(), win)
+	if own, size := windowSize(t, fake, win); own != "manual" || size != [2]int{160, 45} {
+		t.Fatalf("after Rex input: window-size %q, size %v; want manual, 160x45", own, size)
+	}
+
+	b.natives[win] = nativeUse{at: time.Now().Add(time.Second), focused: true} // a key in the native client
+	if !b.arbitrate(t.Context(), win) {
+		t.Fatal("arbitrate after a native key changed nothing")
+	}
+	if own, _ := windowSize(t, fake, win); own != "smallest" {
+		t.Fatalf("after a native key: window-size %q, want its own smallest back", own)
+	}
+	if len(b.holds) != 0 {
+		t.Fatalf("holds = %v after the native client took the window", b.holds)
+	}
+
+	b.natives[win] = nativeUse{at: time.Now().Add(-time.Minute), focused: true}
+	b.usedByRex(t.Context(), win)
+	b.releaseHolds(t.Context())
+	if own, _ := windowSize(t, fake, win); own != "smallest" {
+		t.Fatalf("after releaseHolds: window-size %q, want smallest", own)
+	}
+}
+
+func TestSizeGoesToTheFocusedSide(t *testing.T) {
+	fake, b, res := sharedWindow(t)
+	win := res.WindowID
+	b.rexWant[win] = [2]int{160, 45}
+	b.rexUsed[win] = time.Now().Add(-time.Minute)
+	sideIs := func(want, why string) {
+		t.Helper()
+		b.arbitrate(t.Context(), win)
+		if own, _ := windowSize(t, fake, win); own != want {
+			t.Fatalf("%s: window-size %q, want %q", why, own, want)
+		}
+	}
+
+	b.natives[win] = nativeUse{at: time.Now(), focused: true}
+	sideIs("smallest", "the native terminal got the focus")
+	b.natives[win] = nativeUse{at: time.Now(), focused: false}
+	sideIs("manual", "the native terminal lost the focus")
+	b.natives[win] = nativeUse{at: time.Now(), focused: true}
+	sideIs("smallest", "the native terminal got the focus back")
+	b.natives[win] = nativeUse{at: time.Now().Add(-nativeIdle - time.Second), focused: true}
+	b.rexUsed[win] = time.Now().Add(-time.Hour)
+	sideIs("manual", "the focused native terminal was left alone")
+}
+
+func TestAKeyInAnUnfocusedTerminalLeavesTheWindowToRex(t *testing.T) {
+	fake, b, res := sharedWindow(t)
+	win := res.WindowID
+	b.rexWant[win] = [2]int{160, 45}
+	b.rexUsed[win] = time.Now().Add(-time.Minute)
+	// One terminal was just left for Rex.app; the other, which reports no
+	// focus, was last used before Rex.
+	b.natives = nativeUses([]tmuxctl.Client{
+		{Window: win, Activity: time.Now().Unix()},
+		{Window: win, Activity: time.Now().Add(-3 * time.Minute).Unix(), Focused: true},
+		{Window: win, Activity: time.Now().Unix(), Focused: true, Control: true},
+	})
+	b.arbitrate(t.Context(), win)
+	if own, size := windowSize(t, fake, win); own != "manual" || size != [2]int{160, 45} {
+		t.Fatalf("window-size %q, size %v; want Rex's manual 160x45", own, size)
+	}
+}
+
+// countResizes counts the windows the backend resizes itself.
+type countResizes struct {
+	tmuxctl.Driver
+	n atomic.Int32
+}
+
+func (d *countResizes) ResizeWindow(ctx context.Context, id string, cols, rows uint16) error {
+	d.n.Add(1)
+	return d.Driver.ResizeWindow(ctx, id, cols, rows)
+}
+
+func TestBlocksOfAWindowResizeItOnce(t *testing.T) {
+	fake := tmuxctl.NewFakeServer()
+	a, err := fake.NewSession(t.Context(), tmuxctl.SpawnParams{SessionName: "main", Argv: []string{"sh"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	right, err := fake.SplitWindow(t.Context(), tmuxctl.SpawnParams{TargetPane: a.PaneID, Horizontal: true, Percent: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	below, err := fake.SplitWindow(t.Context(), tmuxctl.SpawnParams{TargetPane: right.PaneID, Percent: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &countResizes{Driver: fake}
+	b := New(d, "fake")
+	if err := b.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	sid := b.IDs.Rex("session", a.SessionID)
+	// Rex sizes each block of a window that grew, one after another.
+	for pane, s := range map[string][2]uint16{a.PaneID: {90, 50}, right.PaneID: {89, 24}, below.PaneID: {89, 25}} {
+		bt := backend.BlockTarget{SessionID: sid, BlockID: b.IDs.Rex("block", pane)}
+		if _, err := b.ApplyBlockSize(t.Context(), bt, backend.Size{Cols: s[0], Rows: s[1]}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for deadline := time.Now().Add(5 * time.Second); d.n.Load() == 0 && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(3 * resizeMax)
+	if n := d.n.Load(); n != 1 {
+		t.Fatalf("the window was resized %d times; want once", n)
+	}
+	if c, r := fake.WindowSize(a.WindowID); c != 180 || r != 50 {
+		t.Fatalf("window size = %dx%d; want 180x50", c, r)
+	}
+}
+
+func TestApplyBlockSizeReportsOnlyARealSize(t *testing.T) {
+	fake, b, res := sharedWindow(t)
+	b.natives[res.WindowID] = nativeUse{at: time.Now().Add(time.Hour), focused: true} // the native client was used last
+	target := backend.BlockTarget{SessionID: b.IDs.Rex("session", res.SessionID), BlockID: b.IDs.Rex("block", res.PaneID)}
+	_, before := windowSize(t, fake, res.WindowID)
+	// apply gives the window the size at once, rather than a moment later.
+	apply := func(cols, rows uint16) bool {
+		t.Helper()
+		if changed, err := b.ApplyBlockSize(t.Context(), target, backend.Size{Cols: cols, Rows: rows, CellWidthPx: 8, CellHeightPx: 16}); err != nil || changed {
+			t.Fatalf("ApplyBlockSize = %v, %v; want the resize queued", changed, err)
+		}
+		changed, err := b.flushResize(t.Context(), res.WindowID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return changed
+	}
+
+	if changed := apply(160, 45); changed {
+		t.Fatalf("resize changed the window while the native client holds it")
+	}
+	if _, size := windowSize(t, fake, res.WindowID); size != before {
+		t.Fatalf("size %v; want no change from %v while the native client holds the window", size, before)
+	}
+
+	b.natives[res.WindowID] = nativeUse{at: time.Now().Add(-time.Minute), focused: true}
+	if changed := apply(150, 40); !changed {
+		t.Fatalf("resize did not change the window once Rex was used last")
+	}
+	if _, size := windowSize(t, fake, res.WindowID); size != [2]int{150, 40} {
+		t.Fatalf("size %v; want 150x40 once Rex was used last", size)
+	}
+}
+
+func TestHublessResizeHoldReleasedWhenHubOpens(t *testing.T) {
+	fake := tmuxctl.NewFakeServer()
+	res, err := fake.NewSession(t.Context(), tmuxctl.SpawnParams{SessionName: "main", Argv: []string{"sh"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := New(fake, "fake")
+	t.Cleanup(b.Close)
+	if err := b.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	sid := b.IDs.Rex("session", res.SessionID)
+	bid := b.IDs.Rex("block", res.PaneID)
+	target := backend.BlockTarget{SessionID: sid, BlockID: bid}
+
+	// 1. Resize before any hub is open: uses ResizeWindow (window-size=manual) and records a hold.
+	if _, err := b.ApplyBlockSize(t.Context(), target, backend.Size{Cols: 120, Rows: 40}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.flushResize(t.Context(), res.WindowID); err != nil {
+		t.Fatal(err)
+	}
+	if opt, size := windowSize(t, fake, res.WindowID); opt != "manual" || size != [2]int{120, 40} {
+		t.Fatalf("after hubless resize: opt=%q size=%v, want manual 120x40", opt, size)
+	}
+
+	// 2. Open a session hub, then resize again: hold must be released so refresh-client -C resizes the window.
+	h, err := b.acquireHub(t.Context(), res.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.releaseHub(h)
+	if _, err := b.ApplyBlockSize(t.Context(), target, backend.Size{Cols: 100, Rows: 32}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.flushResize(t.Context(), res.WindowID); err != nil {
+		t.Fatal(err)
+	}
+	if opt, size := windowSize(t, fake, res.WindowID); opt != "" || size != [2]int{100, 32} {
+		t.Fatalf("after hub resize: opt=%q size=%v, want unset 100x32", opt, size)
+	}
+
+	// 3. Bracketed paste uses Driver/Stream Paste directly and strips NULs/ESCs.
+	fake.WriteOutput(res.PaneID, []byte("\x1b[?2004h"))
+	if err := b.writeTerminalPaste(t.Context(), res.PaneID, "hi\x00\x1bthere\nline2"); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(fake.Input(res.PaneID)); got != "\x1b[200~hithere\nline2\x1b[201~" {
+		t.Fatalf("pasted = %q", got)
+	}
+}

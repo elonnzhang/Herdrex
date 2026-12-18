@@ -107,7 +107,7 @@ func startRemoteHerdr(ctx context.Context, sshPath string, base []string, host, 
 		h.stop()
 		return nil, fmt.Errorf("start Herdr on %s at %s: %w", host, sock, err)
 	}
-	log.Printf("herdrex ssh: started a Herdr server on %s at %s (config and state in %s)", host, sock, dir)
+	log.Printf("herdrex: started a Herdr server on %s at %s (config and state in %s)", host, sock, dir)
 	return h, nil
 }
 
@@ -158,8 +158,8 @@ func (h *remoteHerdr) stop() {
 	case <-time.After(30 * time.Second):
 		h.cmd.Process.Kill()
 		<-h.done
-		log.Printf("herdrex ssh: the Herdr server on %s at %s did not stop in 30s; ssh killed, so the server and its files may remain", h.host, h.sock)
+		log.Printf("herdrex: the Herdr server on %s at %s did not stop in 30s; ssh killed, so the server and its files may remain", h.host, h.sock)
 		return
 	}
-	log.Printf("herdrex ssh: stopped the Herdr server on %s at %s", h.host, h.sock)
+	log.Printf("herdrex: stopped the Herdr server on %s at %s", h.host, h.sock)
 }

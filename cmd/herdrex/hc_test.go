@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -19,34 +21,100 @@ import (
 func TestHCPortStorePersistence(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hc-ports.json")
 	s1 := loadHCPortStore(path)
-	p1, err := s1.assign("gpu-node", 7388, nil)
-	if err != nil || p1 != 7389 {
-		t.Fatalf("assign gpu-node = (%d, %v), want 7389", p1, err)
+	p1, err := s1.assign("gpu-node", 7389, nil)
+	if err != nil || p1 != 7401 {
+		t.Fatalf("assign gpu-node = (%d, %v), want 7401", p1, err)
 	}
-	p2, err := s1.assign("vps", 7388, nil)
-	if err != nil || p2 != 7390 {
-		t.Fatalf("assign vps = (%d, %v), want 7390", p2, err)
+	p2, err := s1.assign("vps", 7389, nil)
+	if err != nil || p2 != 7402 {
+		t.Fatalf("assign vps = (%d, %v), want 7402", p2, err)
 	}
 
 	// Reload from disk in reverse order: persisted ports must not drift!
 	s2 := loadHCPortStore(path)
-	if got, err := s2.assign("vps", 7388, nil); err != nil || got != 7390 {
-		t.Fatalf("reloaded vps = (%d, %v), want 7390", got, err)
+	if got, err := s2.assign("vps", 7389, nil); err != nil || got != 7402 {
+		t.Fatalf("reloaded vps = (%d, %v), want 7402", got, err)
 	}
-	if got, err := s2.assign("gpu-node", 7388, nil); err != nil || got != 7389 {
-		t.Fatalf("reloaded gpu-node = (%d, %v), want 7389", got, err)
+	if got, err := s2.assign("gpu-node", 7389, nil); err != nil || got != 7401 {
+		t.Fatalf("reloaded gpu-node = (%d, %v), want 7401", got, err)
 	}
 
-	// Transient conflict on gpu-node's persisted port 7389 must pick a fallback
-	// port without overwriting 7389 in hc-ports.json.
-	pFallback, err := s2.pick("gpu-node", 7388, map[uint16]bool{7389: true})
-	if err != nil || pFallback == 7389 {
-		t.Fatalf("fallback pick = (%d, %v), want != 7389", pFallback, err)
+	// Transient conflict on gpu-node's persisted port 7401 must pick a fallback
+	// port without overwriting 7401 in hc-ports.json.
+	pFallback, err := s2.pick("gpu-node", 7389, map[uint16]bool{7401: true})
+	if err != nil || pFallback == 7401 {
+		t.Fatalf("fallback pick = (%d, %v), want != 7401", pFallback, err)
 	}
 	s2.commit("gpu-node", pFallback)
 	s3 := loadHCPortStore(path)
-	if got, err := s3.pick("gpu-node", 7388, nil); err != nil || got != 7389 {
-		t.Fatalf("persisted port overwritten by transient conflict: got (%d, %v), want 7389", got, err)
+	if got, err := s3.pick("gpu-node", 7389, nil); err != nil || got != 7401 {
+		t.Fatalf("persisted port overwritten by transient conflict: got (%d, %v), want 7401", got, err)
+	}
+}
+
+// TestHCPortStoreKeepsOffDefaultPorts: a new machine's port is never one of
+// the herdr, hc or tmux defaults (7388 to 7390) or the range they fall back
+// to (7395 to 7400), whatever port the supervisor itself fell back to; a port
+// persisted by an older herdrex that does not clash still holds.
+func TestHCPortStoreKeepsOffDefaultPorts(t *testing.T) {
+	s := loadHCPortStore(filepath.Join(t.TempDir(), "hc-ports.json"))
+	for _, base := range []uint16{7388, 7389, 7390, 7395, 7399, 7400} {
+		p, err := s.pick("m", base, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p >= 7388 && p <= fallbackLast {
+			t.Errorf("pick with base %d = %d, inside the reserved 7388..%d", base, p, fallbackLast)
+		}
+	}
+	if p, err := s.pick("m", 1024, nil); err != nil || p == 1024 || (p >= 7388 && p <= fallbackLast) {
+		t.Errorf("pick with base 1024 = (%d, %v)", p, err)
+	}
+
+	s.ports["legacy"] = 7390
+	if p, err := s.pick("legacy", 7389, nil); err != nil || p != 7390 {
+		t.Errorf("legacy persisted port = (%d, %v), want 7390 kept", p, err)
+	}
+	if p, err := s.pick("legacy", 7390, nil); err != nil || p == 7390 {
+		t.Errorf("legacy port equal to the supervisor's = (%d, %v), want a new one", p, err)
+	}
+}
+
+// TestMultiHostBasePortFollowsFallback: when --port was not given and the
+// supervisor fell back from addr's port, machines are placed around the port
+// it listens on, so none of them is handed that port.
+func TestMultiHostBasePortFollowsFallback(t *testing.T) {
+	fs, err := hc.NewFakeServer(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fs.Close()
+	fs.AddMachine(hc.Machine{Name: "gpu", Connected: true})
+	fs.AddTerminal(hc.Terminal{Address: "gpu/t1", Host: "gpu", Name: "trainer", CWD: "/srv/train"})
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fallback := uint16(ln.Addr().(*net.TCPAddr).Port)
+	ln.Close() // free, so only basePort keeps the machine off it
+
+	ctx := t.Context()
+	cl := hc.NewSocketClient(fs.Socket())
+	defer cl.Close()
+	served := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), fallback)
+	sup := newMultiHostSupervisor(hcOptions{addr: netip.MustParseAddrPort("127.0.0.1:7389")}, cl, fs.CoreID(), []netip.AddrPort{served}, util.AllowList{})
+	sup.store = loadHCPortStore(filepath.Join(t.TempDir(), "hc-ports.json"))
+	sup.store.ports["gpu"] = fallback // left by an earlier run: equal to the base, so not kept
+	sup.sync(ctx)
+	defer sup.closeAll()
+	urls := sup.allURLs()
+	if len(urls) != 1 {
+		t.Fatalf("allURLs = %v, want 1", urls)
+	}
+	if strings.HasSuffix(urls[0], ":"+strconv.Itoa(int(fallback))) {
+		t.Fatalf("machine served on the supervisor's own port %d: %s", fallback, urls[0])
 	}
 }
 
@@ -247,7 +315,7 @@ func TestRunHCAndMultiHostOffline(t *testing.T) {
 		{"--hc-socket", "/tmp/a.sock", "--hc-session", "dev"},
 		{"--hc-socket", "/tmp/a.sock", "--connect"},
 	} {
-		cmd := hcCommand()
+		cmd := hostCommand("hc", "hc")
 		cmd.SetArgs(tc)
 		if err := cmd.Execute(); err == nil {
 			t.Fatalf("expected error for conflicting flags %v, got nil", tc)

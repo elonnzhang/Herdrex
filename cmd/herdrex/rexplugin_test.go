@@ -538,3 +538,136 @@ func TestRexPluginLive(t *testing.T) {
 		t.Fatalf("herdrex ls after stop all = %s (err=%v), want []", lsOut, err)
 	}
 }
+
+func TestPluginLuaTmuxAndRemoteHC(t *testing.T) {
+	luajit, err := exec.LookPath("luajit")
+	if err != nil {
+		t.Skip("luajit not installed")
+	}
+	pluginPath, err := filepath.Abs(filepath.Join("..", "..", "plugin", "init.lua"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	driver := `
+local actions = {}
+local spawned = nil
+local bridges_data = {
+  { pid = 10, backend = "tmux", herdr_socket = "work", urls = { "http://127.0.0.1:7390" } },
+  { pid = 11, backend = "tmux", herdr_socket = "default", ssh_host = "dev@box", urls = { "http://127.0.0.1:17390" } },
+  { pid = 12, backend = "hc", herdr_socket = "default", ssh_host = "dev@box", urls = { "http://127.0.0.1:17389" } },
+}
+rex = {
+  action = function(spec) actions[spec.name] = spec end,
+  keymap = { bind = function() end },
+  json = { decode = function() return bridges_data end },
+  exec = function(argv)
+    if argv[2] == "ls" then return { ok = true, stdout = "[]", stderr = "" } end
+    return { ok = true, stdout = "/usr/bin/" .. argv[#argv] .. "\n", stderr = "" }
+  end,
+  session = {
+    view = function() return { windows = {} } end,
+    new_layer = function(arg) spawned = arg; return { layer_id = "layer:1" } end,
+  },
+  ui = { pick = function() return nil, "cancelled" end },
+  client = { queue = function() end },
+}
+local plugin = dofile(arg[1])
+plugin.setup({ bin = "/bin/herdrex", tmux = "/usr/bin/tmux" })
+
+-- 1. Local tmux bridge opens floating tmux -u -L work attach with TMUX unset.
+local res = actions["herdrex_herdr_tui"].run({ session_id = "s1" }, { pid = 10 })
+assert(res.layer_id == "layer:1", "expected layer:1")
+local opt = spawned.layout.block.options
+assert(opt.command[1] == "/usr/bin/tmux" and opt.command[2] == "-u" and opt.command[3] == "-L" and opt.command[4] == "work" and opt.command[5] == "attach", "bad tmux cmd")
+assert(opt.env.TMUX == false and opt.env.TMUX_PANE == false, "TMUX env must be cleared")
+assert(spawned.layout.block.label == "tmux (work)", "bad tmux label: " .. tostring(spawned.layout.block.label))
+
+-- 2. Remote tmux bridge is rejected for local TUI.
+local ok, err = pcall(actions["herdrex_herdr_tui"].run, { session_id = "s1" }, { pid = 11 })
+assert(not ok and tostring(err):find("over SSH", 1, true), "remote tmux tui should fail: " .. tostring(err))
+
+-- 3. Remote hc bridge is rejected for both local TUI and hc ls.
+ok, err = pcall(actions["herdrex_herdr_tui"].run, { session_id = "s1" }, { pid = 12 })
+assert(not ok and tostring(err):find("over SSH", 1, true), "remote hc tui should fail: " .. tostring(err))
+ok, err = pcall(actions["herdrex_hc_ls"].run, { session_id = "s1" }, { pid = 12 })
+assert(not ok and tostring(err):find("no local hc socket", 1, true), "remote hc ls should fail: " .. tostring(err))
+`
+	driverFile := filepath.Join(t.TempDir(), "plugin_test.lua")
+	if err := os.WriteFile(driverFile, []byte(driver), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), luajit, driverFile, pluginPath)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("luajit plugin test failed: %v\n%s", err, out)
+	}
+}
+
+// TestPluginLuaStartSSH: start_ssh takes SSH:// in any case, and finds the
+// bridge it started by the log it handed it in HERDREX_DAEMON_LOG, even when
+// herdrex ls lists ssh_host URL-escaped (a socket path with a space), so it
+// neither waits out SSH_WAIT nor kills a bridge that serves.
+func TestPluginLuaStartSSH(t *testing.T) {
+	luajit, err := exec.LookPath("luajit")
+	if err != nil {
+		t.Skip("luajit not installed")
+	}
+	pluginPath, err := filepath.Abs(filepath.Join("..", "..", "plugin", "init.lua"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	driver := `
+local actions = {}
+local started, killed = nil, false
+local list = {}
+local exec = setmetatable({
+  start = function(argv, o)
+    started = { argv = argv, env = o.env }
+    list = {
+      { pid = 20, backend = "herdr", ssh_host = "dev@box/tmp/my%20sock", log = o.env.HERDREX_DAEMON_LOG, urls = { "http://127.0.0.1:17388" } },
+    }
+    return { wait = function() return nil end, kill = function() killed = true end }
+  end,
+}, { __call = function(_, argv)
+  if argv[2] == "ls" then return { ok = true, stdout = "[]", stderr = "" } end
+  return { ok = true, stdout = "/usr/bin/" .. argv[#argv] .. "\n", stderr = "" }
+end })
+rex = {
+  action = function(spec) actions[spec.name] = spec end,
+  keymap = { bind = function() end },
+  json = { decode = function() return list end },
+  exec = exec,
+  ui = { pick = function() return nil, "cancelled" end },
+  client = { queue = function() end },
+}
+local plugin = dofile(arg[1])
+plugin.setup({ bin = "/bin/herdrex", tmux = "/usr/bin/tmux", path = "/usr/bin:/bin" })
+
+local res = actions["herdrex_start"].run({ session_id = "s1" }, { source = "ssh", host = "SSH://dev@box/tmp/my sock" })
+assert(started ~= nil, "herdrex --remote was not started")
+assert(started.argv[5] == "ssh://dev@box/tmp/my sock", "url not normalized: " .. tostring(started.argv[5]))
+local log = started.env.HERDREX_DAEMON_LOG
+assert(type(log) == "string" and log:find("ssh%-dev_box_tmp_my_sock%.log$"), "bad log: " .. tostring(log))
+assert(started.env.PATH == "/usr/bin:/bin", "env copy lost PATH")
+assert(res.pid == 20 and not killed, "bridge not found by its log")
+
+-- Run again: the running bridge is found before anything starts.
+started = nil
+res = actions["herdrex_start"].run({ session_id = "s1" }, { source = "ssh", host = "ssh://dev@box/tmp/my sock" })
+assert(started == nil and res.pid == 20, "running bridge not reused")
+
+-- A hc or tmux bridge with the same log is not this one: a new one starts.
+list[1].backend = "tmux"
+started = nil
+exec.start = function(argv, o) started = { argv = argv, env = o.env }; error("stop here") end
+local ok = pcall(actions["herdrex_start"].run, { session_id = "s1" }, { source = "ssh", host = "dev@box/tmp/my sock" })
+assert(not ok and started ~= nil, "tmux bridge taken for a Herdr one")
+`
+	driverFile := filepath.Join(t.TempDir(), "plugin_ssh_test.lua")
+	if err := os.WriteFile(driverFile, []byte(driver), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), luajit, driverFile, pluginPath)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("luajit plugin test failed: %v\n%s", err, out)
+	}
+}

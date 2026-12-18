@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Use Herdr TUI workspaces and hc (herdr-core) terminals in Rex. Explore the topology and protocol mappings, then connect your first host.">
-  <title>Herdrex — Herdr TUI and hc (herdr-core) in Rex</title>
+  <meta name="description" content="Use Herdr TUI workspaces, hc (herdr-core) terminals and tmux sessions in Rex. Explore the topology and protocol mappings, then connect your first host.">
+  <title>Herdrex — Herdr TUI, hc (herdr-core) and tmux in Rex</title>
   <link rel="icon" type="image/svg+xml" href="assets/herdrex.svg">
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="preview.css">
@@ -55,7 +55,7 @@
           <img class="app-icon" src="assets/herdrex.svg" width="80" height="80" alt="">
           <h1 id="headline">
             <span data-zh="Herdrex">Meet Herdrex.</span>
-            <span class="muted" data-zh="在 Rex 里使用 Herdr TUI 和 hc。">Herdr TUI and hc inside Rex.</span>
+            <span class="muted" data-zh="在 Rex 里使用 Herdr TUI、hc 和 tmux。">Herdr TUI, hc and tmux inside Rex.</span>
           </h1>
           <div class="actions">
             <a class="pill primary" href="#install"><svg aria-hidden="true"><use href="#down"/></svg><span data-zh="安装">Install</span></a>
@@ -71,8 +71,8 @@
       </div>
 
       <div class="preview" data-view="herdr" role="group" aria-label="Interactive workspace preview" data-label="工作区交互演示">
-        <div class="app-panel wallpaper" role="group" aria-label="Herdr App">
-          <div class="herdr-app">
+        <div class="app-panel wallpaper" role="group" aria-label="Backend" data-label="后端">
+          <div class="herdr-app" data-for="hc" role="group" aria-label="Herdr App">
             <div class="app-sidebar">
               <div class="app-name"><span class="lights"></span><img src="assets/herdr.png" alt="">Herdr</div>
               <p>Spaces</p>
@@ -94,11 +94,37 @@
               </button>
             </div>
             <div class="app-panes">
-              <div class="pane">
+              <div class="pane" data-role="main">
                 <div class="pane-title"><strong class="pane-name"></strong><span class="directory"></span></div>
                 <div class="terminal"></div>
-                <div class="input-line" aria-hidden="true">❯ <i></i></div>
+                <label class="input-line">❯ <i></i><input aria-label="Type into this pane" data-label="在这个 pane 里输入" placeholder=" " autocomplete="off" spellcheck="false"></label>
               </div>
+            </div>
+          </div>
+          <div class="tui-app" data-for="herdr tmux" role="group" aria-label="Terminal" data-label="终端">
+            <div class="tui-title" aria-hidden="true">
+              <span class="lights"></span>
+              <span class="host">herdr</span> — <span class="directory">~/code/storefront</span>
+            </div>
+            <div class="tui-tabs"></div>
+            <div class="tree">
+              <p>spaces</p>
+              <button data-workspace="storefront">storefront<small>main</small></button>
+              <button data-workspace="api">api<small>feat/health</small></button>
+              <button data-workspace="infra">infra<small>staging</small></button>
+              <p>agents</p>
+              <button data-pane="claude">storefront<small>claude</small></button>
+              <button data-pane="codex">api<small>codex</small></button>
+            </div>
+            <div class="tui-panes">
+              <div class="pane" data-role="main">
+                <div class="terminal"></div>
+                <label class="input-line">❯ <i></i><input aria-label="Type into this pane" data-label="在这个 pane 里输入" placeholder=" " autocomplete="off" spellcheck="false"></label>
+              </div>
+            </div>
+            <div class="tui-status" aria-hidden="true">
+              <b>herdr</b> <span class="project">storefront</span>
+              <span>ctrl+b ?</span> help
             </div>
           </div>
         </div>
@@ -108,14 +134,10 @@
         </dialog>
         <div class="desktop wallpaper">
           <div class="window">
-            <div class="tui-title" aria-hidden="true">
-              <span class="lights"></span>
-              herdr — <span class="directory">~/code/storefront</span>
-            </div>
             <div class="toolbar">
               <span class="lights" aria-hidden="true"></span>
               <div class="connection">
-                <svg data-for="herdr" aria-hidden="true"><use href="#screen"/></svg>
+                <svg data-for="herdr tmux" aria-hidden="true"><use href="#screen"/></svg>
                 <img data-for="hc" src="assets/rex.webp" alt="Rex">
                 <div><strong class="project">storefront</strong><small><span data-for="hc">Rex · </span><span class="host">herdr</span></small></div>
                 <select data-for="hc" class="rex-project" aria-label="Rex session" data-label="切换 Rex 会话"></select>
@@ -123,16 +145,7 @@
               <div class="tabs"></div>
             </div>
             <div class="panes">
-              <div class="tree">
-                <p>spaces</p>
-                <button data-workspace="storefront">storefront<small>main</small></button>
-                <button data-workspace="api">api<small>feat/health</small></button>
-                <button data-workspace="infra">infra<small>staging</small></button>
-                <p>agents</p>
-                <button data-pane="claude">storefront<small>claude</small></button>
-                <button data-pane="codex">api<small>codex</small></button>
-              </div>
-              <div class="pane">
+              <div class="pane" data-role="main">
                 <div class="pane-title">
                   <strong class="pane-name">Claude Code</strong>
                   <span class="directory">~/code/storefront</span>
@@ -262,9 +275,9 @@
                     <p>All extension tests passed.</p>
                   </div>
                 </div>
-                <div class="input-line" aria-hidden="true">❯ <i></i></div>
+                <label class="input-line">❯ <i></i><input aria-label="Type into this pane" data-label="在这个 pane 里输入" placeholder=" " autocomplete="off" spellcheck="false"></label>
               </div>
-              <div class="pane pricing-review">
+              <div class="pane pricing-review" data-role="review">
                 <div class="pane-title"><strong>Codex</strong> ~/code/website</div>
                 <div class="terminal">
                   <div class="agent">›_ Codex</div>
@@ -272,20 +285,104 @@
                   <p class="step"><b>Explored</b><br><span class="cyan">Read</span> site.css<br><span class="cyan">Read</span> index.astro</p>
                   <p class="output">Working…</p>
                 </div>
+                <label class="input-line">❯ <i></i><input aria-label="Type into this pane" data-label="在这个 pane 里输入" placeholder=" " autocomplete="off" spellcheck="false"></label>
               </div>
-              <div class="side-panes" aria-hidden="true">
-                <div class="pane">
+              <div class="side-panes">
+                <div class="pane shell" data-role="shell">
                   <div class="pane-title"><b>⌁</b> <strong>Shell</strong> <span class="directory">~/code/storefront</span></div>
                   <div class="terminal">
-                    <span class="cyan directory">~/code/storefront</span> <span class="purple">main</span>
-                    <p>❯ git status</p>
-                    <p>On branch main<br>Changes to be committed</p>
-                    <pre class="green">  modified:   Navbar.tsx
+                    <div id="shell-claude">
+                      <span class="cyan">~/code/storefront</span> <span class="purple">main</span>
+                      <p>❯ git status</p>
+                      <p>On branch main<br>Changes to be committed</p>
+                      <pre class="green">  modified:   Navbar.tsx
   modified:   theme.css
   new file:   ThemeToggle.tsx</pre>
+                    </div>
+                    <div id="shell-vite" hidden>
+                      <span class="cyan">~/code/storefront</span> <span class="purple">main</span>
+                      <p>❯ curl -sI localhost:5173</p>
+                      <p><span class="green">HTTP/1.1 200 OK</span><br>Content-Type: text/html</p>
+                    </div>
+                    <div id="shell-tests" hidden>
+                      <span class="cyan">~/code/storefront</span> <span class="purple">main</span>
+                      <p>❯ git diff --stat</p>
+                      <pre> src/theme.test.ts | 18 <span class="green">++++++</span>
+ 1 file changed</pre>
+                    </div>
+                    <div id="shell-codex" hidden>
+                      <span class="cyan">~/code/api</span> <span class="purple">feat/health</span>
+                      <p>❯ git log --oneline -3</p>
+                      <p><span class="purple">a1c9e04</span> Add health route<br><span class="purple">9b3f210</span> Split router<br><span class="purple">4e7d8aa</span> Add orders API</p>
+                    </div>
+                    <div id="shell-server" hidden>
+                      <span class="cyan">~/code/api</span> <span class="purple">feat/health</span>
+                      <p>❯ curl localhost:8080/health</p>
+                      <p class="green">{"status":"ok"}</p>
+                    </div>
+                    <div id="shell-database" hidden>
+                      <span class="cyan">~/code/api</span> <span class="purple">feat/health</span>
+                      <p>❯ pg_isready</p>
+                      <p>/tmp:5432 - <span class="green">accepting connections</span></p>
+                    </div>
+                    <div id="shell-docker" hidden>
+                      <span class="cyan">~/code/infra</span> <span class="purple">staging</span>
+                      <p>❯ docker ps --format …</p>
+                      <pre>web  <span class="green">Up 2 minutes</span>
+api  <span class="green">Up 2 minutes</span>
+db   <span class="green">Up 2 minutes (healthy)</span></pre>
+                    </div>
+                    <div id="shell-deploy" hidden>
+                      <span class="cyan">~/code/infra</span> <span class="purple">staging</span>
+                      <p>❯ git describe --tags</p>
+                      <p class="purple">v1.4.1-3-g2fa7e2c</p>
+                    </div>
+                    <div id="shell-pricing" hidden>
+                      <span class="cyan">~/code/website</span> <span class="purple">main</span>
+                      <p>❯ git diff --stat</p>
+                      <pre> src/pages/index.astro | 2 <span class="green">+</span>-</pre>
+                    </div>
+                    <div id="shell-tags" hidden>
+                      <span class="cyan">~/code/website</span> <span class="purple">main</span>
+                      <p>❯ pnpm astro check</p>
+                      <p class="green">0 errors · 0 warnings · 0 hints</p>
+                    </div>
+                    <div id="shell-blog" hidden>
+                      <span class="cyan">~/code/website</span> <span class="purple">main</span>
+                      <p>❯ ls src/content/blog | tail -3</p>
+                      <pre>2026-11-30-release.md
+2026-12-08-teams.md
+2026-12-15-mobile.md</pre>
+                    </div>
+                    <div id="shell-navigation" hidden>
+                      <span class="cyan">~/code/website</span> <span class="purple">main</span>
+                      <p>❯ ls src/docs</p>
+                      <p class="cyan">api &nbsp;cli &nbsp;getting-started &nbsp;guides</p>
+                    </div>
+                    <div id="shell-comments" hidden>
+                      <span class="cyan">~/code/core</span> <span class="purple">master</span>
+                      <p>❯ cargo test events</p>
+                      <p class="green">test result: ok. 9 passed; 0 failed</p>
+                    </div>
+                    <div id="shell-readme" hidden>
+                      <span class="cyan">~/code/plugins</span> <span class="purple">main</span>
+                      <p>❯ wc -l README.md</p>
+                      <p>142 README.md</p>
+                    </div>
+                    <div id="shell-extensions" hidden>
+                      <span class="cyan">~/code/extensions</span> <span class="purple">main</span>
+                      <p>❯ node -v &amp;&amp; pnpm -v</p>
+                      <p>v22.11.0<br>9.12.3</p>
+                    </div>
+                    <div id="shell-service" hidden>
+                      <span class="cyan">/srv/service-api</span>
+                      <p>❯ uptime</p>
+                      <p>14:02 up 41 days, load averages: 0.08 0.11 0.09</p>
+                    </div>
                   </div>
+                  <label class="input-line">❯ <i></i><input aria-label="Type into this pane" data-label="在这个 pane 里输入" placeholder=" " autocomplete="off" spellcheck="false"></label>
                 </div>
-                <div class="pane">
+                <div class="pane git-log">
                   <div class="pane-title"><strong>Git log</strong> <span class="directory">~/code/storefront</span></div>
                   <div class="terminal">
                     <p>❯ git log --oneline</p>
@@ -294,14 +391,11 @@
                 </div>
               </div>
             </div>
-            <div class="tui-status" aria-hidden="true">
-              <b>herdr</b> <span class="project">storefront</span>
-              <span>ctrl+b ?</span> help
-            </div>
           </div>
           <div class="dock">
             <button data-view="herdr" aria-pressed="true"><i class="terminal-icon" aria-hidden="true">&gt;_</i>Herdr TUI</button>
             <button data-view="hc" aria-pressed="false"><img src="assets/herdr.png" alt="">Herdr App <span>(hc)</span></button>
+            <button data-view="tmux" aria-pressed="false"><img src="assets/tmux.svg" alt="">tmux</button>
             <button data-view="rex" aria-pressed="false"><img src="assets/rex.webp" alt="">Rex</button>
           </div>
         </div>
@@ -317,10 +411,10 @@
             </div>
             <div class="phone-header">
               <img src="assets/rex.webp" alt="">
-              <b data-for="herdr">Rex</b><b data-for="hc">Rex Mobile</b>
+              <b data-for="herdr tmux">Rex</b><b data-for="hc">Rex Mobile</b>
               <span aria-hidden="true">•••</span>
             </div>
-            <div class="sessions" data-for="herdr">
+            <div class="sessions" data-for="herdr tmux">
               <section>
                 <h2>storefront</h2>
                 <button data-pane="claude" aria-pressed="true"><i class="tile claude" aria-hidden="true"><i class="spark"></i></i><span>Claude Code</span></button>
@@ -381,6 +475,7 @@
         <div class="backends" role="group" aria-label="Backend" data-label="选择后端">
           <button data-source="herdr" aria-pressed="true">Herdr TUI</button>
           <button data-source="hc" aria-pressed="false">hc (herdr-core)</button>
+          <button data-source="tmux" aria-pressed="false">tmux</button>
         </div>
         <div class="tab-panels">
           <div data-for="herdr">
@@ -391,6 +486,10 @@
             <p data-zh="Herdrex 直接连接 Herdr App 使用的 hc 服务。默认将本机和非临时远端机器合并到一个主机，远端会话带上机器名，例如 @vps/service-api。使用 --multi-host 可为各台机器分配独立主机。">Herdrex connects directly to hc, the core behind Herdr App. One host covers local and non-temporary remote machines. Remote sessions include the machine name, as in @vps/service-api. Use --multi-host for a host per machine.</p>
             <p data-zh="会话优先按 rex.session 或 herdr.space 标签分组，否则取本地仓库名或启动目录名。窗口优先按 rex.window 或 herdr.tab 分组，否则根终端和它的各级子终端共享一个窗口。">Session grouping uses rex.session, then herdr.space, then the local repository or launch directory. Windows use rex.window or herdr.tab. By default a root terminal shares a window with all its descendants.</p>
           </div>
+          <div data-for="tmux">
+            <p data-zh="Herdrex 给每个 tmux session 挂一个 control mode 客户端（tmux -C），tmux 客户端和 Rex 操作的是同一批 pane。你在 Rex 里拆分窗格，tmux 里也出现新 pane。在 tmux 里重命名窗口，Rex 里的窗口也会跟着改名。">Herdrex attaches a control-mode client (tmux -C) to each tmux session, so tmux clients and Rex work on the same panes. Split a pane in Rex and the split appears in tmux. Rename a window in tmux and the window in Rex gets the new name.</p>
+            <p data-zh="Rex ID 由 tmux server 的 socket 和 tmux 自己的 ID 生成，重启桥接后 Rex 依然能认出原来的对象。同一个窗口同时开在 Rex 和 tmux 客户端里时，窗口尺寸跟随终端有焦点的那一边。">Rex IDs come from the tmux server’s socket and tmux’s own IDs, so a restarted bridge keeps them. A window open both in Rex and in a tmux client takes the size of the side whose terminal has the focus.</p>
+          </div>
         </div>
       </div>
       <div class="mapping">
@@ -399,6 +498,7 @@
           <div class="tab-panels">
             <a data-for="herdr" href="https://herdr.dev/tui/"><img src="assets/herdr.png" alt="">Herdr TUI</a>
             <a data-for="hc" href="https://herdr.dev/core/"><img src="assets/herdr.png" alt="">hc</a>
+            <a data-for="tmux" href="https://github.com/tmux/tmux/wiki"><img src="assets/tmux.svg" alt="">tmux</a>
           </div>
           <img src="assets/herdrex.svg" alt="Herdrex">
           <a href="https://www.superlogical.com/rex"><img src="assets/rex.webp" alt="">Rex</a>
@@ -416,6 +516,12 @@
             <div><dt><span data-zh="根终端">Root terminal</span><small>vps/t7</small></dt><dd>Window<small>server</small></dd></div>
             <div><dt><span data-zh="根终端与子终端">Root and child</span><small>vps/t7 · vps/t8</small></dt><dd>Blocks<small>server · logs</small></dd></div>
           </dl>
+          <dl data-for="tmux">
+            <div><dt>Server<small>default</small></dt><dd>Host<small>tmux</small></dd></div>
+            <div><dt>Session<small>storefront</small></dt><dd>Session<small>storefront</small></dd></div>
+            <div><dt>Window<small>dev</small></dt><dd>Window<small>dev</small></dd></div>
+            <div><dt>Pane<small>%3</small></dt><dd>Block<small>vite</small></dd></div>
+          </dl>
         </div>
       </div>
     </section>
@@ -432,6 +538,7 @@
         <div class="tab-panels">
           <p data-for="herdr" data-zh="Herdr 端使用两个 Unix socket。默认的 herdr.sock 提供 JSON API，herdr-client.sock 通过直连终端协议传输画面帧。">Herdr uses two Unix sockets. By default, herdr.sock serves the JSON API and herdr-client.sock carries screen frames over the direct terminal protocol.</p>
           <p data-for="hc" data-zh="hc 通过 Unix socket 或 hc connect 复用一条连接。通道 0 处理 JSON-RPC 2.0 调用，其他通道传输终端字节或事件。">hc multiplexes a Unix socket or hc connect stream. Channel 0 carries JSON-RPC 2.0 calls. Other channels carry terminal bytes or events.</p>
+          <p data-for="tmux" data-zh="tmux 一侧走 control mode。每个 session 有一个 tmux -C 客户端：命令从它写进去，回答夹在 %begin 和 %end 之间传回，同一条流里还有 %output、%layout-change 等通知。">tmux is driven through control mode. Each session has a tmux -C client: commands go in on it, and their answers come back between %begin and %end, in the same stream as notifications such as %output and %layout-change.</p>
         </div>
       </div>
       <div class="routes">
@@ -439,73 +546,81 @@
           <div class="backends" role="group" aria-label="Protocol backend" data-label="选择协议后端">
             <button data-source="herdr" aria-pressed="true">Herdr TUI</button>
             <button data-source="hc" aria-pressed="false">hc (herdr-core)</button>
+            <button data-source="tmux" aria-pressed="false">tmux</button>
           </div>
           <span>Rex <img src="assets/rex.webp" alt=""></span>
         </div>
         <details>
           <summary>
             <span data-zh="读取布局">Read the layout</span>
-            <code data-for="herdr">session.snapshot</code><code data-for="hc">terminal.list</code>
+            <code data-for="herdr">session.snapshot</code><code data-for="hc">terminal.list</code><code data-for="tmux">list-panes</code>
             <span aria-hidden="true">→</span><code>session.view</code>
           </summary>
           <div class="tab-panels">
             <p data-for="herdr" data-zh="Herdrex 从最近的工作区快照生成 Rex 视图，把窗格的拆分方向、顺序和比例转换成窗口布局。">Herdrex builds the Rex view from the latest workspace snapshot, translating the direction, order and proportions of pane splits into a window layout.</p>
             <p data-for="hc" data-zh="Herdrex 用终端列表重建层级，将根终端放在主区域，子孙终端平铺在旁边。用户调整的分屏比例会优先应用。">Herdrex derives the layout from the terminal list. The root takes the main area and descendants stack beside it. User-adjusted split ratios take precedence.</p>
+            <p data-for="tmux" data-zh="Herdrex 用 list-windows 和 list-panes 列出所有窗口和 pane，把每个窗口的布局字符串转换成 Rex 的窗口布局。">Herdrex lists every window and pane with list-windows and list-panes, and turns each window’s layout string into the Rex window layout.</p>
           </div>
         </details>
         <details>
           <summary>
             <span data-zh="拆分窗格">Split a pane</span>
-            <code data-for="herdr">pane.split</code><code data-for="hc">terminal.run</code>
+            <code data-for="herdr">pane.split</code><code data-for="hc">terminal.run</code><code data-for="tmux">split-window</code>
             <span aria-hidden="true">←</span><code>session.new_split</code>
           </summary>
           <div class="tab-panels">
             <p data-for="herdr" data-zh="Herdrex 根据 Block ID 找到对应的窗格，调用 Herdr 拆分它，再读取新布局。Rex 收到 block_created 和 session_view_changed 事件后显示新窗格。">Herdrex resolves the block ID to a pane, asks Herdr to split it and reads the new layout. Rex receives block_created and session_view_changed and shows the new pane.</p>
             <p data-for="hc" data-zh="Herdrex 在同一台机器启动独立终端，沿用原窗口的标签并记录分屏比例。两个终端可以分别关闭。">Herdrex starts an independent terminal on the same machine, reuses the window labels and records the split ratio. Each terminal can be closed independently.</p>
+            <p data-for="tmux" data-zh="Herdrex 根据 Block ID 找到对应的 pane，经 session 的 control 客户端对它执行 split-window。Rex 收到 block_created 和 session_view_changed 事件后显示新窗格。">Herdrex resolves the block ID to a pane and runs split-window on it through the session’s control client. Rex receives block_created and session_view_changed and shows the new pane.</p>
           </div>
         </details>
         <details>
           <summary>
             <span data-zh="发送按键">Send a keystroke</span>
-            <code data-for="herdr">pane.send_keys</code><code data-for="hc">DATA</code>
+            <code data-for="herdr">pane.send_keys</code><code data-for="hc">DATA</code><code data-for="tmux">send-keys -H</code>
             <span aria-hidden="true">←</span><code>block.event</code>
           </summary>
           <div class="tab-panels">
             <p data-for="herdr" data-zh="普通文字通过 pane.send_text 写入。Enter 等命名按键通过 pane.send_keys 发送到目标窗格。">Plain text goes through pane.send_text. Named keys such as Enter go to the target pane through pane.send_keys.</p>
             <p data-for="hc" data-zh="Herdrex 把按键编码成终端字节，通过 terminal.attach 打开的控制流写入 DATA 帧。">Herdrex encodes the key as terminal bytes and sends a DATA frame on the controlling stream opened by terminal.attach.</p>
+            <p data-for="tmux" data-zh="短输入用 send-keys -H 一个键一个键地打。256 字节起改用 set-buffer 和 paste-buffer 粘贴，比逐键输入快约十倍。">Short input is typed with send-keys -H, one key at a time. From 256 bytes, Herdrex pastes it with set-buffer and paste-buffer, about ten times faster.</p>
           </div>
         </details>
         <details>
           <summary>
             <span data-zh="接收终端画面">Stream output</span>
-            <code data-for="herdr">herdr-client.sock</code><code data-for="hc">terminal.attach</code>
+            <code data-for="herdr">herdr-client.sock</code><code data-for="hc">terminal.attach</code><code data-for="tmux">%output</code>
             <span aria-hidden="true">→</span><code>/api/data</code>
           </summary>
           <p data-zh="Rex 可通过 data.connect 获取一次性票据，再连接 /api/data。">Rex can request a single-use ticket with data.connect and redeem it on /api/data.</p>
           <div class="tab-panels">
             <p data-for="herdr" data-zh="Herdrex 读取目标窗格的直连画面帧，将终端尺寸和绘制内容发给 Rex。">Herdrex reads the pane’s direct screen frames and sends the terminal size and redraws to Rex.</p>
             <p data-for="hc" data-zh="Herdrex 为每个查看端附加观察流，转发该终端的历史输出、后续字节和尺寸变化。">Herdrex opens an observer stream for each viewer, forwarding terminal history, new output bytes and size changes.</p>
+            <p data-for="tmux" data-zh="Herdrex 从 session 的 control 客户端转发 pane 的 %output。尺寸变化来自同一条流里的 %layout-change，所以按新尺寸画的内容总是落进同样大小的终端。">Herdrex forwards the pane’s %output from the session’s control client. Size changes come from %layout-change in the same stream, so output drawn for a new size lands in a terminal of that size.</p>
           </div>
         </details>
         <details open>
           <summary>
             <span data-zh="同步变化">Sync changes</span>
-            <code>events.subscribe</code><span aria-hidden="true">→</span><code>/api/control</code>
+            <code data-for="herdr hc">events.subscribe</code><code data-for="tmux">%layout-change</code>
+            <span aria-hidden="true">→</span><code>/api/control</code>
           </summary>
           <div class="tab-panels">
             <p data-for="herdr" data-zh="收到 Herdr 事件时，Herdrex 重新读取 session.snapshot，比较前后两份快照，只把变化转换成 Rex 事件。">An event prompts Herdrex to read session.snapshot again. It compares the two snapshots and translates the differences into Rex events.</p>
             <p data-for="hc" data-zh="收到 hc 事件时，Herdrex 刷新终端列表，重新计算拓扑，再通过控制通道通知 Rex 哪些会话、窗口或 Block 发生了变化。">An hc event triggers a terminal list refresh. Herdrex recomputes the topology and tells Rex which sessions, windows or blocks changed.</p>
+            <p data-for="tmux" data-zh="收到 %layout-change、%window-renamed、%sessions-changed 等通知时，Herdrex 重新列出 pane，比较前后两份列表，只把变化转换成 Rex 事件。">A notification such as %layout-change, %window-renamed or %sessions-changed prompts Herdrex to list the panes again. It compares the two lists and translates the differences into Rex events.</p>
           </div>
         </details>
         <details>
           <summary>
             <span data-zh="粘贴文件">Paste a file</span>
-            <code data-for="herdr" data-zh="临时文件">Temporary file</code><code data-for="hc">terminal.put</code>
+            <code data-for="herdr tmux" data-zh="临时文件">Temporary file</code><code data-for="hc">terminal.put</code>
             <span aria-hidden="true">←</span><code>upload_begin</code>
           </summary>
           <div class="tab-panels">
-            <p data-for="herdr" data-zh="Herdrex 通过 rex.data.bytes.v1 接收文件，写入目标终端所在机器的临时目录，再将路径粘贴进窗格。使用 herdrex ssh 时，文件经同一条 SSH 连接传到远端。">Herdrex receives the file over rex.data.bytes.v1, stores it in a temporary directory and pastes its path into the pane. With herdrex ssh, the file travels over the same SSH connection to the remote machine.</p>
+            <p data-for="herdr" data-zh="Herdrex 通过 rex.data.bytes.v1 接收文件，写入目标终端所在机器的临时目录，再将路径粘贴进窗格。使用 herdrex --remote 时，文件经同一条 SSH 连接传到远端。">Herdrex receives the file over rex.data.bytes.v1, stores it in a temporary directory and pastes its path into the pane. With herdrex --remote, the file travels over the same SSH connection to the remote machine.</p>
             <p data-for="hc" data-zh="Herdrex 通过 rex.data.bytes.v1 接收文件，再用 terminal.put 将文件写到终端所在的机器。远端单个文件上限为 8 MiB。">Herdrex receives the file over rex.data.bytes.v1 and uses terminal.put to write it on the terminal’s machine. Remote uploads support up to 8 MiB per file.</p>
+            <p data-for="tmux" data-zh="Herdrex 通过 rex.data.bytes.v1 接收文件，写入 tmux 所在机器的临时目录，再将路径粘贴进 pane。使用 herdrex tmux --remote 时，文件经共用的 SSH 连接传到远端。">Herdrex receives the file over rex.data.bytes.v1, stores it in a temporary directory on the machine that runs tmux and pastes its path into the pane. With herdrex tmux --remote, the file travels over the shared SSH connection.</p>
           </div>
         </details>
       </div>
@@ -514,7 +629,7 @@
     <section id="install" class="block">
       <div class="copy">
         <h2><a class="section-anchor" href="#install" data-zh="安装 Herdrex">Install Herdrex</a></h2>
-        <p data-zh="在 macOS 或 Linux 上安装 Herdrex。连接前，请准备好 Rex，并启动 Herdr 或 herdr-core。">Install on macOS or Linux. To connect, you'll need Rex and a running Herdr or herdr-core server.</p>
+        <p data-zh="在 macOS 或 Linux 上安装 Herdrex。连接前，请准备好 Rex，并启动 Herdr、herdr-core 或 tmux（3.2 及以上）。">Install on macOS or Linux. To connect, you'll need Rex and a running Herdr, herdr-core or tmux (3.2 or newer) server.</p>
         <a class="text-link" href="https://github.com/elonnzhang/Herdrex/releases"><span data-zh="下载预编译版本">Download binaries</span><svg class="external" aria-hidden="true"><use href="#external"/></svg></a>
       </div>
       <div class="commands">
@@ -540,17 +655,20 @@ brew install elonnzhang/tap/herdrex</code>
         <div class="options">
           <button aria-pressed="true" data-connect="herdr">Herdr TUI</button>
           <button aria-pressed="false" data-connect="hc">hc</button>
+          <button aria-pressed="false" data-connect="tmux">tmux</button>
           <button aria-pressed="false" data-connect="ssh">Herdr SSH</button>
         </div>
         <div class="snippet">
           <code>herdrex --add-host</code>
           <code hidden>herdrex hc --add-host</code>
-          <code hidden>herdrex ssh HOST</code>
+          <code hidden>herdrex tmux --add-host</code>
+          <code hidden>herdrex --remote ssh://HOST</code>
         </div>
         <div class="tab-panels">
           <p data-zh="同时为 rex 命令行注册 herdr 主机。在另一个终端运行 rex -S herdr ls 查看工作区。">This also registers the herdr host for the CLI. Run rex -S herdr ls in a second terminal to list workspaces.</p>
           <p hidden data-zh="将 herdr-core 管理的本机和已挂载的非临时远端机器合并到 hc 主机。在另一个终端运行 rex -S hc ls 查看会话。">Local and persistent remote machines managed by herdr-core share the hc host. Run rex -S hc ls in a second terminal to list sessions.</p>
-          <p hidden data-zh="把 HOST 换成 SSH 别名或 user@host。Herdrex 将远端运行中的 Herdr 转发到本机。">Replace HOST with an SSH alias or user@host. Herdrex forwards the remote Herdr server to this machine.</p>
+          <p hidden data-zh="提供你所在的 tmux，不在 tmux 里时提供 tmux 的默认 server，并为 rex 命令行注册 tmux 主机。在另一个终端运行 rex -S tmux ls 查看会话。">Serves the tmux you are in, else tmux’s default server, and registers the tmux host for the CLI. Run rex -S tmux ls in a second terminal to list sessions.</p>
+          <p hidden data-zh="把 HOST 换成 SSH 别名、user@host 或 user@host:PORT。Herdrex 将远端运行中的 Herdr 转发到本机。">Replace HOST with an SSH alias, user@host or user@host:PORT. Herdrex forwards the remote Herdr server to this machine.</p>
         </div>
       </div>
     </section>

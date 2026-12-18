@@ -131,18 +131,15 @@ func (s *muxStream) writeLoop() {
 // Mux runs muxScript in one SSH session and serves each endpoint's local
 // socket through it, connecting to its Remote socket.
 func Mux(ctx context.Context, sshPath string, base []string, host string, eps []Endpoint) (*Tunnel, error) {
-	// One line: some SSH relays (relay-cli) drop a remote command that holds
-	// a newline. The script has no comments, so joining its lines is safe.
-	script := strings.ReplaceAll(muxScript, "\n", " ")
-	var remote strings.Builder
-	remote.WriteString("exec perl -e ")
-	remote.WriteString(ShellQuote(script))
+	// RemoteCommand base64-encodes the script and the socket paths, so a fish
+	// or csh login shell never parses the Perl's quotes, backslashes and !.
+	args := []string{muxScript}
 	for _, ep := range eps {
-		remote.WriteByte(' ')
-		remote.WriteString(ShellQuote(ep.Remote))
+		args = append(args, ep.Remote)
 	}
+	remote := RemoteCommand(`s=$1; shift; exec perl -e "$s" "$@"`, args...)
 	ctx, cancel := context.WithCancel(ctx)
-	cmd := exec.CommandContext(ctx, sshPath, append(append([]string{}, base...), "-T", host, remote.String())...)
+	cmd := exec.CommandContext(ctx, sshPath, append(append([]string{}, base...), "-T", host, remote)...)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	stdin, err := cmd.StdinPipe()

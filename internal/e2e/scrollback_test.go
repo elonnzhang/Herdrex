@@ -26,11 +26,13 @@ func TestShellStreamIncludesHistory(t *testing.T) {
 	block := session.Windows[0].Blocks[0]
 	e.rex(t, nil, "send", "-s", session.ID, "-b", block, `seq 1 240 | while read n; do printf 'HXROW%04d\n' "$n"; done`)
 	e.rex(t, nil, "send-key", "-s", session.ID, "-b", block, "Enter")
+	// 240 rows push row 1 off a screen of the default 24 rows; format returns
+	// the scrollback too, so it can only tell that the burst is over.
 	eventually(t, func() error {
 		var screen struct{ Content string }
-		e.rex(t, &screen, "block", "call", "-s", session.ID, "-b", block, "format", `{"format":"text","scrollback":false}`)
-		if !strings.Contains(screen.Content, "HXROW0240") || strings.Contains(screen.Content, "HXROW0001") {
-			return fmt.Errorf("waiting for row 240 on screen and row 1 off screen, got %q", screen.Content)
+		e.rex(t, &screen, "block", "call", "-s", session.ID, "-b", block, "format", `{"format":"text"}`)
+		if !strings.Contains(screen.Content, "HXROW0240") {
+			return fmt.Errorf("waiting for row 240, got %q", screen.Content)
 		}
 		return nil
 	})

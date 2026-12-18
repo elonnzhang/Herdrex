@@ -47,16 +47,25 @@ func resolveHCBridge(pid int) (registry.Record, error) {
 	if err != nil {
 		return registry.Record{}, err
 	}
-	var hcList []registry.Record
+	var localHC, remoteHC []registry.Record
 	for _, r := range all {
 		if r.Backend == registry.BackendHC {
-			hcList = append(hcList, r)
+			if r.SSHHost != "" {
+				remoteHC = append(remoteHC, r)
+			} else {
+				localHC = append(localHC, r)
+			}
 		}
 	}
 	if pid > 0 {
-		for _, r := range hcList {
+		for _, r := range localHC {
 			if r.PID == pid {
 				return r, nil
+			}
+		}
+		for _, r := range remoteHC {
+			if r.PID == pid {
+				return registry.Record{}, fmt.Errorf("bridge pid %d serves remote herdr-core on %s and has no local hc socket", pid, r.SSHHost)
 			}
 		}
 		for _, r := range all {
@@ -66,17 +75,20 @@ func resolveHCBridge(pid int) (registry.Record, error) {
 		}
 		return registry.Record{}, fmt.Errorf("no herdrex hc bridge runs as pid %d; start one first with `herdrex hc`", pid)
 	}
-	if len(hcList) == 0 {
+	if len(localHC) == 0 {
+		if len(remoteHC) > 0 {
+			return registry.Record{}, fmt.Errorf("bridge pid %d serves remote herdr-core on %s and has no local hc socket; start a local bridge with `herdrex hc`", remoteHC[0].PID, remoteHC[0].SSHHost)
+		}
 		return registry.Record{}, errors.New("no herdrex hc bridge is running; start one first with `herdrex hc`")
 	}
-	if len(hcList) > 1 {
-		pids := make([]string, len(hcList))
-		for i, r := range hcList {
+	if len(localHC) > 1 {
+		pids := make([]string, len(localHC))
+		for i, r := range localHC {
 			pids[i] = strconv.Itoa(r.PID)
 		}
 		return registry.Record{}, fmt.Errorf("multiple herdrex hc bridges are running (pids %s); choose one with --pid", strings.Join(pids, ", "))
 	}
-	return hcList[0], nil
+	return localHC[0], nil
 }
 
 func openHCBridgeClient(pid int) (*hc.Client, registry.Record, error) {

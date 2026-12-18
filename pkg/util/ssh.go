@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -24,24 +23,40 @@ func ShellQuote(s string) string {
 
 // RemoteCommand is the command line that runs script with sh on a remote
 // host, with args as $1, $2 and so on. ssh joins its arguments with spaces and
-// hands them to the remote login shell, so each part is quoted for it here.
-// Some SSH relays drop a remote command that holds a newline, so a script of
-// several lines goes base64-encoded, and sh decodes and evals it there, as
-// Herdr sends its own remote commands.
+// hands them to the remote login shell, which may be fish or csh, whose
+// quoting differs from sh's (fish reads \' and \\ inside single quotes, csh
+// expands ! there). So unless script is plain words and there are no args,
+// script and args go base64-encoded, as Herdr sends its own remote commands:
+// the login shell sees only letters, digits and "$(|)", and sh decodes and
+// evals the rest. That also keeps newlines, which some SSH relays drop, off
+// the line.
 func RemoteCommand(script string, args ...string) string {
-	if strings.Contains(script, "\n") {
-		script = `eval "$(printf %s ` + base64.StdEncoding.EncodeToString([]byte(script)) + ` | base64 -d)"`
+	if len(args) == 0 && plainWords(script) {
+		return "sh -c '" + script + "' sh"
 	}
-	parts := []string{"sh", "-c", ShellQuote(script), "sh"}
-	for _, a := range args {
-		parts = append(parts, ShellQuote(a))
+	var sb strings.Builder
+	if len(args) > 0 {
+		sb.WriteString("set --")
+		for _, a := range args {
+			sb.WriteByte(' ')
+			sb.WriteString(ShellQuote(a))
+		}
+		sb.WriteByte('\n')
 	}
-	return strings.Join(parts, " ")
+	sb.WriteString(script)
+	return `sh -c 'eval "$(printf %s ` + base64.StdEncoding.EncodeToString([]byte(sb.String())) + ` | base64 -d)"' sh`
 }
 
-// SignalContext returns a context that ends on Ctrl+C or SIGTERM.
-func SignalContext(parent context.Context) (context.Context, context.CancelFunc) {
-	return signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
+// plainWords says whether s holds only bytes that every login shell takes
+// literally inside single quotes.
+func plainWords(s string) bool {
+	for i := range len(s) {
+		c := s[i]
+		if !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("_@%+=:,./ -", c) >= 0) {
+			return false
+		}
+	}
+	return true
 }
 
 // ErrLocked is returned by LockDir when another process holds the directory.

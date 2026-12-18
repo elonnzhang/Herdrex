@@ -416,7 +416,7 @@ func TestCallError(t *testing.T) {
 			f := newFake(t, func(c *conn) { c.send(line) })
 			var out struct{}
 			err := f.client().Call(testCtx(t), "pane.get", map[string]any{"pane_id": "w1:p9"}, &out)
-			he, ok := err.(*Error) // internal/bridge asserts the type directly
+			he, ok := err.(*Error) // internal/backend/herdr asserts the type directly
 			if !ok {
 				t.Fatalf("err = %#v, want *Error", err)
 			}

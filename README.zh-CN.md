@@ -4,7 +4,7 @@
 
 Bridge of Herdr and Rex. [English](README.md)
 
-Herdrex 把一个 Herdr server 当作 Rex host 提供出去。Rex.app 和 `rex` 命令行像连普通 host 一样连它:Herdr 的 workspace 显示为 session, tab 显示为 window, pane 显示为 block。打字、粘贴、鼠标和滚轮都送到 Herdr 的 pane, pane 的画面经 Herdr 的直连终端协议传回来。
+Herdrex 把一个 Herdr server、herdr-core(`hc`)守护进程或 tmux server 当作 Rex host 提供出去。Rex.app 和 `rex` 命令行像连普通 host 一样连它:Herdr 的 workspace 显示为 session, tab 显示为 window, pane 显示为 block;tmux 的 session、window、pane 分别对应 session、window、block。打字、粘贴、鼠标和滚轮都送到 pane, pane 的画面从后端传回来。
 
 ![Rex.app 中显示的 Herdr workspace](imgs/herdrex-in-rex.png)
 
@@ -13,7 +13,9 @@ Herdrex 把一个 Herdr server 当作 Rex host 提供出去。Rex.app 和 `rex` 
 - [Rex](https://www.superlogical.com/rex/docs):下载 [macOS 版 Rex.app](https://blob.superlogical.com/download/rex-app/preview/latest.dmg);Linux 只有 server,见 [Linux 安装](https://www.superlogical.com/rex/docs/linux/installation)。
 - [herdr](https://herdr.dev/)
 - [hc: herdr-core](https://herdr.dev/core/)
-- 用 `herdrex ssh` 时,本机要有 `ssh`,另一台机器上要有正在运行的 Herdr。
+- [tmux](https://github.com/tmux/tmux/wiki) 3.2 及以上,用于 `herdrex tmux`
+- 用 `herdrex BACKEND --remote` 时,本机要有 `ssh`,另一台机器上要有对应的后端(Herdr、`hc`,或 3.2 及以上的 tmux)。
+- macOS 或 Linux。Herdrex 不能直接在 Windows 上运行;在 Windows 上请把它和 Herdr 都装在 [WSL](https://learn.microsoft.com/windows/wsl/) 里,WSL 就是 Linux。
 
 ## 安装
 
@@ -35,20 +37,21 @@ curl -fsSL https://raw.githubusercontent.com/elonnzhang/Herdrex/main/install.sh 
 
 ## 用法
 
-有两种用法:把本机的 Herdr 提供出去,或经 SSH 把另一台机器上的 Herdr 拿到本机来提供。
+所有命令都是同一个形状:`herdrex BACKEND [--remote ssh://[USER@]HOST[:PORT][/SOCKET]] [OPTIONS]`。第一个参数选后端:`herdr`、`hc` 或 `tmux`(单独的 `herdrex` 就是 `herdrex herdr`);带 `--remote` 时控制那台机器上的后端并在本机提供,不带时用本机的。
 
 | 命令 | 作用 |
 |---|---|
-| `herdrex` | 提供本机正在运行的 Herdr |
+| `herdrex` | 提供本机正在运行的 Herdr,等同于 `herdrex herdr` |
 | `herdrex hc` | 提供 `herdr-core`（`hc`）及其挂载的远端机器为 Rex host |
-| `herdrex ssh HOST` | 连到另一台机器上的 Herdr,在本机提供 |
+| `herdrex tmux` | 提供一个 tmux server:你所在的那个,或 `-S`/`-L` 指定的;`herdrex tmux test` 在临时的 tmux 上试用 |
+| `herdrex BACKEND --remote ssh://HOST` | 连到另一台机器上的该后端,在本机提供;`herdrex --remote ssh://HOST` 等同于 `herdrex herdr --remote ssh://HOST` |
 | `herdrex --listen unix:///PATH` | 在 Unix socket 上提供本机的 Herdr,另一台机器上的 rex 以 `ssh://USER@HOST/PATH` 连它 |
 | `herdrex test` | 新起一个临时的 Herdr 提供出去,用来试 Rex,不动你自己的 Herdr |
 
 ### 提供 `herdr-core`（`hc`）
 
 ```sh
-herdrex hc --add-host              # 单端口聚合本机及非临时远端 hc 机器（默认 127.0.0.1:7388，host 名 "hc"）
+herdrex hc --add-host              # 单端口聚合本机及非临时远端 hc 机器（默认 127.0.0.1:7389，host 名 "hc"）
 herdrex hc --ts --add-host=hc      # 叠加 Tailscale 地址（手机端扫一次码即可管理所有机器）
 herdrex hc --multi-host --add-host # 本机走主端口，每台非临时远端机器派生独立固定端口/Unix Socket 并注册独立 Host
 herdrex hc --connect               # 改由 `hc connect` 标准输入输出接入
@@ -63,6 +66,20 @@ herdrex hc test                    # 新起独立 hc 并以 "hc-in-Rex" 加入 R
 - **Session**：优先读取 `rex.session` 标签，其次兼容保留 `herdr.space` 标签，再退化到根终端不可变的启动目录 `cwd`（本地自动识别 Git 仓库名，否则取目录名），避免 shell 中 `cd` 导致会话漂移。
 - **Window**：优先 `rex.window` / `herdr.tab` 标签，否则每个根终端对应一个 Window；父终端退出后因 `--outlive-parent` 存活的孤儿子终端会自动提升为独立 Window。
 - **Block**：所有后代子终端压平挂载到根终端 Window 内按 Master-Stack BSP 自动分屏（孙子节点自动保留 `a > b` 路径标题），用户拖拽比例与浮动层保存在增量覆盖层并尽力持久化到 `hc` `doc.set("herdrex")`；在 Rex 中手动拆分（`Cmd+D`）使用 `no_parent: true` + `no_notify: true`，既不向父终端注入 `<hc>` 通知，也不会在关闭左窗格时连坐杀掉右窗格。
+
+### 提供 tmux server
+
+```sh
+herdrex tmux --add-host                        # 你所在的 tmux($TMUX),否则 tmux 的默认 server,监听 127.0.0.1:7390
+herdrex tmux --tmux-name work --add-host=work  # tmux -L work
+herdrex tmux --tmux-socket /tmp/t.sock         # tmux -S /tmp/t.sock
+herdrex tmux --new --add-host=x                # 在 /tmp 下起一个自己的 tmux;Ctrl+C 停掉并删掉它的文件
+herdrex tmux test                              # 同上,Rex host 名为 "tmux-in-Rex";Ctrl+C 全部撤销
+```
+
+tmux 的 session 对应 Rex 的 session,window 对应 window,pane 对应 block。herdrex 给每个 session 挂一个 control mode 客户端(`tmux -C`),tmux 命令经它执行,pane 的输出也从它读,所以 tmux 客户端和 Rex 可以同时操作同一个 pane。tmux 没有浮动层:Rex 的每个浮动层是单独一个 window 里的 pane,在 tmux 客户端里看到的是一个 window。
+
+同一个 tmux 窗口同时开在 Rex 和 tmux 客户端里时:tmux 客户端的终端有焦点、5 分钟内用过、而且用得不比 Rex 早,窗口用 tmux 客户端的尺寸;否则用 Rex 的。所以切到 Rex.app 窗口就换成 Rex 的尺寸,切回来又换回去,两边都不用按键。读焦点要 tmux 3.3 及以上并开着 `focus-events`;终端不报告焦点时一直算有焦点,窗口跟随最后使用的一端。
 
 ### 提供本机的 Herdr
 
@@ -87,20 +104,25 @@ herdrex --daemon                           # 在后台运行,直到 kill PID
 
 不加 `--start` 时,桥接使用 socket 上已经在运行的 Herdr。加 `--start` 时,在这个 socket 新起一个 Herdr server,config 和 state 放在 socket 旁边(`x.sock` 对应 `x.d`),退出时停掉;socket 上已有 server 在运行,或会和你自己的 Herdr 共用 config 时拒绝。`--new` 在 `/tmp/herdrex-XXXX/herdr.sock` 起一个,退出时连同它的文件一起删掉。
 
+没指定 `--port` 和 `--listen` 时,每个后端有自己的默认端口:Herdr 7388、hc 7389、tmux 7390,带 `--remote` 时是 17388、17389、17390。默认端口被占用时,从 7395 到 7400(带 `--remote` 时 17395 到 17400)取第一个空闲的;显式指定 `--port` 时按指定的来。启动时还会打印后端在哪里运行,以及用它自己的客户端直接连上去的命令,例如 `HERDR_SOCKET_PATH=… herdr`、`tmux -S … attach`,远端的则是 `ssh -t HOST …`。
+
 herdrex 在前台运行,直到 Ctrl+C。加 `--daemon` 改在后台运行,在自己的会话里,关掉终端也不退出:桥接开始服务后才返回,失败时打印原因;日志写到 `<用户缓存目录>/herdrex/herdrex-PORT.log`(`--log FILE` 指定别的文件)。用它打印的 pid `kill PID` 停止,效果与 Ctrl+C 相同。
 
 ### 提供另一台机器上的 Herdr
 
 ```sh
-herdrex ssh ${HOST}                 # HOST 是 SSH config 里的别名
-herdrex ssh -p 2222 user@host    # 或者任意目标,ssh 自己的选项原样传过去
-herdrex ssh HOST --lan           # 同时在本机局域网地址上提供
-herdrex ssh ${HOST} --herdr-socket /tmp/x.sock --port 7392
-herdrex ssh ${HOST} --start --herdr-socket /tmp/x.sock # 在那里新起一个 Herdr server,Ctrl+C 时停掉
-herdrex ssh ${HOST} --new                              # 在远端 /tmp/herdrex-XXXX/herdr.sock 新起一个 Herdr server,Ctrl+C 时停掉并删除
+herdrex --remote ssh://HOST                  # HOST 是 SSH config 里的别名
+herdrex --remote ssh://user@host:2222        # 或者任意用户、主机和 SSH 端口
+herdrex --remote ssh://HOST --ssh-option ProxyJump=jump  # SSH config 里没设的选项
+herdrex --remote ssh://HOST --lan            # 同时在本机局域网地址上提供
+herdrex --remote ssh://HOST/tmp/x.sock         # 远端这个 socket 上已在运行的 Herdr
+herdrex --remote ssh://HOST/tmp/x.sock --start # 在那里新起一个 Herdr server,Ctrl+C 时停掉
+herdrex --remote ssh://HOST --new              # 在远端 /tmp/herdrex-XXXX/herdr.sock 新起一个,Ctrl+C 时停掉并删除
 ```
 
-`herdrex ssh` 读出远端正在运行的 Herdr 的 socket,把 Herdr 的两个 socket 拿到本机,再在这里提供为 Rex host:那台机器上的 pane 在 Rex.app 里和本地的一样。不用 `--start` 或 `--new` 时,远端 Herdr 必须已在运行;这两个参数在远端起的 server 会在 Ctrl+C 时停掉并删除它的文件。Ctrl+C 关掉桥接和 SSH 连接。
+`--remote` 的 URL 写法与 `rex -S` 相同:`ssh://[USER@]HOST[:PORT][/SOCKET]`,IPv6 地址写在方括号里。PORT 是 SSH 端口。SOCKET 即 URL 的路径,是远端后端的 socket,等同于在那台机器上的 `--herdr-socket`、`--tmux-socket` 或 `--hc-socket`。连接的其他设置都来自你的 SSH config;config 里没有的,用 `--ssh-option KEY=VALUE` 补上(可重复),效果与 `ssh -o` 相同。
+
+`herdrex --remote` 读出远端正在运行的 Herdr 的 socket,把 Herdr 的两个 socket 拿到本机,再在这里提供为 Rex host:那台机器上的 pane 在 Rex.app 里和本地的一样。不用 `--start` 或 `--new` 时,远端 Herdr 必须已在运行;这两个参数在远端起的 server 会在 Ctrl+C 时停掉并删除它的文件。Ctrl+C 关掉桥接和 SSH 连接。
 
 它按 SSH 服务端允许的方式,依次尝试:
 
@@ -108,9 +130,22 @@ herdrex ssh ${HOST} --new                              # 在远端 /tmp/herdrex-
 2. 用一个 SSH 会话承载所有连接,远端跑一小段 Perl 脚本做转发。
 3. Herdr 自带的 `remote-api-bridge` 和 `remote-client-bridge`,每个连接一个 SSH 会话,与 `herdr --remote` 相同。
 
-本地桥接从 7388 开始,没指定 `--port` 时端口被占用就逐个加 1;显式指定时按指定的来。SSH 连接选项原样传给 `ssh`,写在目标前面;连接本身就是要维持的隧道,所以 `herdrex ssh` 不接受远端命令、`-N` 和 `-f`,写在合并选项里(例如 `-vN`)也不行。
+SSH 配置里给这台主机设了 `ControlPath` 时,herdrex 共用那条 master 连接,退出时不关它;否则自己开一条私有连接,退出时关掉。带 `--remote` 时,桥接参数与不带时相同(`--port`、`--ts`、`--lan`、`--allow`、`--allow-for`、`--notify`、`--add-host`、`--daemon`);`--ip` 和 `--listen` 不能一起用,因为它总在 127.0.0.1 上提供。连接本身就是要维持的隧道,所以 `--ssh-option` 不接受会让连接分离、空转或执行别的命令的选项:`ForkAfterAuthentication`、`SessionType`、`StdinNull`、`RemoteCommand` 和 `RequestTTY`。
 
-`--lan`、`--ts`、`--allow`、`--allow-for` 和 `herdrex` 一样,写在目标前后都可以。粘贴进 pane 的文件(Rex 的文件上传)经同一条 SSH 连接写到远端的临时目录,所以输入 pane 的路径在 pane 里程序所在的机器上存在。
+粘贴进 pane 的文件(Rex 的文件上传)经同一条 SSH 连接写到远端的临时目录,所以输入 pane 的路径在 pane 里程序所在的机器上存在。
+
+### 经 SSH 提供另一台机器上的 `hc` 或 tmux
+
+```sh
+herdrex tmux --remote ssh://HOST                  # 远端默认的 tmux server
+herdrex tmux --remote ssh://HOST --tmux-name work # 远端的 tmux -L work
+herdrex tmux --remote ssh://HOST/tmp/tmux.sock    # 远端的 tmux -S /tmp/tmux.sock
+herdrex tmux --remote ssh://HOST --new            # 在远端新起一个临时 tmux,Ctrl+C 时停掉
+herdrex hc --remote ssh://HOST                    # 远端的 herdr-core,经 hc connect 接入
+herdrex hc --remote ssh://HOST --hc-session dev
+```
+
+SSH 选项和桥接选项与 `herdrex --remote` 相同。`herdrex tmux --remote` 把每条 tmux 命令和每个已 attach 会话的 control mode 客户端都跑在同一条共享的 SSH 连接上;`herdrex hc --remote` 在远端运行 `hc connect`。上传和下载都落在远端的文件上。`herdrex hc --remote` 不能和 `--new`、`--connect`、`--multi-host` 一起用。新终端的目录在远端不存在时(例如另一台机器上的 Rex 客户端发来的目录),改在 `hc` 的默认目录启动。
 
 ### 或者把 herdrex 跑在那台机器上
 
@@ -124,20 +159,20 @@ rex -S box ls
 
 `--listen unix:///PATH` 只在这个 Unix socket 上提供,权限 0600,只有那台机器上你这个用户能连;不能再和 `--port`、`--ts`、`--lan`、`--allow`、`--allow-for` 一起用。对 `ssh://USER@HOST/PATH` 这样的 host,rex 和 Rex.app 用 `ssh -L` 转发 PATH 上的 socket,不在那台机器上运行任何命令,所以 herdrex 必须已经在那里提供(`--daemon` 在退出登录后也继续运行)。能 `ssh` 到那台机器的设备都能用这个 host,本机什么都不用运行。
 
-SSH 服务端必须允许 Unix socket 转发(OpenSSH 默认允许)。经过不允许转发的跳板(有些公司的跳板机就是这样)时,rex 报 "no Rex server is running at PATH";这时用 `herdrex ssh`,它会退回到用一个 SSH 会话承载所有连接。
+SSH 服务端必须允许 Unix socket 转发(OpenSSH 默认允许)。经过不允许转发的跳板(有些公司的跳板机就是这样)时,rex 报 "no Rex server is running at PATH";这时用 `herdrex --remote`,它会退回到用一个 SSH 会话承载所有连接。
 
 ## 谁能连进来
 
 桥接没有鉴权,所以默认只监听回环地址,只有本机能连。
 
 - `--listen unix:///PATH` 改在 Unix socket 上提供,权限 0600:只有你这个用户和 root 能连,在本机或经 `ssh -L`。
-- `--ts` 另外监听本机的 Tailscale 地址(100.64.0.0/10、fd7a:115c:a1e0::/48)。Tailscale 允许连到本机的 tailnet 设备都能用:这些设备已经过 Tailscale 认证。这只对连到 Tailscale 地址的连接成立:100.64.0.0/10 也是运营商和云上 VPC 的 CGNAT 网段,这个网段里的地址连到局域网地址时,和其他局域网设备一样要 `--allow`。`--ts` 按网段认地址,不是 Tailscale 的网卡有 100.64.0.0/10 的地址时也会被监听,这是已知的限制。
+- `--ts` 另外监听本机的 Tailscale IPv4 地址(100.64.0.0/10),日志按 MagicDNS 域名显示每一个。Tailscale 允许连到本机的 tailnet 设备都能用:这些设备已经过 Tailscale 认证。这只对连到 Tailscale 地址的连接成立:100.64.0.0/10 也是运营商和云上 VPC 的 CGNAT 网段,这个网段里的地址连到局域网地址时,和其他局域网设备一样要 `--allow`。`--ts` 按网段认地址,不是 Tailscale 的网卡有 100.64.0.0/10 的地址时也会被监听,这是已知的限制。
 - `--lan` 另外监听本机的局域网地址:不带值时用 `en0` 的局域网 IP,`192`、`172`、`10`、`ipv6`、具体 IP 或 CIDR 选择别的;要多个就重复写 `--lan`。`en0` 没有局域网 IP 时显式指定,例如 `--lan 192` 或 `--lan 192.168.1.5`。
 - 局域网地址会被监听,但没给 `--allow` 时局域网设备都连不上;`--allow` 给出允许连入的局域网网段或地址(CIDR 或单个地址,逗号分隔或重复),名单外的局域网连接一律回 403。`--allow all` 放开所有地址。`--allow-for 2h` 让 `--allow` 只在启动后的这段时间里有效(如 `30m`、`2h`),到点后局域网连接回 403,靠 `--allow` 连进来的连接也被关掉,回环和 Tailscale 不受影响;要和 `--allow` 一起用。所以只写 `--lan` 不会放开任何外部访问。
 
 浏览器的握手(带 `Origin`)要用 IP 地址或 `localhost` 作 `Host`,否则回 403,所以把自己域名解析到本机的网页连不进来。`rex` 和 Rex.app 不带 `Origin`,Unix socket 上的连接不检查。
 
-在前台终端运行时,herdrex 为它提供的每个地址打印地址和二维码,包括回环地址。
+在前台终端运行时,herdrex 为它提供的每个地址打印地址和二维码,包括回环地址;终端够宽时几个二维码并排显示。
 
 ```sh
 # 只有本机
@@ -172,10 +207,10 @@ herdrex rex uninstall
 
 | 动作 | 作用 |
 |---|---|
-| hix: Serve Herdr in Rex… | 为本机的 Herdr 或新起的 Herdr 启动桥接（`herdrex --daemon`，从 7388 起找第一个空闲端口），或为 `herdr-core` 启动桥接（`herdrex hc --daemon` 或 `--new`），或在后台启动经 SSH 的桥接（`herdrex ssh HOST`，日志写到 `~/Library/Logs/herdrex/`），随后提示打开 Rex.app 的 Add Remote Host 对话框 |
+| hix: Serve Herdr in Rex… | 为本机的 Herdr 或新起的 Herdr 启动桥接（`herdrex --daemon`，用后端的默认端口，被占用时取备用端口），或为 `herdr-core` 启动桥接（`herdrex hc --daemon` 或 `--new`），或在后台启动经 SSH 的桥接（`herdrex --remote ssh://HOST`，日志写到 `~/Library/Logs/herdrex/`），随后提示打开 Rex.app 的 Add Remote Host 对话框 |
 | hix: Running Bridges | 列出本机正在运行的桥接；选中一个后可打开对应的 Herdr 或 `hc` TUI、执行 `hc` 终端快捷操作（`hc ls` / `hc ls --all` / `hc rm` / `hc prune`）、添加为 host 或停止它 |
 | hix: Stop a Bridge… | 停止一个或全部桥接；由桥接启动的 Herdr 或 `hc` 会随之停止 |
-| hix: Open Herdr TUI in a Floating Pane | 在浮动 pane 里运行 Herdr 或 `hc` 的 TUI，连到某个桥接的 Herdr/`hc`（包括经 SSH 转发的 socket），没有桥接时连本机的 Herdr |
+| hix: Open Herdr TUI in a Floating Pane | 在浮动 pane 里运行 Herdr 或 `hc` 的 TUI，本机 `herdrex tmux` 桥接则运行 `tmux attach`（`tmux` 程序由 `opts.tmux` 指定），连到该桥接的服务端；没有桥接时连本机的 Herdr。经 SSH 的桥接只支持 Herdr（经转发的 socket），SSH 上的 `hc` 和 `tmux` 桥接会被拒绝 |
 | hix: hc ls | 列出运行中 `herdrex hc` 桥接上的活跃终端 |
 | hix: hc ls --all | 列出运行中 `herdrex hc` 桥接上的全部终端（含已退出） |
 | hix: hc rm… | 删除运行中 `herdrex hc` 桥接上的已退出终端 |
@@ -193,8 +228,9 @@ pane 里的 agent 需要处理(blocked)或完成(done)时,桥接给 Rex.app 发 
 
 ## 限制
 
-- **Herdr 后端（`herdrex`、`herdrex ssh`）**：Herdr 没有浮动层，浮动 pane 仅保存在桥接内存里，重启后回到平铺；新建 pane 只生效工作目录，忽略命令、环境变量与初始输入；没有 detached block、Lua 脚本和客户端动作，对应 Rex 方法会失败。
+- **Herdr 后端（`herdrex`、`herdrex --remote`）**：Herdr 没有浮动层，浮动 pane 仅保存在桥接内存里，重启后回到平铺；新建 pane 支持 `cwd`、`env`、`path_prepend`、`theme` 与 `initial_input`，忽略自定义 `command` / `shell` 选项；没有 detached block 和 Lua 脚本，对应 Rex 方法会失败。
 - **`herdr-core` 后端（`herdrex hc`）**：分屏比例、焦点、缩放与浮动层保存在覆盖层并尽力持久化到 `hc` 核心文档（`doc.set("herdrex")`）；新建终端支持命令、环境变量、工作目录、主题、初始输入以及真实退出码；远端终端文件上传经 `terminal.put` 写入（单文件上限 8 MiB）。同样不支持 detached block、关闭撤销（`undo_close`）、Lua 脚本或 `split:` 锚点。
+- **tmux 后端（`herdrex tmux`）**：浮动层在 tmux 里是单独的 window，重启后仍在，tmux 客户端也看得到；新建 pane 支持命令、环境变量和工作目录。tmux 没有 detached block 和 `split:` 锚点，block 不能离开 window 存在。
 
 ## 开发
 
@@ -204,6 +240,7 @@ pane 里的 agent 需要处理(blocked)或完成(done)时,桥接给 Rex.app 发 
 
 - [使用说明](docs/USAGE.md)介绍本地与远端用法、监听方式和常见问题。
 - [Herdr 方法表](docs/ref/herdr-methods.md)和 [Rex 方法表](docs/ref/rex-methods.md)列出 API 字段。
+- [架构](docs/ARCHITECTURE.md)说明 backend 层:每个 Rex 调用一个 Go 方法、共用的 Common,以及 Herdr、hc、tmux 三个后端。
 
 ## 许可证
 

@@ -256,7 +256,8 @@ Installing the plugin adds these actions to Rex's command palette, in the herdre
   hix: Running Bridges               list the bridges on this Mac; add, stop or open one
   hix: Stop a Bridge…                stop one or all of them
   hix: Open Herdr TUI in a Floating Pane
-                                     Herdr's or hc's own TUI, attached to a bridge, in a session on this Mac
+                                     Herdr's, hc's or tmux's own TUI, attached to a bridge, in a session on this Mac;
+                                     over SSH, only a Herdr bridge, through its forwarded socket
   hix: hc ls                         list live terminals on a running herdrex hc bridge
   hix: hc ls --all                   list live and finished terminals on a running herdrex hc bridge
   hix: hc rm…                        remove a finished terminal on a running herdrex hc bridge

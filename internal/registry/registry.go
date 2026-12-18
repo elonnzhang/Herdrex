@@ -29,16 +29,19 @@ type Record struct {
 	URLs        []string  `json:"urls"`                // where Rex reaches it, first the one to hand out
 	Backend     Backend   `json:"backend,omitempty"`   // "" / "herdr" for legacy Herdr, "hc" for herdr-core
 	HerdrSocket string    `json:"herdr_socket"`        // the Herdr/hc socket on this machine; for ssh, the forwarded one
-	SSHHost     string    `json:"ssh_host,omitempty"`  // herdrex ssh: the destination
+	SSHHost     string    `json:"ssh_host,omitempty"`  // --remote: [USER@]HOST[:PORT]
 	Temporary   bool      `json:"temporary,omitempty"` // --new: the Herdr server goes away with the bridge
 	Log         string    `json:"log,omitempty"`       // --daemon: its log file
 }
+
+// Backend support backend
 type Backend string
 
 const (
 	BackendLegacy Backend = "" // same as BackendHerdr, but the empty string is what older bridges wrote
 	BackendHerdr  Backend = "herdr"
 	BackendHC     Backend = "hc"
+	BackendTmux   Backend = "tmux"
 )
 
 // Dir is where the records are: $XDG_STATE_HOME/herdrex/bridges, or

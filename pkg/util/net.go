@@ -219,7 +219,8 @@ func defaultLAN(candidates []netip.Addr) (netip.Addr, error) {
 }
 
 // ListenSelected serves base, the LAN addresses selected by --lan and,
-// when requested, this machine's Tailscale addresses.
+// when requested, this machine's Tailscale IPv4 addresses. Tailscale gives
+// every device an IPv6 address as well, which reaches the same devices.
 func ListenSelected(base netip.AddrPort, lanAddrs []netip.Addr, wantTS bool) ([]netip.AddrPort, error) {
 	baseIP := base.Addr().Unmap()
 	switch {
@@ -247,12 +248,12 @@ func ListenSelected(base netip.AddrPort, lanAddrs []netip.Addr, wantTS bool) ([]
 		}
 		var found []netip.Addr
 		for _, a := range local {
-			if Tailscale(a) && !slices.Contains(found, a) {
+			if a.Is4() && Tailscale(a) && !slices.Contains(found, a) {
 				found = append(found, a)
 			}
 		}
 		if len(found) == 0 {
-			return nil, fmt.Errorf("--ts: this machine has no Tailscale address")
+			return nil, fmt.Errorf("--ts: this machine has no Tailscale IPv4 address")
 		}
 		slices.SortFunc(found, func(a, b netip.Addr) int { return a.Compare(b) })
 		for _, a := range found {
@@ -280,6 +281,23 @@ func Tailscale(a netip.Addr) bool {
 		}
 	}
 	return false
+}
+
+// TailscaleName is the MagicDNS name, such as mac.tailnet.ts.net, that
+// Tailscale's resolver gives a, or "" when it gives none within a second. It
+// is a variable so tests can stand in for Tailscale.
+var TailscaleName = func(ctx context.Context, a netip.Addr) string {
+	r := &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, network, "100.100.100.100:53")
+	}}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	names, err := r.LookupAddr(ctx, a.String())
+	if err != nil || len(names) == 0 {
+		return ""
+	}
+	return strings.TrimSuffix(names[0], ".")
 }
 
 // ListenAll serves on every address, and fails if any of them cannot be
@@ -312,21 +330,56 @@ func ListenAutoPort(start int, auto bool, lanIPs []netip.Addr, ts bool) ([]net.L
 	if auto {
 		last = 65535
 	}
-	ip := netip.MustParseAddr("127.0.0.1")
-	for port := start; port <= last; port++ {
-		addrs, err := ListenSelected(netip.AddrPortFrom(ip, uint16(port)), lanIPs, ts)
-		if err != nil {
+	ports := make([]uint16, 0, last-start+1)
+	for p := start; p <= last; p++ {
+		ports = append(ports, uint16(p))
+	}
+	return ListenPorts(netip.MustParseAddr("127.0.0.1"), ports, lanIPs, ts)
+}
+
+// ListenPorts binds ip with the addresses ListenSelected adds to it, all on
+// one port: the first of ports where they are all free. Only a port in use
+// moves it on to the next one.
+func ListenPorts(ip netip.Addr, ports []uint16, lanIPs []netip.Addr, ts bool) ([]net.Listener, error) {
+	var err error
+	for _, port := range ports {
+		if port == 0 {
+			return nil, fmt.Errorf("--port 0: want 1 to 65535")
+		}
+		var addrs []netip.AddrPort
+		if addrs, err = ListenSelected(netip.AddrPortFrom(ip, port), lanIPs, ts); err != nil {
 			return nil, err
 		}
-		listeners, _, err := ListenAll(addrs)
-		if err == nil {
+		var listeners []net.Listener
+		if listeners, _, err = ListenAll(addrs); err == nil {
 			return listeners, nil
 		}
-		if !auto || !errors.Is(err, syscall.EADDRINUSE) {
+		if !errors.Is(err, syscall.EADDRINUSE) {
 			return nil, err
 		}
 	}
-	return nil, fmt.Errorf("no available loopback port from %d through %d", start, last)
+	if len(ports) == 1 {
+		return nil, err
+	}
+	return nil, fmt.Errorf("no free port on %s among %s: %w", ip, portList(ports), err)
+}
+
+// portList shows ports as runs, such as 7388, 7395-7400.
+func portList(ports []uint16) string {
+	var parts []string
+	for i := 0; i < len(ports); {
+		j := i
+		for j+1 < len(ports) && ports[j+1] == ports[j]+1 {
+			j++
+		}
+		if i == j {
+			parts = append(parts, strconv.Itoa(int(ports[i])))
+		} else {
+			parts = append(parts, fmt.Sprintf("%d-%d", ports[i], ports[j]))
+		}
+		i = j + 1
+	}
+	return strings.Join(parts, ", ")
 }
 
 // AllowList is the set of networks that may use the bridge (--allow), and for
@@ -551,7 +604,11 @@ func onTailscale(r *http.Request) bool {
 // clientAddr is the address part of a listener's RemoteAddr.
 func clientAddr(remote string) (netip.Addr, error) {
 	if ap, err := netip.ParseAddrPort(remote); err == nil {
-		return ap.Addr().Unmap(), nil
+		return ap.Addr().Unmap().WithZone(""), nil
 	}
-	return netip.ParseAddr(remote)
+	ip, err := netip.ParseAddr(remote)
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	return ip.Unmap().WithZone(""), nil
 }

@@ -151,10 +151,12 @@ h1 span { display: block; }
 }
 .tab-panels { display: grid; align-items: start; }
 .tab-panels > * { grid-area: 1 / 1; }
-[data-backend="hc"] [data-for="herdr"]:not(.tab-panels > *, .routes summary > *),
-[data-backend="herdr"] [data-for="hc"]:not(.tab-panels > *, .routes summary > *) { display: none; }
-[data-backend="hc"] :is(.tab-panels, .routes summary) > [data-for="herdr"],
-[data-backend="herdr"] :is(.tab-panels, .routes summary) > [data-for="hc"] {
+[data-backend="herdr"] [data-for]:not([data-for~="herdr"], .tab-panels > *, .routes summary > *),
+[data-backend="hc"] [data-for]:not([data-for~="hc"], .tab-panels > *, .routes summary > *),
+[data-backend="tmux"] [data-for]:not([data-for~="tmux"], .tab-panels > *, .routes summary > *) { display: none; }
+[data-backend="herdr"] :is(.tab-panels, .routes summary) > [data-for]:not([data-for~="herdr"]),
+[data-backend="hc"] :is(.tab-panels, .routes summary) > [data-for]:not([data-for~="hc"]),
+[data-backend="tmux"] :is(.tab-panels, .routes summary) > [data-for]:not([data-for~="tmux"]) {
   visibility: hidden;
   pointer-events: none;
 }
@@ -269,7 +271,7 @@ dl, dd, h3 { margin: 0; }
 
 #install { background: var(--paper); align-items: start; }
 .commands { min-width: 0; }
-.options { display: flex; gap: .2em; font-size: .84em; }
+.options { display: flex; flex-wrap: wrap; gap: .2em; font-size: .84em; }
 .options button { color: #595b59; padding: .47em .94em; border-radius: 2em; font-weight: 520; }
 .options button[aria-pressed="true"] { background: var(--ink); color: white; }
 .options button[aria-pressed="false"]:hover { background: #e3e3e1; }

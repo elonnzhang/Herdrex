@@ -86,6 +86,28 @@ func TestRexHCBridgeResolutionErrors(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "multiple herdrex hc bridges") || !strings.Contains(err.Error(), "--pid") {
 		t.Fatalf("multiple hc bridges: err = %v", err)
 	}
+
+	// 4. Remote hc bridge has no local socket: ignored during auto-selection when a local hc bridge runs,
+	// and produces a clear error when targeted explicitly or when it is the only hc bridge.
+	setFakeActiveBridges(t, []registry.Record{
+		{PID: 301, Backend: registry.BackendHC, SSHHost: "dev@box", HerdrSocket: "default"},
+	})
+	_, _, err = runRexHCArgs(t, "rex", "hc", "ls")
+	if err == nil || !strings.Contains(err.Error(), "serves remote herdr-core on dev@box") {
+		t.Fatalf("only remote hc bridge: err = %v", err)
+	}
+	_, _, err = runRexHCArgs(t, "rex", "hc", "ls", "--pid", "301")
+	if err == nil || !strings.Contains(err.Error(), "serves remote herdr-core on dev@box") {
+		t.Fatalf("explicit remote hc pid: err = %v", err)
+	}
+	setFakeActiveBridges(t, []registry.Record{
+		{PID: 301, Backend: registry.BackendHC, SSHHost: "dev@box", HerdrSocket: "default"},
+		{PID: 302, Backend: registry.BackendHC, HerdrSocket: "/tmp/local-hc.sock"},
+	})
+	r, err := resolveHCBridge(0)
+	if err != nil || r.PID != 302 {
+		t.Fatalf("resolveHCBridge with 1 remote + 1 local = (%+v, %v), want pid 302", r, err)
+	}
 }
 
 func TestRexHCLSRMAndPrune(t *testing.T) {
