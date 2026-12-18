@@ -1,3 +1,5 @@
+# shellcheck shell=sh
+# shellcheck disable=SC2034 # the scripts that source this use its variables
 # Sourced by the livetest scripts.
 #
 # Everything they write goes under $WORK (HERDREX_LIVETEST_DIR, default
