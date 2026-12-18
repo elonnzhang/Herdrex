@@ -11,6 +11,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/google/uuid"
 
@@ -853,12 +854,12 @@ func (b *Backend) SessionSetLabel(ctx context.Context, _ *server.Client, p *back
 		return nil, err
 	}
 	lbl := val(p.Label)
+	var addrs []string
 	for _, win := range s.Windows {
-		for _, blk := range win.Blocks {
-			if err := b.HC.SetLabels(ctx, blk.Addr, "rex.session_label="+lbl); err != nil {
-				return nil, hcError(err)
-			}
-		}
+		addrs = append(addrs, blockAddrs(win.Blocks)...)
+	}
+	if err := b.labelAll(ctx, addrs, "rex.session_label="+lbl); err != nil {
+		return nil, hcError(err)
 	}
 	b.mu.Lock()
 	if lbl == "" {
@@ -1028,11 +1029,8 @@ func (b *Backend) SessionSetWindowLabel(ctx context.Context, _ *server.Client, p
 	if err != nil {
 		return nil, err
 	}
-	lbl := val(p.Label)
-	for _, blk := range win.Blocks {
-		if err := b.HC.SetLabels(ctx, blk.Addr, "rex.window_label="+lbl); err != nil {
-			return nil, hcError(err)
-		}
+	if err := b.labelAll(ctx, blockAddrs(win.Blocks), "rex.window_label="+val(p.Label)); err != nil {
+		return nil, hcError(err)
 	}
 	return revision(b.settle(ctx, sk)), nil
 }
@@ -1215,10 +1213,8 @@ func (b *Backend) SessionTransferWindow(ctx context.Context, _ *server.Client, p
 	} else {
 		kvs = append(kvs, "rex.session_label=")
 	}
-	for _, blk := range win.Blocks {
-		if err := b.HC.SetLabels(ctx, blk.Addr, kvs...); err != nil {
-			return nil, hcError(err)
-		}
+	if err := b.labelAll(ctx, blockAddrs(win.Blocks), kvs...); err != nil {
+		return nil, hcError(err)
 	}
 
 	b.mu.Lock()
@@ -1390,6 +1386,7 @@ func (b *Backend) pinWindowSiblings(ctx context.Context, win *ResolvedWindow, ex
 	if label := firstLabel(win.Blocks, "rex.window_label"); label != "" {
 		kvs = append(kvs, "rex.window_label="+label)
 	}
+	var addrs []string
 	for _, sib := range win.Blocks {
 		if sib.Addr == excludeAddr {
 			continue
@@ -1397,11 +1394,45 @@ func (b *Backend) pinWindowSiblings(ctx context.Context, win *ResolvedWindow, ex
 		if sib.Terminal.Labels["rex.window"] != "" || sib.Terminal.Labels["herdr.tab"] != "" {
 			continue
 		}
-		if err := b.HC.SetLabels(ctx, sib.Addr, kvs...); err != nil && !hcctl.IsNotFound(err) {
-			return hcError(err)
-		}
+		addrs = append(addrs, sib.Addr)
+	}
+	if err := b.labelAll(ctx, addrs, kvs...); err != nil && !hcctl.IsNotFound(err) {
+		return hcError(err)
 	}
 	return nil
+}
+
+func blockAddrs(blocks []ResolvedBlock) []string {
+	addrs := make([]string, len(blocks))
+	for i, blk := range blocks {
+		addrs[i] = blk.Addr
+	}
+	return addrs
+}
+
+// labelAll sets the labels on the terminals together: herdr-core takes ~5 ms
+// for each terminal.label, and works on several at once. Of the errors it
+// returns one that is not a missing terminal, if there is one.
+func (b *Backend) labelAll(ctx context.Context, addrs []string, kvs ...string) error {
+	errs := make([]error, len(addrs))
+	sem := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	for i, addr := range addrs {
+		sem <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-sem }()
+			errs[i] = b.HC.SetLabels(ctx, addr, kvs...)
+		})
+	}
+	wg.Wait()
+	var found error
+	for _, err := range errs {
+		if err != nil && !hcctl.IsNotFound(err) {
+			return err
+		}
+		found = cmp.Or(found, err)
+	}
+	return found
 }
 
 func (b *Backend) BlockClose(ctx context.Context, _ *server.Client, p *backend.BlockCloseParams) (*backend.BlockCloseResult, error) {
