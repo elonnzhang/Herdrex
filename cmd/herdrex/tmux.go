@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"strings"
 	"time"
 
 	"github.com/elonnzhang/herdrex/internal/backend"
@@ -52,6 +51,7 @@ func (o *tmuxOptions) info() hostInfo {
 		name:        "tmux",
 		title:       "a tmux server",
 		defaultHost: defaultTmuxHost,
+		port:        7390,
 		backend:     registry.BackendTmux,
 		long:        tmuxLong,
 		example:     tmuxExample,
@@ -112,7 +112,7 @@ func (o *tmuxOptions) open(ctx context.Context, r *remote, undo *undoStack) (*op
 			}
 			undo.add(srv.Stop)
 			target = srv.Target
-			log.Printf("started isolated tmux%s; try `tmux -u %s attach` there in another terminal", where, strings.Join(target.BaseArgs()[1:], " "))
+			log.Printf("started isolated tmux%s", where)
 		case o.start:
 			srv, err := tmux.StartServerAt(ctx, target)
 			if err != nil {
@@ -128,7 +128,14 @@ func (o *tmuxOptions) open(ctx context.Context, r *remote, undo *undoStack) (*op
 		return nil, fmt.Errorf("cannot reach tmux (%s%s): %w (start tmux first, or pass --new or --start)", target.Label(), where, err)
 	}
 	serverID := cmp.Or(info.SocketPath, target.Label())
+	attach := "tmux -u " + shellWords(target.BaseArgs()[1:]) + " attach"
+	if info.SocketPath != "" {
+		attach = "tmux -u -S " + shellWord(info.SocketPath) + " attach"
+	}
+	op := &opened{where: "the tmux server at " + serverID, attach: attach}
 	if r != nil {
+		op.where += " on " + r.host
+		op.attach = r.attachCommand("exec " + attach)
 		serverID = r.host + ":" + serverID
 	}
 
@@ -144,13 +151,12 @@ func (o *tmuxOptions) open(ctx context.Context, r *remote, undo *undoStack) (*op
 	if err := b.Refresh(ctx); err != nil {
 		return nil, fmt.Errorf("cannot read tmux (%s): %w", serverID, err)
 	}
-	return &opened{
-		handler:      b.Srv,
-		setListeners: func(l []backend.Listener) { b.Listeners = l },
-		watch: func(ctx context.Context) {
-			go b.Watch(ctx)
-			go b.Poll(ctx, 5*time.Second)
-		},
-		label: serverID,
-	}, nil
+	op.handler = b.Srv
+	op.setListeners = func(l []backend.Listener) { b.Listeners = l }
+	op.watch = func(ctx context.Context) {
+		go b.Watch(ctx)
+		go b.Poll(ctx, 5*time.Second)
+	}
+	op.label = serverID
+	return op, nil
 }

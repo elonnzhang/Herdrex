@@ -54,6 +54,63 @@ func TestResolveAddr(t *testing.T) {
 	}
 }
 
+func TestDefaultPorts(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want int
+	}{
+		{nil, 7388},
+		{[]string{"herdr"}, 7388},
+		{[]string{"hc"}, 7389},
+		{[]string{"tmux"}, 7390},
+		{[]string{"ssh", "host"}, 17388},
+		{[]string{"herdr", "ssh", "host"}, 17388},
+		{[]string{"hc", "ssh", "host"}, 17389},
+		{[]string{"tmux", "ssh", "host"}, 17390},
+	} {
+		cmd, rest, err := command().Find(tc.args)
+		if err != nil {
+			t.Fatalf("%v: %v", tc.args, err)
+		}
+		if cmd.Name() == "ssh" {
+			name := cmd.Parent().Name()
+			if name == "herdrex" {
+				name = "herdr"
+			}
+			h := newHost(name)
+			if _, err := parseHostSSH(h, rest); err != nil {
+				t.Fatalf("%v: %v", tc.args, err)
+			}
+			if got := h.opts().port; got != tc.want || !h.opts().autoPort {
+				t.Errorf("%v: port %d auto %v, want %d auto", tc.args, got, h.opts().autoPort, tc.want)
+			}
+			continue
+		}
+		if got, _ := cmd.Flags().GetInt("port"); got != tc.want {
+			t.Errorf("%v: --port defaults to %d, want %d", tc.args, got, tc.want)
+		}
+	}
+}
+
+func TestCandidatePorts(t *testing.T) {
+	for _, tc := range []struct {
+		port   int
+		auto   bool
+		remote bool
+		want   []uint16
+	}{
+		{7389, true, false, []uint16{7389, 7395, 7396, 7397, 7398, 7399, 7400}},
+		{17390, true, true, []uint16{17390, 17395, 17396, 17397, 17398, 17399, 17400}},
+		{7396, false, false, []uint16{7396}},
+		{7396, true, false, []uint16{7396, 7395, 7397, 7398, 7399, 7400}},
+	} {
+		o := &options{port: tc.port, autoPort: tc.auto}
+		if got := candidatePorts(o, tc.remote); !slices.Equal(got, tc.want) {
+			t.Errorf("candidatePorts(%d, auto %v, remote %v) = %v, want %v", tc.port, tc.auto, tc.remote, got, tc.want)
+		}
+	}
+}
+
 func TestRewriteLAN(t *testing.T) {
 	for _, tc := range []struct{ in, want []string }{
 		{nil, []string{}},

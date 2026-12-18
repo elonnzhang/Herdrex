@@ -308,35 +308,60 @@ func ListenAutoPort(start int, auto bool, lanIPs []netip.Addr, ts bool) ([]net.L
 	if start < 1 || start > 65535 {
 		return nil, fmt.Errorf("--port %d: want 1 to 65535", start)
 	}
-	return ListenFrom(netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(start)), auto, lanIPs, ts)
-}
-
-// ListenFrom binds base with the addresses ListenSelected adds to it, all on
-// base's port; with auto, on the first port from it upward where they are
-// all free.
-func ListenFrom(base netip.AddrPort, auto bool, lanIPs []netip.Addr, ts bool) ([]net.Listener, error) {
-	start := int(base.Port())
-	if start < 1 {
-		return nil, fmt.Errorf("--port %d: want 1 to 65535", start)
-	}
 	last := start
 	if auto {
 		last = 65535
 	}
-	for port := start; port <= last; port++ {
-		addrs, err := ListenSelected(netip.AddrPortFrom(base.Addr(), uint16(port)), lanIPs, ts)
-		if err != nil {
+	ports := make([]uint16, 0, last-start+1)
+	for p := start; p <= last; p++ {
+		ports = append(ports, uint16(p))
+	}
+	return ListenPorts(netip.MustParseAddr("127.0.0.1"), ports, lanIPs, ts)
+}
+
+// ListenPorts binds ip with the addresses ListenSelected adds to it, all on
+// one port: the first of ports where they are all free. Only a port in use
+// moves it on to the next one.
+func ListenPorts(ip netip.Addr, ports []uint16, lanIPs []netip.Addr, ts bool) ([]net.Listener, error) {
+	var err error
+	for _, port := range ports {
+		if port == 0 {
+			return nil, fmt.Errorf("--port 0: want 1 to 65535")
+		}
+		var addrs []netip.AddrPort
+		if addrs, err = ListenSelected(netip.AddrPortFrom(ip, port), lanIPs, ts); err != nil {
 			return nil, err
 		}
-		listeners, _, err := ListenAll(addrs)
-		if err == nil {
+		var listeners []net.Listener
+		if listeners, _, err = ListenAll(addrs); err == nil {
 			return listeners, nil
 		}
-		if !auto || !errors.Is(err, syscall.EADDRINUSE) {
+		if !errors.Is(err, syscall.EADDRINUSE) {
 			return nil, err
 		}
 	}
-	return nil, fmt.Errorf("no available port on %s from %d through %d", base.Addr(), start, last)
+	if len(ports) == 1 {
+		return nil, err
+	}
+	return nil, fmt.Errorf("no free port on %s among %s: %w", ip, portList(ports), err)
+}
+
+// portList shows ports as runs, such as 7388, 7395-7400.
+func portList(ports []uint16) string {
+	var parts []string
+	for i := 0; i < len(ports); {
+		j := i
+		for j+1 < len(ports) && ports[j+1] == ports[j]+1 {
+			j++
+		}
+		if i == j {
+			parts = append(parts, strconv.Itoa(int(ports[i])))
+		} else {
+			parts = append(parts, fmt.Sprintf("%d-%d", ports[i], ports[j]))
+		}
+		i = j + 1
+	}
+	return strings.Join(parts, ", ")
 }
 
 // AllowList is the set of networks that may use the bridge (--allow), and for

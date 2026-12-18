@@ -127,6 +127,7 @@ func sshShortOptions(arg, valueOptions string) (needsNext bool, err error) {
 type remote struct {
 	ssh  string   // path of the ssh binary
 	base []string // ssh options, ending with the ControlPath ones of a private master
+	args []string // the ssh options the user gave
 	host string
 
 	releaseDir func() // nil with the user's own master
@@ -160,7 +161,7 @@ func openRemote(host string, sshArgs []string) (*remote, error) {
 		return nil, fmt.Errorf("find ssh: %w", err)
 	}
 	keepAlive := []string{"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"}
-	r := &remote{ssh: sshPath, host: host}
+	r := &remote{ssh: sshPath, args: sshArgs, host: host}
 	if userControlPath(sshPath, sshArgs, host) {
 		log.Printf("herdrex ssh: using the SSH master connection that your SSH config sets up for %s", host)
 		r.base = append(slices.Clone(sshArgs), keepAlive...)
@@ -216,6 +217,35 @@ func (r *remote) command(ctx context.Context, script string, args ...string) *ex
 		return exec.Command(r.ssh, argv...)
 	}
 	return exec.CommandContext(ctx, r.ssh, argv...)
+}
+
+// shellWord is s as one word of a POSIX command line, quoted only when it
+// needs to be.
+func shellWord(s string) string {
+	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@%+=:,./_-") == "" {
+		return s
+	}
+	return util.ShellQuote(s)
+}
+
+// shellWords joins words into a POSIX command line.
+func shellWords(words []string) string {
+	quoted := make([]string, len(words))
+	for i, w := range words {
+		quoted[i] = shellWord(w)
+	}
+	return strings.Join(quoted, " ")
+}
+
+// attachCommand is the command line that runs script on the host in a
+// terminal, for the user to type here: ssh -t with the options they gave
+// herdrex, and remoteDirs on PATH.
+func (r *remote) attachCommand(script string) string {
+	parts := []string{"ssh"}
+	for _, a := range r.args {
+		parts = append(parts, shellWord(a))
+	}
+	return strings.Join(append(parts, "-t", shellWord(r.host), util.ShellQuote(remotePath()+script)), " ")
 }
 
 // via is the command that runs a command line on the host, which is appended

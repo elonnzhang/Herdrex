@@ -244,4 +244,5 @@ SchemaSHA256   = "..."
   - tmux 经 `tmux.Target.Via` 把每条 tmux 命令跑在 SSH 上；先 `tmux.CheckVersion`，要求 3.2 及以上（顶层 `-N`、`attach-session -f`）。
   - hc 经 `hc.ExecDialer` 在远端跑 `hc connect`，默认目录用远端 home（`SetHome`）；`terminal.run` 因 cwd 不存在报 `spawn_failed` 时去掉 cwd 重试。
   - 三者都把 `Files` 设为 `remote.files()`，上传和下载落在远端；`Hostname` 设为远端 `uname -n`，pwd 的 `file://` URL 用它。
-- 没给 `--port`、`--listen` 时 `options.autoPort` 为真，`listen` 用 `util.ListenFrom` 从 7388 往上找空闲端口。
+- 默认端口来自 `hostInfo.port`（herdr 7388、hc 7389、tmux 7390），经 SSH 加 `sshPortOffset`（10000）。没给 `--port`、`--listen` 时 `options.autoPort` 为真，`candidatePorts` 在默认端口之后接上 7395–7400（经 SSH 为 17395–17400），`listen` 用 `util.ListenPorts` 取第一个空闲的。
+- 各后端的 `open` 填 `opened.where` 和 `opened.attach`：后端在哪里运行，以及用原生客户端连上去的命令（远端的经 `remote.attachCommand` 包成 `ssh -t`）。`serveHost` 启动时打印这两行。

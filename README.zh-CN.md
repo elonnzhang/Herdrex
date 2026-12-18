@@ -50,7 +50,7 @@ curl -fsSL https://raw.githubusercontent.com/elonnzhang/Herdrex/main/install.sh 
 ### 提供 `herdr-core`（`hc`）
 
 ```sh
-herdrex hc --add-host              # 单端口聚合本机及非临时远端 hc 机器（默认 127.0.0.1:7388，host 名 "hc"）
+herdrex hc --add-host              # 单端口聚合本机及非临时远端 hc 机器（默认 127.0.0.1:7389，host 名 "hc"）
 herdrex hc --ts --add-host=hc      # 叠加 Tailscale 地址（手机端扫一次码即可管理所有机器）
 herdrex hc --multi-host --add-host # 本机走主端口，每台非临时远端机器派生独立固定端口/Unix Socket 并注册独立 Host
 herdrex hc --connect               # 改由 `hc connect` 标准输入输出接入
@@ -89,7 +89,7 @@ herdrex --daemon                           # 在后台运行,直到 kill PID
 
 不加 `--start` 时,桥接使用 socket 上已经在运行的 Herdr。加 `--start` 时,在这个 socket 新起一个 Herdr server,config 和 state 放在 socket 旁边(`x.sock` 对应 `x.d`),退出时停掉;socket 上已有 server 在运行,或会和你自己的 Herdr 共用 config 时拒绝。`--new` 在 `/tmp/herdrex-XXXX/herdr.sock` 起一个,退出时连同它的文件一起删掉。
 
-没指定 `--port` 和 `--listen` 时,所有 herdrex 命令都从 7388 开始,端口被占用就逐个加 1;显式指定 `--port` 时按指定的来。
+没指定 `--port` 和 `--listen` 时,每个后端有自己的默认端口:Herdr 7388、hc 7389、tmux 7390,经 SSH 时是 17388、17389、17390。默认端口被占用时,从 7395 到 7400(经 SSH 时 17395 到 17400)取第一个空闲的;显式指定 `--port` 时按指定的来。启动时还会打印后端在哪里运行,以及用它自己的客户端直接连上去的命令,例如 `HERDR_SOCKET_PATH=… herdr`、`tmux -S … attach`,远端的则是 `ssh -t HOST …`。
 
 herdrex 在前台运行,直到 Ctrl+C。加 `--daemon` 改在后台运行,在自己的会话里,关掉终端也不退出:桥接开始服务后才返回,失败时打印原因;日志写到 `<用户缓存目录>/herdrex/herdrex-PORT.log`(`--log FILE` 指定别的文件)。用它打印的 pid `kill PID` 停止,效果与 Ctrl+C 相同。
 
@@ -188,7 +188,7 @@ herdrex rex uninstall
 
 | 动作 | 作用 |
 |---|---|
-| hix: Serve Herdr in Rex… | 为本机的 Herdr 或新起的 Herdr 启动桥接（`herdrex --daemon`，从 7388 起找第一个空闲端口），或为 `herdr-core` 启动桥接（`herdrex hc --daemon` 或 `--new`），或在后台启动经 SSH 的桥接（`herdrex ssh HOST`，日志写到 `~/Library/Logs/herdrex/`），随后提示打开 Rex.app 的 Add Remote Host 对话框 |
+| hix: Serve Herdr in Rex… | 为本机的 Herdr 或新起的 Herdr 启动桥接（`herdrex --daemon`，用后端的默认端口，被占用时取备用端口），或为 `herdr-core` 启动桥接（`herdrex hc --daemon` 或 `--new`），或在后台启动经 SSH 的桥接（`herdrex ssh HOST`，日志写到 `~/Library/Logs/herdrex/`），随后提示打开 Rex.app 的 Add Remote Host 对话框 |
 | hix: Running Bridges | 列出本机正在运行的桥接；选中一个后可打开对应的 Herdr 或 `hc` TUI、执行 `hc` 终端快捷操作（`hc ls` / `hc ls --all` / `hc rm` / `hc prune`）、添加为 host 或停止它 |
 | hix: Stop a Bridge… | 停止一个或全部桥接；由桥接启动的 Herdr 或 `hc` 会随之停止 |
 | hix: Open Herdr TUI in a Floating Pane | 在浮动 pane 里运行 Herdr 或 `hc` 的 TUI，连到某个桥接的 Herdr/`hc`（包括经 SSH 转发的 socket），没有桥接时连本机的 Herdr |

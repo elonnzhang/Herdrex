@@ -528,22 +528,43 @@ func ctx(t *testing.T) context.Context {
 	return c
 }
 
-func TestListenFromMovesUp(t *testing.T) {
-	busy, err := net.Listen("tcp", "127.0.0.1:0")
+func TestListenPorts(t *testing.T) {
+	var busy []net.Listener
+	var ports []uint16
+	for range 2 {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ln.Close()
+		busy = append(busy, ln)
+		ports = append(ports, uint16(ln.Addr().(*net.TCPAddr).Port))
+	}
+	loopback := netip.MustParseAddr("127.0.0.1")
+	if _, err := ListenPorts(loopback, ports[:1], nil, false); !errors.Is(err, syscall.EADDRINUSE) {
+		t.Errorf("one busy port: %v, want address in use", err)
+	}
+	if _, err := ListenPorts(loopback, ports, nil, false); !errors.Is(err, syscall.EADDRINUSE) || !strings.Contains(err.Error(), "no free port") {
+		t.Errorf("every port busy: %v, want no free port", err)
+	}
+	free, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer busy.Close()
-	base := netip.MustParseAddrPort(busy.Addr().String())
-	if _, err := ListenFrom(base, false, nil, false); !errors.Is(err, syscall.EADDRINUSE) {
-		t.Fatalf("ListenFrom without auto on a busy port: %v, want EADDRINUSE", err)
-	}
-	lns, err := ListenFrom(base, true, nil, false)
+	want := uint16(free.Addr().(*net.TCPAddr).Port)
+	free.Close()
+	lns, err := ListenPorts(loopback, append(ports, want), nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer lns[0].Close()
-	if got := netip.MustParseAddrPort(lns[0].Addr().String()).Port(); got <= base.Port() {
-		t.Fatalf("ListenFrom with auto took port %d, want one above %d", got, base.Port())
+	if got := uint16(lns[0].Addr().(*net.TCPAddr).Port); got != want {
+		t.Errorf("took port %d, want the first free one, %d", got, want)
+	}
+}
+
+func TestPortList(t *testing.T) {
+	if got := portList([]uint16{7388, 7395, 7396, 7397, 7400}); got != "7388, 7395-7397, 7400" {
+		t.Errorf("portList = %q", got)
 	}
 }

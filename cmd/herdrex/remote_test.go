@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/elonnzhang/herdrex/pkg/util"
+
 	rexcli "github.com/elonnzhang/herdrex/pkg/rex/client"
 )
 
@@ -137,5 +139,17 @@ func TestTmuxOverSSH(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("herdrex tmux ssh did not stop")
+	}
+}
+
+func TestAttachCommand(t *testing.T) {
+	r := &remote{args: []string{"-p", "2222", "-o", "ProxyJump=a b"}, host: "hx@box"}
+	got := r.attachCommand("exec tmux -u -S /tmp/x.sock attach")
+	want := "ssh -p 2222 -o 'ProxyJump=a b' -t hx@box " + util.ShellQuote(remotePath()+"exec tmux -u -S /tmp/x.sock attach")
+	if got != want {
+		t.Errorf("attachCommand =\n%s\nwant\n%s", got, want)
+	}
+	if w := shellWord("/tmp/it's"); w != `'/tmp/it'\''s'` {
+		t.Errorf("shellWord = %s", w)
 	}
 }

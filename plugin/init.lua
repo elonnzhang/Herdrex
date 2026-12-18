@@ -16,8 +16,6 @@ local M = {}
 
 local SHELL = "com.superlogical.terminal.shell"
 local CATEGORY = "herdrex"
--- The first port herdrex serves on, and how many to try after it.
-local FIRST_PORT, PORTS = 7388, 12
 -- How long a bridge started over SSH may take to show up in herdrex ls,
 -- staying under Rex's 30s action timeout so h:kill() can run on timeout.
 local SSH_WAIT = 20
@@ -286,27 +284,21 @@ function M.setup(opts)
     return { pid = b.pid, url = url_of(b) }
   end
 
-  -- start_daemon runs herdrex [subcmd] --daemon with args on the first free port.
+  -- start_daemon runs herdrex [subcmd] --daemon with args. herdrex picks the
+  -- port: the backend's own, or the first free one of its fallbacks.
   local function start_daemon(subcmd, args)
-    local last
-    for port = FIRST_PORT, FIRST_PORT + PORTS - 1 do
-      local argv = {}
-      if subcmd ~= nil then argv[#argv + 1] = subcmd end
-      argv[#argv + 1] = "--daemon"
-      argv[#argv + 1] = "--port"
-      argv[#argv + 1] = tostring(port)
-      for _, a in ipairs(args) do argv[#argv + 1] = a end
-      local r = herdrex(argv, 15)
-      if r.ok then
-        for _, b in ipairs(bridges()) do
-          if b.urls and b.urls[1] == "http://127.0.0.1:" .. port then return b end
-        end
-        fail("herdrex started on port " .. port .. " but herdrex ls does not list it")
-      end
-      last = trim(r.stderr .. "\n" .. r.stdout)
-      if not last:find("address already in use", 1, true) then break end
+    local argv = {}
+    if subcmd ~= nil then argv[#argv + 1] = subcmd end
+    argv[#argv + 1] = "--daemon"
+    for _, a in ipairs(args) do argv[#argv + 1] = a end
+    local r = herdrex(argv, 15)
+    local out = trim(r.stderr .. "\n" .. r.stdout)
+    if not r.ok then fail("herdrex did not start:\n" .. tail(out, 6)) end
+    local pid = tonumber(out:match("in the background as pid (%d+)"))
+    for _, b in ipairs(bridges()) do
+      if b.pid == pid then return b end
     end
-    fail("herdrex did not start:\n" .. tail(last, 6))
+    fail("herdrex started as pid " .. tostring(pid) .. " but herdrex ls does not list it")
   end
 
   -- start_ssh runs herdrex ssh HOST in the background, logging to a file,

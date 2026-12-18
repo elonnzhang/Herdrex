@@ -56,7 +56,7 @@ rex config reload
   - `hc`：服务本机默认的 `herdr-core`（`hc`）守护进程及其连接的远端机器（`herdrex hc --daemon`）；若该 `hc` socket 已有桥接则直接复用。
   - `hc-new`：在 `/tmp` 下启动一个临时隔离的 `hc` 守护进程（`herdrex hc --daemon --new`）。
   - `ssh`：以分离后台进程运行 `herdrex ssh HOST`，最多等待 20 秒直到桥接注册完成；同一 `HOST` 已有桥接时直接复用。
-- **端口自动选择**：本机 daemon 桥接会自动从 `7388` 到 `7399` 挑选第一个空闲的回环端口。
+- **端口自动选择**：本机 daemon 桥接用后端的默认端口（Herdr 7388、hc 7389、tmux 7390），被占用时从 `7395` 到 `7400` 取第一个空闲的回环端口。
 - **添加 Host 引导**：从命令面板或快捷键触发启动成功后，会弹窗询问是否打开 Rex.app 的 Add Remote Host 对话框（`client.host.add`）并展示桥接地址。
 - **CLI 用法**：
   ```sh

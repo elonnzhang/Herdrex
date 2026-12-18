@@ -111,7 +111,7 @@ herdrex --daemon    # 在后台运行,见第 8 节
 
 它连本机正在运行的 Herdr,在 `127.0.0.1:7388` 提供。启动时打印监听地址,以及在 Rex.app 里添加 host 要填的名字和地址;接下来见第 7 节。
 
-`--port` 换端口,默认 7388。`--listen IP:PORT` 一次给出地址和端口,不能再和 `--ip`、`--port` 一起用。一个 herdrex 只提供一个 Herdr;要同时提供几个,每个各起一个 herdrex,用不同的端口。
+`--port` 换端口,默认 7388(hc 7389、tmux 7390),被占用时从 7395 到 7400 取第一个空闲的。`--listen IP:PORT` 一次给出地址和端口,不能再和 `--ip`、`--port` 一起用。一个 herdrex 只提供一个 Herdr;要同时提供几个,每个各起一个 herdrex,用不同的端口。
 
 默认只有本机能连。加 `--ts`、`--lan` 或 `--listen unix:///PATH` 后,其他设备也能用这台机器上的 Herdr,见第 6 节;从那些设备看,这就是用法三。
 
@@ -159,7 +159,7 @@ herdrex ssh --add-host=box HOST   # 同时加成 Rex host "box"
 
 要注意的:
 
-- 本地端口从 7388 开始,被占用就逐个加 1;给了 `--port` 就只用那个端口。
+- 本地端口默认 17388(hc 17389、tmux 17390),被占用时从 17395 到 17400 取第一个空闲的;给了 `--port` 就只用那个端口。
 - 只在 HTTP 上提供:不接受 `--ip`、`--listen`,总在 `127.0.0.1` 上,`--ts`、`--lan` 另加地址,把远端的 Herdr 再给其他设备用(第 6 节)。`--lan`、`--ts`、`--allow`、`--allow-for` 写在目标前后都可以。
 - 远端的 `herdr` 要在 PATH 上,或者在 `~/.local/bin`、`~/.cargo/bin`、`~/bin`、`/opt/homebrew/bin`、`/usr/local/bin` 里。在别处时,在远端的 `~/.zshenv`(或非交互 shell 会读的其他文件)里把它加进 PATH:非交互 SSH 不读 `.zshrc`。
 - `--herdr-socket` 写远端的绝对路径,不能含 `:`。
@@ -194,7 +194,7 @@ SSH 到 Unix socket 不开 TCP 端口,鉴权交给 SSH 登录,能用 SSH 时优�
 如果你使用独立的 `herdr-core`（`hc`）守护进程管理本机与远端机器的终端，可以直接用 `herdrex hc` 将其作为 Rex host 提供出去，无需在远端机器上单独部署 herdrex。
 
 ```sh
-herdrex hc test                    # 启动临时隔离的 hc，在 7388 以 "hc-in-Rex" 提供，Ctrl+C 全部撤销
+herdrex hc test                    # 启动临时隔离的 hc，在 7389 以 "hc-in-Rex" 提供，Ctrl+C 全部撤销
 herdrex hc --add-host              # 聚合本机与非临时远端 hc 机器（默认 host 名 "hc"）
 herdrex hc --multi-host --add-host # 本机走主端口，每台非临时远端机器派生独立固定端口或同目录 Unix socket
 herdrex hc --connect               # 通过 `hc connect` 子进程接入（可自动唤醒未启动的 core）

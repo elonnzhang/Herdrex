@@ -50,9 +50,9 @@ Every command has the same shape: `herdrex BACKEND [ssh [SSH_OPTIONS] HOST] [OPT
 ### Serve `herdr-core` (`hc`)
 
 ```sh
-herdrex hc --add-host              # serve local + remote hc machines on 127.0.0.1:7388 (Rex host "hc")
+herdrex hc --add-host              # serve local + remote hc machines on 127.0.0.1:7389 (Rex host "hc")
 herdrex hc --ts --add-host=hc      # also serve over Tailscale (one QR code reaches all machines)
-herdrex hc --multi-host --add-host # serve local on 7388 and each non-temporary remote machine on its own persisted port
+herdrex hc --multi-host --add-host # serve local on 7389 and each non-temporary remote machine on its own persisted port
 herdrex hc --connect               # connect via `hc connect` stdin/stdout
 herdrex hc --hc-session dev --daemon # named hc session (defaults to $HC_SESSION, then "default")
 herdrex hc --hc-socket /tmp/hc.sock --daemon # explicit Unix socket in the background
@@ -89,7 +89,7 @@ herdrex --daemon                           # in the background, until kill PID
 
 Without `--start` the bridge serves the Herdr already running at the socket. With `--start` it starts a new Herdr server there, with its config and state beside the socket (`x.sock`: `x.d`), and stops it on exit; it refuses a socket where a server is running, or one that would share your own Herdr's config. `--new` does the same at a socket of its own, `/tmp/herdrex-XXXX/herdr.sock`, and removes the server's files on exit too.
 
-Without `--port` or `--listen`, every herdrex command serves from 7388 and moves to the next free port; an explicit `--port` is used as given.
+Without `--port` or `--listen`, each backend has a port of its own: Herdr 7388, hc 7389, tmux 7390, and over SSH 17388, 17389 and 17390. When that port is taken, herdrex takes the first free one from 7395 through 7400 (17395 through 17400 over SSH). An explicit `--port` is used as given. On start, herdrex also logs where the backend runs and the command that opens it in its own client, such as `HERDR_SOCKET_PATH=… herdr`, `tmux -S … attach`, or `ssh -t HOST …` for a remote one.
 
 herdrex runs in the foreground until Ctrl+C. `--daemon` runs it in the background instead, in a session of its own so that it outlives the terminal: it returns once the bridge serves, or prints why it failed, and logs to `<user cache dir>/herdrex/herdrex-PORT.log` (`--log FILE` picks another). `kill PID`, with the pid it prints, stops it as Ctrl+C would.
 
@@ -185,7 +185,7 @@ herdrex rex uninstall
 
 | Action | What it does |
 |---|---|
-| hix: Serve Herdr in Rex… | Starts a bridge for this host's Herdr or a new one (`herdrex --daemon`, on the first free port from 7388), for `herdr-core` (`herdrex hc --daemon` or `--new`), or for a Herdr over SSH (`herdrex ssh HOST` in the background, logging to `~/Library/Logs/herdrex/`), then offers Rex.app's Add Remote Host dialog with the address |
+| hix: Serve Herdr in Rex… | Starts a bridge for this host's Herdr or a new one (`herdrex --daemon`, on the backend's default port or a free fallback), for `herdr-core` (`herdrex hc --daemon` or `--new`), or for a Herdr over SSH (`herdrex ssh HOST` in the background, logging to `~/Library/Logs/herdrex/`), then offers Rex.app's Add Remote Host dialog with the address |
 | hix: Running Bridges | Lists the bridges on this Mac; for one, opens its Herdr or `hc` TUI, runs `hc` terminal actions (`hc ls`, `hc ls --all`, `hc rm`, `hc prune`), adds it as a host, or stops it |
 | hix: Stop a Bridge… | Stops one or all of them; a Herdr or `hc` a bridge started goes with it |
 | hix: Open Herdr TUI in a Floating Pane | Runs Herdr's or `hc`'s TUI in a floating pane, attached to a bridge's Herdr/`hc` (also one over SSH, through the forwarded socket), or to this Mac's Herdr when no bridge runs |

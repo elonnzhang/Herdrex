@@ -82,42 +82,43 @@ func remoteStatus(ctx context.Context, sshPath string, base []string, host, sock
 
 // openRemoteHerdr reaches the Herdr on r: it starts one for --start and
 // --new, finds the remote API socket, and serves it and its paired terminal
-// socket at a local socket, which it returns, with the tunnel.
-func openRemoteHerdr(ctx context.Context, r *remote, o *options, undo *undoStack) (string, *util.Tunnel, error) {
+// socket at a local socket. It returns that socket, the remote API socket and
+// the tunnel.
+func openRemoteHerdr(ctx context.Context, r *remote, o *options, undo *undoStack) (string, string, *util.Tunnel, error) {
 	sshPath, base, host := r.ssh, r.base, r.host
 	socket := o.sock // asked about by every command run on the remote host
 	if o.start || o.temp {
 		if o.temp {
 			var err error
 			if socket, err = newTempSocket(); err != nil {
-				return "", nil, err
+				return "", "", nil, err
 			}
 		}
 		srv, err := startRemoteHerdr(ctx, sshPath, base, host, socket)
 		if err != nil {
-			return "", nil, err
+			return "", "", nil, err
 		}
 		undo.add(func(context.Context) error { srv.stop(); return nil })
 	}
 	status, err := remoteStatus(ctx, sshPath, base, host, socket, os.Stderr)
 	if err != nil {
-		return "", nil, err
+		return "", "", nil, err
 	}
 	remoteSocket := status.Server.Socket
 	if !status.Server.Running || remoteSocket == "" || !filepath.IsAbs(remoteSocket) {
-		return "", nil, fmt.Errorf("Herdr is not running on %s or did not report an absolute socket path", host)
+		return "", "", nil, fmt.Errorf("Herdr is not running on %s or did not report an absolute socket path", host)
 	}
 	remoteClientSocket := herdr.ClientSocket(remoteSocket)
 	if strings.Contains(remoteSocket, ":") || strings.Contains(remoteClientSocket, ":") {
-		return "", nil, fmt.Errorf("remote socket paths containing ':' cannot be forwarded by OpenSSH")
+		return "", "", nil, fmt.Errorf("remote socket paths containing ':' cannot be forwarded by OpenSSH")
 	}
 
 	socketDir, releaseSocketDir, err := util.LockDir("herdrex-", host+"\x00"+remoteSocket, "herdr.sock", "herdr-client.sock")
 	if errors.Is(err, util.ErrLocked) {
-		return "", nil, fmt.Errorf("an SSH bridge for %s is already running", host)
+		return "", "", nil, fmt.Errorf("an SSH bridge for %s is already running", host)
 	}
 	if err != nil {
-		return "", nil, fmt.Errorf("local SSH socket directory: %w", err)
+		return "", "", nil, fmt.Errorf("local SSH socket directory: %w", err)
 	}
 	localSocket := filepath.Join(socketDir, "herdr.sock")
 	localClientSocket := herdr.ClientSocket(localSocket)
@@ -129,11 +130,11 @@ func openRemoteHerdr(ctx context.Context, r *remote, o *options, undo *undoStack
 	})
 	tr, err := reachHerdr(ctx, sshPath, base, host, status, socket, localSocket)
 	if err != nil {
-		return "", nil, err
+		return "", "", nil, err
 	}
 	undo.add(func(context.Context) error { tr.Stop(); return nil })
 	log.Printf("herdrex ssh: %s reached through SSH (%s)", host, tr.Mode())
-	return localSocket, tr, nil
+	return localSocket, remoteSocket, tr, nil
 }
 
 // reachHerdr serves the remote Herdr's two sockets at localSocket and its

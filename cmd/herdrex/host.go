@@ -58,6 +58,7 @@ type hostInfo struct {
 	name        string // the first argument
 	title       string // the server it serves, for help, such as "a Herdr server"
 	defaultHost string // the Rex host that a bare --add-host adds
+	port        int    // the port it serves on by default; over SSH, plus sshPortOffset
 	backend     registry.Backend
 	long        string
 	example     string
@@ -72,6 +73,8 @@ type opened struct {
 	setListeners func([]backend.Listener)  // what server.status reports
 	watch        func(ctx context.Context) // follows the server while serving; returns at once
 	label        string                    // the server, for the log and herdrex ls
+	where        string                    // where the server runs, for the log
+	attach       string                    // the command line that opens the server in its own client, here
 	// lost is closed when the way to the server has gone, such as an SSH
 	// tunnel; lostErr then says why. nil when that cannot happen.
 	lost    <-chan struct{}
@@ -133,7 +136,7 @@ func hostCommand(name, use string) *cobra.Command {
 	}
 	f := cmd.Flags()
 	h.addFlags(f, false)
-	netFlags(f, o, in.defaultHost, "")
+	netFlags(f, o, in.defaultHost, "", in.port)
 	f.BoolVar(&o.daemon, "daemon", false, "run in the background, in a session of its own, until killed; kill PID stops it\nas Ctrl+C would")
 	f.StringVar(&o.logFile, "log", "", "log file of --daemon (default <user cache dir>/herdrex/herdrex-PORT.log)")
 	cmd.AddCommand(hostSSHCommand(name), hostTestCommand(name))
@@ -166,7 +169,7 @@ func hostTestCommand(name string) *cobra.Command {
 	}
 	f := cmd.Flags()
 	h.testFlags(f)
-	netFlags(f, o, in.defaultHost, testHost)
+	netFlags(f, o, in.defaultHost, testHost, in.port)
 	return cmd
 }
 
@@ -203,18 +206,49 @@ func hostSSHCommand(name string) *cobra.Command {
 // sshFlags adds the flags of herdrex NAME ssh.
 func sshFlags(f *pflag.FlagSet, h host) {
 	h.addFlags(f, true)
-	netFlags(f, h.opts(), h.info().defaultHost, "")
-	f.Lookup("port").Usage = "local Rex port; if omitted, use the first available port from 7388 upward"
+	in := h.info()
+	netFlags(f, h.opts(), in.defaultHost, "", in.port+sshPortOffset)
+	f.Lookup("port").Usage = fmt.Sprintf("local Rex port; if omitted, %d, or the first free one from %d through %d", in.port+sshPortOffset, fallbackFirst+sshPortOffset, fallbackLast+sshPortOffset)
 	for _, name := range []string{"ip", "listen"} {
 		f.Lookup(name).Hidden = true // herdrex ssh serves on 127.0.0.1 and what --ts and --lan add
 	}
 }
 
+// Each backend serves on a port of its own by default (hostInfo.port), and
+// over SSH on that plus sshPortOffset, so that a local and a remote bridge of
+// every backend can run at once. When that port is taken, herdrex tries
+// fallbackFirst through fallbackLast, plus sshPortOffset over SSH.
+const (
+	sshPortOffset = 10000
+	fallbackFirst = 7395
+	fallbackLast  = 7400
+)
+
+// candidatePorts are the ports listen tries, in order: --port alone, or
+// without it the default and then the fallbacks.
+func candidatePorts(o *options, remote bool) []uint16 {
+	ports := []uint16{uint16(o.port)}
+	if !o.autoPort {
+		return ports
+	}
+	offset := 0
+	if remote {
+		offset = sshPortOffset
+	}
+	for p := fallbackFirst + offset; p <= fallbackLast+offset; p++ {
+		if p != o.port {
+			ports = append(ports, uint16(p))
+		}
+	}
+	return ports
+}
+
 // netFlags adds the flags of how herdrex serves Rex, which every backend
-// shares. testHost, when not empty, is the host that herdrex NAME test adds.
-func netFlags(f *pflag.FlagSet, o *options, defaultHost, testHost string) {
+// shares. testHost, when not empty, is the host that herdrex NAME test adds;
+// port is the default --port.
+func netFlags(f *pflag.FlagSet, o *options, defaultHost, testHost string, port int) {
 	f.StringVar(&o.ip, "ip", "127.0.0.1", "address to serve Rex on: a loopback address, a Tailscale address, or a LAN\naddress with --lan")
-	f.IntVar(&o.port, "port", 7388, "port to serve Rex on, for every address")
+	f.IntVar(&o.port, "port", port, fmt.Sprintf("port to serve Rex on, for every address; if omitted, %d, or the first free one from %d through %d", port, fallbackFirst, fallbackLast))
 	f.StringVar(&o.listen, "listen", "", "ip:port to serve Rex on, instead of --ip and --port; or unix:///PATH to serve on that Unix socket\nalone (mode 0600), which another machine reaches as ssh://USER@HOST/PATH")
 	f.BoolVar(&o.ts, "ts", false, "also serve on this machine's Tailscale address, on --port")
 	f.StringArrayVar(&o.lan, "lan", nil, "also serve on LAN addresses; bare --lan uses en0, values select by prefix (192, 172, 10), ipv6, IP or CIDR; repeat to add addresses")
@@ -316,6 +350,12 @@ func serveHost(parent context.Context, h host, t *sshTarget) (err error) {
 	for _, u := range urls {
 		log.Printf("%s listening on %s (%s: %s)", prefix, u, in.name, op.label)
 	}
+	if op.where != "" {
+		log.Printf("%s: the backend is %s", prefix, op.where)
+	}
+	if op.attach != "" {
+		log.Printf("%s: to use it natively, run: %s", prefix, op.attach)
+	}
 	logAdmission(prefix, addrs, allowed)
 	if until := allowed.Until(); !until.IsZero() {
 		timer := time.AfterFunc(time.Until(until), func() {
@@ -363,8 +403,8 @@ func serveHost(parent context.Context, h host, t *sshTarget) (err error) {
 
 // listen binds what o serves on: with t, 127.0.0.1 and the --ts and --lan
 // addresses; else --listen's Unix socket, or --ip with the --ts and --lan
-// addresses. Without --port it takes the first port from 7388 upward where
-// they are all free; with --port, that port. A subcommand may have bound them
+// addresses. Without --port it takes the first of candidatePorts where they
+// are all free; with --port, that port. A subcommand may have bound them
 // already, in o.listeners.
 func listen(o *options, t *sshTarget) (listeners []net.Listener, urls []string, addrs []netip.AddrPort, err error) {
 	switch {
@@ -377,7 +417,7 @@ func listen(o *options, t *sshTarget) (listeners []net.Listener, urls []string, 
 				return nil, nil, nil, err
 			}
 		}
-		if listeners, err = util.ListenAutoPort(o.port, o.autoPort, lanIPs, o.ts); err != nil {
+		if listeners, err = util.ListenPorts(netip.MustParseAddr("127.0.0.1"), candidatePorts(o, true), lanIPs, o.ts); err != nil {
 			return nil, nil, nil, err
 		}
 	case o.socket != "":
@@ -387,7 +427,7 @@ func listen(o *options, t *sshTarget) (listeners []net.Listener, urls []string, 
 		}
 		return []net.Listener{ln}, []string{unixURL(o.socket)}, nil, nil
 	case o.autoPort:
-		if listeners, err = util.ListenFrom(o.addr, true, o.lanIPs, o.ts); err != nil {
+		if listeners, err = util.ListenPorts(o.addr.Addr(), candidatePorts(o, false), o.lanIPs, o.ts); err != nil {
 			return nil, nil, nil, err
 		}
 	default:

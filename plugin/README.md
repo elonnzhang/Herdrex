@@ -56,7 +56,7 @@ The plugin registers eight custom actions under the `herdrex` command palette ca
   - `hc`: Serves this host's default `herdr-core` (`hc`) daemon and its connected remote machines (`herdrex hc --daemon`). Reuses an already-running bridge for that `hc` socket.
   - `hc-new`: Starts an isolated temporary `hc` daemon under `/tmp` (`herdrex hc --daemon --new`).
   - `ssh`: Starts `herdrex ssh HOST` detached in the background, waits up to 20 seconds for it to register, and reuses an existing bridge for the same `HOST`.
-- **Port selection**: Local daemons automatically pick the first free loopback port from `7388` through `7399`.
+- **Port selection**: Local daemons use the backend's default port (Herdr 7388, hc 7389, tmux 7390), or the first free one from `7395` through `7400`.
 - **Add host prompt**: When triggered from the command palette or a key binding, offers to open Rex.app's Add Remote Host dialog (`client.host.add`) with the bridge's URL.
 - **CLI usage**:
   ```sh

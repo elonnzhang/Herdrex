@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"path"
 	"strings"
 	"time"
@@ -32,6 +31,7 @@ func (h *herdrOptions) info() hostInfo {
 		name:        "herdr",
 		title:       "a Herdr server",
 		defaultHost: defaultHost,
+		port:        7388,
 		backend:     registry.BackendHerdr,
 		long:        long,
 		example:     example,
@@ -75,11 +75,13 @@ func (h *herdrOptions) open(ctx context.Context, r *remote, undo *undoStack) (*o
 	op := &opened{}
 	files := o.files
 	if r != nil {
-		sock, tr, err := openRemoteHerdr(ctx, r, o, undo)
+		sock, remoteSock, tr, err := openRemoteHerdr(ctx, r, o, undo)
 		if err != nil {
 			return nil, err
 		}
 		o.sock, files = sock, r.files()
+		op.where = fmt.Sprintf("the Herdr server at %s on %s, forwarded to %s", remoteSock, r.host, sock)
+		op.attach = r.attachCommand("HERDR_SOCKET_PATH=" + shellWord(remoteSock) + " exec herdr")
 		op.lost = tr.Done()
 		op.lostErr = func() error {
 			return fmt.Errorf("SSH connection to %s ended: %v", r.host, cmp.Or(tr.Err(), errors.New("ssh exited")))
@@ -112,8 +114,9 @@ func (h *herdrOptions) open(ctx context.Context, r *remote, undo *undoStack) (*o
 	if err := b.Refresh(ctx); err != nil {
 		return nil, fmt.Errorf("cannot reach Herdr at %s: %w", o.sock, err)
 	}
-	if o.cleanup && r == nil {
-		log.Printf("try `HERDR_SOCKET_PATH=%s herdr` in another terminal to watch the same Herdr in its own TUI", o.sock)
+	if r == nil {
+		op.where = "the Herdr server at " + o.sock
+		op.attach = "HERDR_SOCKET_PATH=" + shellWord(o.sock) + " herdr"
 	}
 	op.handler = b.Handler()
 	op.setListeners = func(l []backend.Listener) { b.Listeners = l }

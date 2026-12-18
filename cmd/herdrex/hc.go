@@ -74,6 +74,7 @@ func (o *hcOptions) info() hostInfo {
 		name:        "hc",
 		title:       "herdr-core (hc)",
 		defaultHost: defaultHCHost,
+		port:        7389,
 		backend:     registry.BackendHC,
 		long:        hcLong,
 		example:     hcExample,
@@ -208,36 +209,65 @@ func (s *tempHCServer) stop() {
 // runHC serves o's herdr-core on this machine.
 func runHC(ctx context.Context, o hcOptions) error { return serveHost(ctx, &o, nil) }
 
+// hcWhere describes a herdr-core server, at socket or else in session (the
+// default one when both are empty), and gives the hc command line that picks
+// one of its terminals and attaches to it. stateDir is an isolated server's
+// state directory, which hc needs too.
+func hcWhere(socket, session, stateDir string) (where, attach string) {
+	var env []string
+	switch {
+	case socket != "":
+		where = "herdr-core at " + socket
+		env = append(env, "HC_SOCKET="+shellWord(socket))
+	case session != "":
+		where = "herdr-core session " + session
+		env = append(env, "HC_SESSION="+shellWord(session))
+	default:
+		where = "herdr-core's default session"
+	}
+	if stateDir != "" {
+		env = append(env, "XDG_STATE_HOME="+shellWord(stateDir))
+	}
+	return where, strings.Join(append(env, "hc"), " ")
+}
+
 // hcConnectScript runs hc connect on a remote host: $1 is the session, $2
 // the socket, each used when not empty.
 const hcConnectScript = `if [ -n "$2" ]; then HC_SOCKET=$2; export HC_SOCKET; fi; exec hc connect ${1:+--session "$1"}`
 
 func (o *hcOptions) open(ctx context.Context, r *remote, undo *undoStack) (*opened, error) {
+	stateDir := ""
 	if o.temp {
 		srv, err := startTempHC(ctx)
 		if err != nil {
 			return nil, err
 		}
 		undo.add(func(context.Context) error { srv.stop(); return nil })
-		o.hcSocket = srv.sock
-		log.Printf("started isolated herdr-core at %s; try `HC_SOCKET=%s XDG_STATE_HOME=%s hc ls` in another terminal", srv.sock, srv.sock, srv.stateDir)
+		o.hcSocket, stateDir = srv.sock, srv.stateDir
+		log.Printf("started isolated herdr-core at %s", srv.sock)
 	}
 
 	var dialer hc.Dialer
 	targetLabel := o.hcSocket
+	var where, attach string
 	switch {
 	case r != nil:
 		session, socket := o.hcSession, o.hcSocket
 		dialer = hc.ExecDialer(func() *exec.Cmd { return r.command(nil, hcConnectScript, session, socket) })
 		targetLabel = r.host + ":" + cmp.Or(socket, "connect:"+cmp.Or(session, "default"))
+		where, attach = hcWhere(socket, session, "")
+		where += " on " + r.host
+		attach = r.attachCommand(attach)
 	case o.connect:
 		dialer = hc.CommandDialer("hc", o.hcSession)
 		targetLabel = "connect:" + cmp.Or(o.hcSession, os.Getenv("HC_SESSION"), "default")
+		where, attach = hcWhere("", o.hcSession, "")
 	default:
 		if targetLabel == "" {
 			targetLabel = hc.SocketPath(o.hcSession)
 		}
 		dialer = hc.UnixDialer(targetLabel)
+		where, attach = hcWhere(targetLabel, "", stateDir)
 	}
 
 	client := hc.NewClient(dialer)
@@ -274,7 +304,9 @@ func (o *hcOptions) open(ctx context.Context, r *remote, undo *undoStack) (*open
 			go b.Watch(ctx)
 			go b.Poll(ctx, 5*time.Second)
 		},
-		label: targetLabel,
+		label:  targetLabel,
+		where:  where,
+		attach: attach,
 	}
 	if o.multiHost {
 		op.extra = func(ctx context.Context, addrs []netip.AddrPort, allowed util.AllowList) ([]string, func()) {
