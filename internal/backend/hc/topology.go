@@ -402,6 +402,9 @@ func windowDisplayLabel(blocks []ResolvedBlock, primary hcctl.Terminal) string {
 	if primary.Name != "" {
 		return primary.Name
 	}
+	if primary.Title != "" {
+		return primary.Title
+	}
 	if cmd := foregroundOrCmd(primary); cmd != "" {
 		return cmd
 	}

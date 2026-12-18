@@ -308,6 +308,9 @@ func (b *Backend) createdEvents(cur *World, addr string) []sessionEvent {
 		if t.Foreground.CWD != "" {
 			m["cwd"] = t.Foreground.CWD
 		}
+		if argv0 := t.Foreground.Argv0(); argv0 != "" {
+			m["argv0"] = argv0
+		}
 		fg = m
 	}
 
@@ -470,6 +473,9 @@ func (b *Backend) emitProcessChanged(sid, block string, t hcctl.Terminal) {
 		if t.Foreground.CWD != "" {
 			m["cwd"] = t.Foreground.CWD
 		}
+		if argv0 := t.Foreground.Argv0(); argv0 != "" {
+			m["argv0"] = argv0
+		}
 		fg = m
 	}
 	b.mu.Lock()
@@ -589,7 +595,7 @@ func sameForeground(a, b *hcctl.Foreground) bool {
 	if a == nil || b == nil {
 		return false
 	}
-	return a.PID == b.PID && a.Name == b.Name && a.CWD == b.CWD
+	return a.PID == b.PID && a.Name == b.Name && a.CWD == b.CWD && a.Argv0() == b.Argv0()
 }
 
 func sessionContext(w *World, addr string) string {
