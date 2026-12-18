@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/elonnzhang/herdrex/internal/backend"
 	tmuxctl "github.com/elonnzhang/herdrex/pkg/tmux"
 )
 
@@ -38,8 +39,8 @@ type ResolvedWindow struct {
 	Primary    string // the active tiled pane
 	Blocks     []ResolvedBlock
 	Layout     *tmuxctl.LayoutCell
-	Floats     []Float // back to front
-	Zoomed     bool    // tmux has the window zoomed
+	Floats     []backend.Float // back to front
+	Zoomed     bool            // tmux has the window zoomed
 	Tmux       tmuxctl.Window
 }
 
@@ -317,7 +318,7 @@ func Resolve(snap tmuxctl.Snapshot) *World {
 					bounds = [4]float64{0.15, 0.15, 0.7, 0.7}
 				}
 				layer := cmp.Or(f.pane.FloatLayer, "layer:"+f.pane.ID)
-				rw.Floats = append(rw.Floats, Float{LayerID: layer, PaneID: f.pane.ID, Bounds: bounds, Minimized: f.pane.FloatMinimized})
+				rw.Floats = append(rw.Floats, backend.Float{LayerID: layer, PaneID: f.pane.ID, Bounds: bounds, Minimized: f.pane.FloatMinimized})
 				rw.Blocks = append(rw.Blocks, ResolvedBlock{Pane: f.pane, Addr: f.pane.ID, Label: blockLabel(f.pane), Float: true, TmuxWindow: f.win.ID})
 			}
 			if _, dup := w.ByWin[key]; dup {
@@ -352,11 +353,11 @@ func (rw *ResolvedWindow) tiledBlocks() []ResolvedBlock {
 	return out
 }
 
-func (rw *ResolvedWindow) floatOf(addr string) (Float, bool) {
+func (rw *ResolvedWindow) floatOf(addr string) (backend.Float, bool) {
 	for _, f := range rw.Floats {
 		if f.PaneID == addr {
 			return f, true
 		}
 	}
-	return Float{}, false
+	return backend.Float{}, false
 }

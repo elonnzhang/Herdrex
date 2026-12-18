@@ -715,7 +715,7 @@ func hNewSplit(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, err
 	if p.str("direction") == "horizontal" {
 		herdrDir = "right"
 	}
-	firstPane, _ := b.IDs.Herdr(blocks[0])
+	firstPane, _ := b.IDs.Native(blocks[0])
 	beforeP, afterP := anchor.ID, firstPane
 	if p.str("side") == "before" {
 		beforeP, afterP = firstPane, anchor.ID

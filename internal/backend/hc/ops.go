@@ -16,7 +16,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/elonnzhang/herdrex/internal/backend"
-	"github.com/elonnzhang/herdrex/internal/model"
 	hcctl "github.com/elonnzhang/herdrex/pkg/hc"
 	"github.com/elonnzhang/herdrex/pkg/rex"
 	"github.com/elonnzhang/herdrex/pkg/rex/server"
@@ -1708,7 +1707,7 @@ func (b *Backend) SessionMoveBlock(ctx context.Context, _ *server.Client, p *bac
 			}
 			removedSplitID = parentSplitID(b.IDs, ws.Tree, srcWK+"/", srcFloating, blkAddr)
 		}
-		ws.Floats = slices.DeleteFunc(ws.Floats, func(f model.Float) bool { return f.PaneID == blkAddr })
+		ws.Floats = slices.DeleteFunc(ws.Floats, func(f backend.Float) bool { return f.PaneID == blkAddr })
 		if ws.ZoomedAddr == blkAddr {
 			ws.ZoomedAddr = ""
 		}
@@ -1781,7 +1780,7 @@ func (b *Backend) SessionMoveBlock(ctx context.Context, _ *server.Client, p *bac
 	srcWS = b.ensureWindowStateLocked(srcWK)
 	dstWS = b.ensureWindowStateLocked(dstWK)
 	srcWS.afterCloseLocked(w.ByWin[srcWK], blkAddr)
-	dstWS.Floats = slices.DeleteFunc(dstWS.Floats, func(f model.Float) bool { return f.PaneID == blkAddr })
+	dstWS.Floats = slices.DeleteFunc(dstWS.Floats, func(f backend.Float) bool { return f.PaneID == blkAddr })
 	if !dstWS.isFloating(anchorAddr) {
 		if nextTree, ok := insertSplit(dstWS.Tree, anchorAddr, blkAddr, dir, side, ratio); ok {
 			dstWS.Tree = nextTree
@@ -1841,7 +1840,7 @@ func (b *Backend) SessionFloatBlock(ctx context.Context, _ *server.Client, p *ba
 		ws.ZoomedAddr = ""
 	}
 	ws.FloatZoomAddr = ""
-	ws.Floats = append(ws.Floats, model.Float{LayerID: lid, PaneID: blk.Addr, Bounds: bounds})
+	ws.Floats = append(ws.Floats, backend.Float{LayerID: lid, PaneID: blk.Addr, Bounds: bounds})
 	ws.Focused = blk.Addr
 	b.mu.Unlock()
 	b.scheduleDocSave()
@@ -1891,7 +1890,7 @@ func (b *Backend) SessionNewLayer(ctx context.Context, c *server.Client, p *back
 	lid := "layer:" + uuid.NewString()
 	b.mu.Lock()
 	ws := b.ensureWindowStateLocked(wk)
-	ws.Floats = append(ws.Floats, model.Float{LayerID: lid, PaneID: addr, Bounds: bounds})
+	ws.Floats = append(ws.Floats, backend.Float{LayerID: lid, PaneID: addr, Bounds: bounds})
 	winChanged := false
 	if val(p.Focus) {
 		ws.focusAddrLocked(addr)
@@ -1990,7 +1989,7 @@ func (b *Backend) restackLayer(sid, id, rel string, raise bool) (*backend.Sessio
 	}
 	old := ws.Floats
 	moved := old[idx]
-	rest := make([]model.Float, 0, len(old)-1)
+	rest := make([]backend.Float, 0, len(old)-1)
 	for i, f := range old {
 		if i != idx {
 			rest = append(rest, f)
@@ -2011,7 +2010,7 @@ func (b *Backend) restackLayer(sid, id, rel string, raise bool) (*backend.Sessio
 			}
 		}
 	}
-	next := make([]model.Float, 0, len(old))
+	next := make([]backend.Float, 0, len(old))
 	next = append(next, rest[:at]...)
 	next = append(next, moved)
 	next = append(next, rest[at:]...)

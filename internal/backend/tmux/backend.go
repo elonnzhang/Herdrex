@@ -31,7 +31,7 @@ type Backend struct {
 	backend.Common
 
 	D         tmuxctl.Driver
-	IDs       *IDs
+	IDs       *backend.IDs
 	Notify    bool               // raise a desktop notification when an agent needs attention
 	Listeners []backend.Listener // listener descriptions reported by server.status
 	Files     backend.Files      // where the panes' files are; nil for this machine
@@ -89,14 +89,14 @@ var (
 // the server, such as the path of its socket; it fixes the Rex host id.
 func New(d tmuxctl.Driver, serverID string) *Backend {
 	home, _ := os.UserHomeDir()
-	ids := NewIDs("tmux/" + cmp.Or(serverID, "default"))
+	ids := backend.NewIDs("tmux/" + cmp.Or(serverID, "default"))
 	b := &Backend{
 		D:             d,
 		IDs:           ids,
 		Notify:        true,
 		home:          home,
 		git:           newGitCache(),
-		creator:       ids.Creator(),
+		creator:       backend.TerminalCreator(ids.HostID),
 		kick:          make(chan struct{}, 1),
 		epoch:         time.Now(),
 		sigs:          map[string]string{},

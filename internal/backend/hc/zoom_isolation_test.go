@@ -11,7 +11,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/elonnzhang/herdrex/internal/backend"
-	"github.com/elonnzhang/herdrex/internal/model"
 	hcctl "github.com/elonnzhang/herdrex/pkg/hc"
 	"github.com/elonnzhang/herdrex/pkg/rex"
 	rexcli "github.com/elonnzhang/herdrex/pkg/rex/client"
@@ -363,14 +362,14 @@ func TestCloseLayerKillFailureAndCloseFocusInvariants(t *testing.T) {
 	b.watching.Store(true)
 	b.mu.Lock()
 	ws := b.wins[wk]
-	ws.Floats = append(ws.Floats, model.Float{LayerID: "layer:ghost", PaneID: "nonexistent-hc-addr", Bounds: [4]float64{0.1, 0.1, 0.3, 0.3}})
+	ws.Floats = append(ws.Floats, backend.Float{LayerID: "layer:ghost", PaneID: "nonexistent-hc-addr", Bounds: [4]float64{0.1, 0.1, 0.3, 0.3}})
 	b.mu.Unlock()
 	if err := c.Call(ctx, "session.close_layer", map[string]any{"session_id": sid, "layer_id": "layer:ghost"}, nil); err == nil {
 		t.Fatal("expected close_layer on nonexistent hc terminal to fail")
 	}
 	b.mu.Lock()
-	stillPresent := slices.ContainsFunc(b.wins[wk].Floats, func(f model.Float) bool { return f.LayerID == "layer:ghost" })
-	b.wins[wk].Floats = slices.DeleteFunc(b.wins[wk].Floats, func(f model.Float) bool { return f.LayerID == "layer:ghost" })
+	stillPresent := slices.ContainsFunc(b.wins[wk].Floats, func(f backend.Float) bool { return f.LayerID == "layer:ghost" })
+	b.wins[wk].Floats = slices.DeleteFunc(b.wins[wk].Floats, func(f backend.Float) bool { return f.LayerID == "layer:ghost" })
 	b.mu.Unlock()
 	b.watching.Store(false)
 	if !stillPresent {
@@ -409,7 +408,7 @@ func TestReconcileAtFloatZoomAndMinimizedFocus(t *testing.T) {
 		Focused:       "a3",
 		ZoomedAddr:    "a2",
 		FloatZoomAddr: "a3",
-		Floats: []model.Float{
+		Floats: []backend.Float{
 			{LayerID: "l3", PaneID: "a3", Bounds: [4]float64{0.1, 0.1, 0.5, 0.5}, Minimized: true},
 		},
 	}
@@ -429,7 +428,7 @@ func TestReconcileAtFloatZoomAndMinimizedFocus(t *testing.T) {
 	ws2 := &windowState{
 		Tree:    &layoutNode{Addr: "t1"},
 		Focused: "t1",
-		Floats: []model.Float{
+		Floats: []backend.Float{
 			{LayerID: "l1", PaneID: "f1", Minimized: true},
 			{LayerID: "l2", PaneID: "f2", Minimized: true},
 		},

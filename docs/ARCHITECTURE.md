@@ -34,10 +34,10 @@ pkg/herdr/...           pkg/hc               pkg/tmux               各自协议
 |---|---|---|
 | `pkg/rex`、`pkg/rex/server`、`pkg/rex/client`、`pkg/rex/termstream` | Rex 协议的类型、服务端、客户端、终端数据编码 | 任何复用器包、`internal`、`cmd` |
 | `pkg/herdr/**`、`pkg/hc`、`pkg/tmux` | 各复用器的客户端 | `pkg/rex`、彼此、`internal`、`cmd` |
-| `internal/backend`（只查本层） | 接口、分发、Common | 任何复用器包、`internal/model`、三个后端子包、`cmd` |
+| `internal/backend`（只查本层） | 接口、分发、Common | 任何复用器包、三个后端子包、`cmd` |
 | `internal/backend/herdr` | Herdr 后端 | `pkg/hc`、`pkg/tmux`、另外两个后端、`cmd` |
 | `internal/backend/hc` | hc 后端 | `pkg/herdr`、`pkg/tmux`、另外两个后端、`cmd` |
-| `internal/backend/tmux` | tmux 后端 | `pkg/herdr`、`pkg/hc`、`internal/model`、另外两个后端、`cmd` |
+| `internal/backend/tmux` | tmux 后端 | `pkg/herdr`、`pkg/hc`、另外两个后端、`cmd` |
 | `cmd/herdrex` | 命令行、监听、注册表、Rex 插件 | — |
 
 后端之间互不导入。需要共用的逻辑放进 `internal/backend`；需要共用的协议代码放进对应的 `pkg/`。

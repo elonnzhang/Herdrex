@@ -106,7 +106,7 @@ func newResolver(ctx context.Context, b *Backend, p P, kinds []string) (*resolve
 		}
 	}
 	if r.ctxSID == "" {
-		if ws, ok := b.IDs.Herdr(cx.str("session_id")); ok && r.workspace(ws) != nil {
+		if ws, ok := b.IDs.Native(cx.str("session_id")); ok && r.workspace(ws) != nil {
 			r.ctxSID = ws
 		}
 	}
@@ -152,7 +152,7 @@ func newResolver(ctx context.Context, b *Backend, p P, kinds []string) (*resolve
 		case 0:
 			return fail("not_found", fmt.Sprintf("window scope: window %q not found", q), nil)
 		case 1:
-			r.window, _ = b.IDs.Herdr(m[0]["window_id"].(string))
+			r.window, _ = b.IDs.Native(m[0]["window_id"].(string))
 		default:
 			return fail("ambiguous", fmt.Sprintf("window scope: window %q is ambiguous", q), m)
 		}
@@ -437,7 +437,7 @@ func (r *resolver) blockByID(q string) (*jsonapi.Pane, string) {
 	if !ok || err != nil {
 		return nil, fmt.Sprintf("%q is not a valid block ID", q)
 	}
-	if h, ok := r.b.IDs.Herdr("block:" + id.String()); ok {
+	if h, ok := r.b.IDs.Native("block:" + id.String()); ok {
 		if p := r.paneOf(h); p != nil {
 			return p, ""
 		}
@@ -588,7 +588,7 @@ func (r *resolver) sessionMatches(q string) ([]jsonapi.Workspace, string) {
 	}
 	var out []jsonapi.Workspace
 	for _, f := range r.find(q, []string{"session"}) {
-		ws, _ := r.b.IDs.Herdr(f["session_id"].(string))
+		ws, _ := r.b.IDs.Native(f["session_id"].(string))
 		out = append(out, *r.workspace(ws))
 	}
 	return out, ""

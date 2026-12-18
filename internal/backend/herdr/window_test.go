@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/elonnzhang/herdrex/internal/model"
+	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/pkg/herdr/jsonapi"
 	"github.com/elonnzhang/herdrex/pkg/rex"
 )
@@ -13,7 +13,7 @@ import (
 // p1 | (p2 / p3), with p2 floating: the tiled layer keeps the root split
 // and its ID, p3 takes the right half, and p2 gets a layer of its own.
 func TestWindowFloat(t *testing.T) {
-	ids := model.NewIDs("/tmp/herdr.sock")
+	ids := backend.NewIDs("/tmp/herdr.sock")
 	leaf := func(p string) *jsonapi.LayoutNode { return &jsonapi.LayoutNode{Type: "pane", PaneID: p} }
 	root := &jsonapi.LayoutNode{
 		Type:      "split",
@@ -26,7 +26,7 @@ func TestWindowFloat(t *testing.T) {
 	panes := []jsonapi.Pane{{ID: "p1", TabID: "t1"}, {ID: "p2", TabID: "t1"}, {ID: "p3", TabID: "t1"}}
 
 	plain := tabWindow(ids, tab, panes, root, nil)
-	w := tabWindow(ids, tab, panes, root, []model.Float{{LayerID: "layer:f", PaneID: "p2", Bounds: [4]float64{0.1, 0.2, 0.5, 0.4}}})
+	w := tabWindow(ids, tab, panes, root, []backend.Float{{LayerID: "layer:f", PaneID: "p2", Bounds: [4]float64{0.1, 0.2, 0.5, 0.4}}})
 
 	if len(w.Layers) != 2 {
 		t.Fatalf("layers = %d, want 2", len(w.Layers))
@@ -50,10 +50,10 @@ func TestWindowFloat(t *testing.T) {
 
 // Floating every pane leaves the tiled layer with no layout and no blocks.
 func TestWindowFloatAll(t *testing.T) {
-	ids := model.NewIDs("/tmp/herdr.sock")
+	ids := backend.NewIDs("/tmp/herdr.sock")
 	root := &jsonapi.LayoutNode{Type: "pane", PaneID: "p1"}
 	w := tabWindow(ids, jsonapi.Tab{ID: "t1"}, []jsonapi.Pane{{ID: "p1", TabID: "t1"}}, root,
-		[]model.Float{{LayerID: "layer:f", PaneID: "p1", Bounds: [4]float64{0, 0, 1, 1}}})
+		[]backend.Float{{LayerID: "layer:f", PaneID: "p1", Bounds: [4]float64{0, 0, 1, 1}}})
 	if w.Layers[0].Layout != nil || len(w.Layers[0].Blocks) != 0 || w.Layers[0].Blocks == nil {
 		t.Errorf("tiled layer = %+v, want null layout and empty blocks", w.Layers[0])
 	}
@@ -73,7 +73,7 @@ func splits(n *rex.Node, path []bool, out map[string][]bool) {
 // 32, so tab t1's split at path 1 and the root split of tab t11 must differ;
 // splitID names the same split as the view.
 func TestSplitIDs(t *testing.T) {
-	ids := model.NewIDs("/tmp/herdr.sock")
+	ids := backend.NewIDs("/tmp/herdr.sock")
 	leaf := func(p string) *jsonapi.LayoutNode { return &jsonapi.LayoutNode{Type: "pane", PaneID: p} }
 	split := func(a, b *jsonapi.LayoutNode) *jsonapi.LayoutNode {
 		return &jsonapi.LayoutNode{Type: "split", Direction: "right", Ratio: 0.5, First: a, Second: b}

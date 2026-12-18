@@ -127,7 +127,7 @@ func (ws *windowState) reconcile(win *ResolvedWindow) {
 
 // buildWindow converts a resolved window into a backend.WindowInfo. owner
 // gives the client that owns a block, or "".
-func (ws *windowState) buildWindow(ids *IDs, win *ResolvedWindow, owner func(string) string, creator, flavor, hostID *string) backend.WindowInfo {
+func (ws *windowState) buildWindow(ids *backend.IDs, win *ResolvedWindow, owner func(string) string, creator, flavor, hostID *string) backend.WindowInfo {
 	block := func(b ResolvedBlock) backend.BlockInfo {
 		bid := ids.Rex("block", b.Addr)
 		return backend.BlockInfo{
@@ -195,7 +195,7 @@ func (ws *windowState) buildWindow(ids *IDs, win *ResolvedWindow, owner func(str
 	return rw
 }
 
-func toLayout(ids *IDs, n *tmuxctl.LayoutCell, r [4]float64, path string) *backend.Layout {
+func toLayout(ids *backend.IDs, n *tmuxctl.LayoutCell, r [4]float64, path string) *backend.Layout {
 	if n == nil {
 		return nil
 	}
@@ -231,7 +231,7 @@ func toLayout(ids *IDs, n *tmuxctl.LayoutCell, r [4]float64, path string) *backe
 
 // splitIDForPair returns the Rex split_id of the split that separates the
 // leaves a and b.
-func splitIDForPair(ids *IDs, n *tmuxctl.LayoutCell, path string, a, b string) string {
+func splitIDForPair(ids *backend.IDs, n *tmuxctl.LayoutCell, path string, a, b string) string {
 	if n == nil || n.IsLeaf() {
 		return ""
 	}
@@ -250,7 +250,7 @@ func splitIDForPair(ids *IDs, n *tmuxctl.LayoutCell, path string, a, b string) s
 
 // parentSplitID returns the Rex split_id of the split directly holding the
 // leaf addr.
-func parentSplitID(ids *IDs, n *tmuxctl.LayoutCell, path string, addr string) string {
+func parentSplitID(ids *backend.IDs, n *tmuxctl.LayoutCell, path string, addr string) string {
 	if n == nil || n.IsLeaf() {
 		return ""
 	}
@@ -404,4 +404,22 @@ func targetWindowSize(n *tmuxctl.LayoutCell, desired map[string]backend.Size) (c
 		return c, int(float64(r)/share+0.5) + 1, true
 	}
 	return 0, 0, false
+}
+
+func ptr[T any](v T) *T { return &v }
+
+// optional returns nil for the empty string, for fields Rex leaves out.
+func optional(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+func val[T any](p *T) T {
+	var zero T
+	if p == nil {
+		return zero
+	}
+	return *p
 }

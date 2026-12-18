@@ -263,7 +263,7 @@ func (b *Backend) resolveTargetScope(w *World, kinds []string, scope, ctxObj P) 
 	if sessQ != "" {
 		// Allow block_id (case-insensitive UUID) in scope.session just like rex server.
 		if fk, fid := canonicalFullID(sessQ); fk == "block" {
-			if addr, ok := b.IDs.Herdr(fid); ok && w.ByAddr[addr] != nil {
+			if addr, ok := b.IDs.Native(fid); ok && w.ByAddr[addr] != nil {
 				sessQ = b.IDs.Rex("session", w.SessOf[addr])
 			} else {
 				return nil, "not_found", fmt.Sprintf("session scope: block %q not found", sessQ), nil
@@ -307,7 +307,7 @@ func (b *Backend) contextSessionID(w *World, ctxObj P) string {
 		if _, fid := canonicalFullID(bid); fid != "" {
 			bid = fid
 		}
-		if addr, ok := b.IDs.Herdr(bid); ok && w.ByAddr[addr] != nil {
+		if addr, ok := b.IDs.Native(bid); ok && w.ByAddr[addr] != nil {
 			return b.IDs.Rex("session", w.SessOf[addr])
 		}
 	}
@@ -315,7 +315,7 @@ func (b *Backend) contextSessionID(w *World, ctxObj P) string {
 		if _, fid := canonicalFullID(sid); fid != "" {
 			sid = fid
 		}
-		if sk, ok := b.IDs.Herdr(sid); ok && w.BySess[sk] != nil {
+		if sk, ok := b.IDs.Native(sid); ok && w.BySess[sk] != nil {
 			return sid
 		}
 	}
@@ -324,7 +324,7 @@ func (b *Backend) contextSessionID(w *World, ctxObj P) string {
 
 func (b *Backend) searchedSessions(w *World, scope P) []*ResolvedSession {
 	if sid := scope.str("session"); sid != "" {
-		if sk, ok := b.IDs.Herdr(sid); ok {
+		if sk, ok := b.IDs.Native(sid); ok {
 			if s := w.BySess[sk]; s != nil {
 				return []*ResolvedSession{s}
 			}
@@ -462,7 +462,7 @@ func (b *Backend) emptyWindow(w *World, searched []*ResolvedSession, ctxObj P) (
 		if _, fid := canonicalFullID(bid); fid != "" {
 			bid = fid
 		}
-		if addr, ok := b.IDs.Herdr(bid); ok && w.ByAddr[addr] != nil && w.SessOf[addr] == searched[0].Key {
+		if addr, ok := b.IDs.Native(bid); ok && w.ByAddr[addr] != nil && w.SessOf[addr] == searched[0].Key {
 			return w.WinOf[addr], nil, ""
 		}
 	}
@@ -546,7 +546,7 @@ func (b *Backend) resolveEmpty(w *World, kinds []string, scope, ctxObj P) found 
 	searched := b.searchedSessions(w, scope)
 	if slices.Contains(kinds, "block") {
 		if wid := scope.str("window"); wid != "" {
-			if wk, ok := b.IDs.Herdr(wid); ok && w.ByWin[wk] != nil {
+			if wk, ok := b.IDs.Native(wid); ok && w.ByWin[wk] != nil {
 				if it, ok := b.focusedBlockTarget(w, wk, scope); ok {
 					res["status"], res["target"] = "resolved", it
 					return res
@@ -633,7 +633,7 @@ func (b *Backend) resolveOne(w *World, kinds []string, scope, ctxObj P, rawQ str
 	res := found{"query": rawQ}
 	if fk, fid := canonicalFullID(q); fk != "" {
 		if fk == "block" && slices.Contains(kinds, "session") && !slices.Contains(kinds, "block") {
-			if addr, ok := b.IDs.Herdr(fid); ok && w.ByAddr[addr] != nil {
+			if addr, ok := b.IDs.Native(fid); ok && w.ByAddr[addr] != nil {
 				sid := b.IDs.Rex("session", w.SessOf[addr])
 				for _, it := range b.listTargets(w, "session", nil) {
 					if it["session_id"] == sid {

@@ -17,7 +17,6 @@ import (
 
 	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/internal/backend/herdr"
-	"github.com/elonnzhang/herdrex/internal/model"
 	"github.com/elonnzhang/herdrex/pkg/herdr/cli"
 	"github.com/elonnzhang/herdrex/pkg/rex"
 	"github.com/elonnzhang/herdrex/pkg/rex/client"
@@ -34,7 +33,7 @@ type env struct {
 	rexBin string
 	rexEnv []string
 	addr   string
-	ids    *model.IDs
+	ids    *backend.IDs
 	events chan rex.Event // every event of a connection attached to all sessions
 }
 
@@ -75,7 +74,7 @@ func start(t *testing.T) *env {
 		},
 		rexBin: rexBin,
 		rexEnv: rexEnviron(filepath.Join(dir, "home")),
-		ids:    model.NewIDs(socket),
+		ids:    backend.NewIDs(socket),
 		events: make(chan rex.Event, 1024),
 	}
 	srv, err := e.herdr.StartServer(t.Context())

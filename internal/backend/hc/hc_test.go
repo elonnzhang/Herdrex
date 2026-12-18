@@ -163,7 +163,7 @@ func TestBackendEndToEndOpsStreamingStatusAndUploads(t *testing.T) {
 		t.Fatalf("split block_ids = %v", splitRes.BlockIDs)
 	}
 	t2BID := splitRes.BlockIDs[0]
-	t2Addr, _ := b.IDs.Herdr(t2BID)
+	t2Addr, _ := b.IDs.Native(t2BID)
 
 	if err := rc.Call(ctx, "session.resize_pane", map[string]any{
 		"session_id":      projSID,
@@ -327,7 +327,7 @@ func TestBackendEndToEndOpsStreamingStatusAndUploads(t *testing.T) {
 	if err := rc.Call(ctx, "session.create", map[string]any{"label": "@gpu-node/exp"}, &createRes); err != nil {
 		t.Fatal(err)
 	}
-	newRemoteAddr, _ := b.IDs.Herdr(createRes.InitialWindows[0].BlockIDs[0])
+	newRemoteAddr, _ := b.IDs.Native(createRes.InitialWindows[0].BlockIDs[0])
 	if !strings.HasPrefix(newRemoteAddr, "gpu-node/") {
 		t.Fatalf("created remote terminal = %q, want gpu-node/ prefix", newRemoteAddr)
 	}

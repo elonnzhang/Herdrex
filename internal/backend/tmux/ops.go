@@ -1458,7 +1458,7 @@ func (b *Backend) SessionNewLayer(ctx context.Context, c *server.Client, p *back
 }
 
 // findLayer looks for the layer in the session.
-func findLayer(w *World, sk, lid string) (*ResolvedWindow, int, Float) {
+func findLayer(w *World, sk, lid string) (*ResolvedWindow, int, backend.Float) {
 	if s := w.BySess[sk]; s != nil {
 		for _, win := range s.Windows {
 			for i, f := range win.Floats {
@@ -1468,7 +1468,7 @@ func findLayer(w *World, sk, lid string) (*ResolvedWindow, int, Float) {
 			}
 		}
 	}
-	return nil, -1, Float{}
+	return nil, -1, backend.Float{}
 }
 
 func (b *Backend) SessionCloseLayer(ctx context.Context, _ *server.Client, p *backend.SessionCloseLayerParams) (*backend.SessionCloseLayerResult, error) {
@@ -1533,7 +1533,7 @@ func (b *Backend) restackLayer(ctx context.Context, sid string, layerID, relativ
 	}
 	old := win.Floats
 	moved := old[idx]
-	rest := make([]Float, 0, len(old)-1)
+	rest := make([]backend.Float, 0, len(old)-1)
 	for i, f := range old {
 		if i != idx {
 			rest = append(rest, f)
@@ -1554,11 +1554,11 @@ func (b *Backend) restackLayer(ctx context.Context, sid string, layerID, relativ
 			}
 		}
 	}
-	next := make([]Float, 0, len(old))
+	next := make([]backend.Float, 0, len(old))
 	next = append(next, rest[:at]...)
 	next = append(next, moved)
 	next = append(next, rest[at:]...)
-	if slices.EqualFunc(next, old, func(x, y Float) bool { return x.LayerID == y.LayerID }) {
+	if slices.EqualFunc(next, old, func(x, y backend.Float) bool { return x.LayerID == y.LayerID }) {
 		return revision(b.rev(sk)), nil
 	}
 	for i, f := range next {

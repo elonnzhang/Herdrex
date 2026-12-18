@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/elonnzhang/herdrex/internal/backend"
-	"github.com/elonnzhang/herdrex/internal/model"
 	hcctl "github.com/elonnzhang/herdrex/pkg/hc"
 	"github.com/elonnzhang/herdrex/pkg/rex"
 	"github.com/elonnzhang/herdrex/pkg/rex/server"
@@ -33,7 +32,7 @@ type Backend struct {
 	backend.Common
 
 	HC           *hcctl.Client
-	IDs          *model.IDs
+	IDs          *backend.IDs
 	ScopeMachine string             // "" unified, "local" local only, or remote machine name
 	Notify       bool               // raise a desktop notification when an agent needs attention
 	PersistDoc   bool               // best-effort save/load layout overlay via hc doc.get/doc.set
@@ -101,7 +100,7 @@ func New(hcClient *hcctl.Client, coreID, scopeMachine string) *Backend {
 		coreID = "hc-default"
 	}
 	hostKey := "hc/" + coreID + "/" + cmp.Or(scopeMachine, "all")
-	ids := model.NewIDs(hostKey)
+	ids := backend.NewIDs(hostKey)
 	home, _ := os.UserHomeDir()
 	b := &Backend{
 		HC:            hcClient,
@@ -762,7 +761,7 @@ func notSupported(msg string) error { return rex.NewError(rex.CodeNotSupported, 
 // Lookups.
 
 func (b *Backend) hcID(rexID, kind string) (string, error) {
-	if h, ok := b.IDs.Herdr(rexID); ok && b.IDs.Rex(kind, h) == rexID {
+	if h, ok := b.IDs.Native(rexID); ok && b.IDs.Rex(kind, h) == rexID {
 		return h, nil
 	}
 	code := rex.CodeNotFound

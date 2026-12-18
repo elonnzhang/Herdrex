@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/elonnzhang/herdrex/internal/backend"
-	"github.com/elonnzhang/herdrex/internal/model"
 	"github.com/elonnzhang/herdrex/pkg/rex"
 )
 
@@ -231,11 +230,11 @@ func swapLeaves(n *layoutNode, a, b string) bool {
 
 // windowState holds bridge-owned layout state for one ResolvedWindow.
 type windowState struct {
-	Tree          *layoutNode   `json:"tree,omitempty"`
-	Focused       string        `json:"focused,omitempty"`
-	ZoomedAddr    string        `json:"zoomed_addr,omitempty"`
-	FloatZoomAddr string        `json:"float_zoom_addr,omitempty"`
-	Floats        []model.Float `json:"floats,omitempty"`
+	Tree          *layoutNode     `json:"tree,omitempty"`
+	Focused       string          `json:"focused,omitempty"`
+	ZoomedAddr    string          `json:"zoomed_addr,omitempty"`
+	FloatZoomAddr string          `json:"float_zoom_addr,omitempty"`
+	Floats        []backend.Float `json:"floats,omitempty"`
 }
 
 func (ws *windowState) clone() *windowState {
@@ -323,7 +322,7 @@ func (ws *windowState) focusAddrLocked(addr string) bool {
 // afterCloseLocked removes addr from ws after it has been killed and keeps
 // zoom and minimized-float focus invariants intact. Callers must hold Bridge.mu.
 func (ws *windowState) afterCloseLocked(win *ResolvedWindow, addr string) {
-	ws.Floats = slices.DeleteFunc(ws.Floats, func(f model.Float) bool {
+	ws.Floats = slices.DeleteFunc(ws.Floats, func(f backend.Float) bool {
 		return f.PaneID == addr
 	})
 	ws.Tree = removeLeaf(ws.Tree, addr)
@@ -434,7 +433,7 @@ func (ws *windowState) reconcileAt(w *ResolvedWindow, asked time.Duration, addrB
 			keep[strings.TrimPrefix(key, prefix)] = true
 		}
 	}
-	ws.Floats = slices.DeleteFunc(ws.Floats, func(f model.Float) bool {
+	ws.Floats = slices.DeleteFunc(ws.Floats, func(f backend.Float) bool {
 		return !keep[f.PaneID]
 	})
 	// Guarantee at least one live block remains tiled so Layers[0].Layout is
@@ -513,7 +512,7 @@ func optional(s string) *string {
 }
 
 // buildWindow converts ResolvedWindow + windowState into a backend.WindowInfo.
-func (ws *windowState) buildWindow(ids *model.IDs, w *ResolvedWindow, ownerOf func(string) string) backend.WindowInfo {
+func (ws *windowState) buildWindow(ids *backend.IDs, w *ResolvedWindow, ownerOf func(string) string) backend.WindowInfo {
 	floating := make(map[string]bool, len(ws.Floats))
 	for _, f := range ws.Floats {
 		floating[f.PaneID] = true
@@ -603,7 +602,7 @@ func (ws *windowState) buildWindow(ids *model.IDs, w *ResolvedWindow, ownerOf fu
 
 // splitIDForPair returns the Rex split_id of the innermost split node separating
 // leaves a and b in the rendered tiled tree (mirroring toRexNode's path rules).
-func splitIDForPair(ids *model.IDs, n *layoutNode, path string, excluded map[string]bool, a, b string) string {
+func splitIDForPair(ids *backend.IDs, n *layoutNode, path string, excluded map[string]bool, a, b string) string {
 	if n == nil || n.isLeaf() || treeAllFloating(n, excluded) {
 		return ""
 	}
@@ -627,7 +626,7 @@ func splitIDForPair(ids *model.IDs, n *layoutNode, path string, excluded map[str
 
 // parentSplitID returns the Rex split_id of the parent split directly containing
 // leaf addr (for reporting removed_split_id before pruning addr).
-func parentSplitID(ids *model.IDs, n *layoutNode, path string, excluded map[string]bool, addr string) string {
+func parentSplitID(ids *backend.IDs, n *layoutNode, path string, excluded map[string]bool, addr string) string {
 	if n == nil || n.isLeaf() || treeAllFloating(n, excluded) {
 		return ""
 	}
@@ -656,7 +655,7 @@ func treeAllFloating(n *layoutNode, floating map[string]bool) bool {
 	return treeAllFloating(n.Before, floating) && treeAllFloating(n.After, floating)
 }
 
-func toLayout(ids *model.IDs, n *layoutNode, r [4]float64, path string, floating map[string]bool) *backend.Layout {
+func toLayout(ids *backend.IDs, n *layoutNode, r [4]float64, path string, floating map[string]bool) *backend.Layout {
 	if n == nil || treeAllFloating(n, floating) {
 		return nil
 	}

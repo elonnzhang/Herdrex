@@ -18,7 +18,7 @@ const Version = "herdrex/0.1"
 
 // herdrID resolves a Rex id to a Herdr id.
 func (b *Backend) herdrID(rexID, kind string) (string, error) {
-	if h, ok := b.IDs.Herdr(rexID); ok && b.IDs.Rex(kind, h) == rexID {
+	if h, ok := b.IDs.Native(rexID); ok && b.IDs.Rex(kind, h) == rexID {
 		return h, nil
 	}
 	code := "not_found"

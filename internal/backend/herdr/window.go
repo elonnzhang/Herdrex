@@ -3,7 +3,7 @@ package herdr
 import (
 	"strings"
 
-	"github.com/elonnzhang/herdrex/internal/model"
+	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/pkg/herdr/jsonapi"
 	"github.com/elonnzhang/herdrex/pkg/rex"
 )
@@ -24,7 +24,7 @@ func paneLabel(p jsonapi.Pane) string {
 	return p.ID
 }
 
-func paneBlock(ids *model.IDs, p jsonapi.Pane) rex.Block {
+func paneBlock(ids *backend.IDs, p jsonapi.Pane) rex.Block {
 	return rex.Block{
 		BlockID:     ids.Rex("block", p.ID),
 		Label:       paneLabel(p),
@@ -45,7 +45,7 @@ func hidden(n *jsonapi.LayoutNode, floating map[string]bool) bool {
 // layoutNode converts a Herdr layout subtree. A split with a floating side
 // gives its whole rect to the other side. Split IDs come from the Herdr path,
 // so they stay the same while panes float.
-func layoutNode(ids *model.IDs, n *jsonapi.LayoutNode, r [4]float64, path string, floating map[string]bool) *rex.Node {
+func layoutNode(ids *backend.IDs, n *jsonapi.LayoutNode, r [4]float64, path string, floating map[string]bool) *rex.Node {
 	if hidden(n, floating) {
 		return nil
 	}
@@ -77,7 +77,7 @@ func layoutNode(ids *model.IDs, n *jsonapi.LayoutNode, r [4]float64, path string
 // splitID is the Rex id of the split at a Herdr layout path: the tab id,
 // a slash, then 0 (first) or 1 (second) for each step from the root. Herdr
 // tab ids never hold a slash, so tab t1's path 1 cannot read as tab t11.
-func splitID(ids *model.IDs, tab string, path []bool) string {
+func splitID(ids *backend.IDs, tab string, path []bool) string {
 	var b strings.Builder
 	b.Grow(len(tab) + 1 + len(path))
 	b.WriteString(tab)
@@ -94,7 +94,7 @@ func splitID(ids *model.IDs, tab string, path []bool) string {
 
 // tabWindow builds a Rex window from a Herdr tab. floats are the tab's
 // floating layers, back to front.
-func tabWindow(ids *model.IDs, t jsonapi.Tab, panes []jsonapi.Pane, l *jsonapi.LayoutNode, floats []model.Float) rex.Window {
+func tabWindow(ids *backend.IDs, t jsonapi.Tab, panes []jsonapi.Pane, l *jsonapi.LayoutNode, floats []backend.Float) rex.Window {
 	w := rex.Window{WindowID: ids.Rex("window", t.ID), Label: t.Label}
 	floating := map[string]bool{}
 	for _, f := range floats {

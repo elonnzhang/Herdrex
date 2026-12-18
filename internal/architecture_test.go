@@ -24,11 +24,10 @@ func TestPackageBoundaries(t *testing.T) {
 		{"pkg/tmux", []string{"pkg/rex", "pkg/herdr", "pkg/hc", "internal", "cmd"}, false},
 		{"pkg/util", []string{"pkg/rex", "pkg/herdr", "pkg/hc", "pkg/tmux", "internal", "cmd"}, false},
 		{"internal", []string{"cmd"}, false},
-		{"internal/model", []string{"internal/backend", "internal/e2e"}, false},
-		{"internal/backend", []string{"pkg/herdr", "pkg/hc", "pkg/tmux", "internal/model", "internal/backend/herdr", "internal/backend/hc", "internal/backend/tmux", "cmd"}, true},
+		{"internal/backend", []string{"pkg/herdr", "pkg/hc", "pkg/tmux", "internal/backend/herdr", "internal/backend/hc", "internal/backend/tmux", "cmd"}, true},
 		{"internal/backend/herdr", []string{"pkg/hc", "pkg/tmux", "internal/backend/hc", "internal/backend/tmux", "cmd"}, false},
 		{"internal/backend/hc", []string{"pkg/herdr", "pkg/tmux", "internal/backend/herdr", "internal/backend/tmux", "cmd"}, false},
-		{"internal/backend/tmux", []string{"pkg/herdr", "pkg/hc", "internal/model", "internal/backend/herdr", "internal/backend/hc", "cmd"}, false},
+		{"internal/backend/tmux", []string{"pkg/herdr", "pkg/hc", "internal/backend/herdr", "internal/backend/hc", "cmd"}, false},
 	} {
 		t.Run(boundary.source, func(t *testing.T) {
 			root := filepath.Join("..", boundary.source)

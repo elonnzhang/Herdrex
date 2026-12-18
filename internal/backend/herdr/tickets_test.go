@@ -27,7 +27,7 @@ func TestBootstrapTicketsVisibleOnly(t *testing.T) {
 		call(t, conn, "session.bootstrap", P{"event_scope": "session", "data_tickets": []any{request}}, &r)
 		var out []string
 		for _, x := range r.Tickets {
-			pane, _ := b.IDs.Herdr(x.BlockID)
+			pane, _ := b.IDs.Native(x.BlockID)
 			out = append(out, pane)
 		}
 		slices.Sort(out)

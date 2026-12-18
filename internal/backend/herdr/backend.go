@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/elonnzhang/herdrex/internal/backend"
-	"github.com/elonnzhang/herdrex/internal/model"
 	"github.com/elonnzhang/herdrex/pkg/herdr/jsonapi"
 	"github.com/elonnzhang/herdrex/pkg/herdr/term"
 )
@@ -26,7 +25,7 @@ type Backend struct {
 	backend.Common
 
 	H   *jsonapi.Client
-	IDs *model.IDs
+	IDs *backend.IDs
 
 	// Notify sends desktop_notification when an agent needs attention or
 	// finishes, as Herdr's own toasts do.
@@ -61,22 +60,22 @@ type Backend struct {
 	snap            *jsonapi.Snapshot
 	sigs            map[string]string
 	revs            map[string]int
-	blockWS         map[string]string         // Rex block id -> Herdr workspace id
-	sizes           map[string]term.Size      // Rex block id -> size Common last applied
-	proto           uint32                    // Herdr protocol from ping, for the direct terminal protocol
-	themes          map[string]map[string]any // Rex block id -> last set_theme arguments
-	procs           map[string]proc           // Rex block id -> last process_changed state
-	statuses        map[string]status         // Herdr pane -> agent status and when the backend first saw it
-	exited          map[string]bool           // Herdr panes whose program exited, from pane_exited
-	order           []string                  // Herdr workspace order, for session_moved
-	wheel           map[string]float64        // Herdr pane -> pixel scroll not yet a whole line
-	drags           map[dragKey]*drag         // each client's left-button selection per pane
-	scrolled        map[string]bool           // Herdr panes the wheel left scrolled back
-	floats          map[string][]model.Float  // Herdr tab -> floating layers, back to front (layers.go)
-	floated         map[string]floatMark      // Herdr tab -> last float or dock, to skip Rex.app's rebalance
-	tiledZoom       map[string]string         // Herdr tab -> zoomed tiled pane id
-	floatZoom       map[string]string         // Herdr tab -> zoomed floating pane id
-	zoomedFromFloat map[string]bool           // Herdr tab -> focus is in a floating layer while tiledZoom is active
+	blockWS         map[string]string          // Rex block id -> Herdr workspace id
+	sizes           map[string]term.Size       // Rex block id -> size Common last applied
+	proto           uint32                     // Herdr protocol from ping, for the direct terminal protocol
+	themes          map[string]map[string]any  // Rex block id -> last set_theme arguments
+	procs           map[string]proc            // Rex block id -> last process_changed state
+	statuses        map[string]status          // Herdr pane -> agent status and when the backend first saw it
+	exited          map[string]bool            // Herdr panes whose program exited, from pane_exited
+	order           []string                   // Herdr workspace order, for session_moved
+	wheel           map[string]float64         // Herdr pane -> pixel scroll not yet a whole line
+	drags           map[dragKey]*drag          // each client's left-button selection per pane
+	scrolled        map[string]bool            // Herdr panes the wheel left scrolled back
+	floats          map[string][]backend.Float // Herdr tab -> floating layers, back to front (layers.go)
+	floated         map[string]floatMark       // Herdr tab -> last float or dock, to skip Rex.app's rebalance
+	tiledZoom       map[string]string          // Herdr tab -> zoomed tiled pane id
+	floatZoom       map[string]string          // Herdr tab -> zoomed floating pane id
+	zoomedFromFloat map[string]bool            // Herdr tab -> focus is in a floating layer while tiledZoom is active
 
 	hubMu sync.Mutex // guards hubs and turns; taken before mu
 	hubs  map[string]*hub
@@ -105,7 +104,7 @@ func New(socket string) *Backend {
 	}
 	b := &Backend{
 		H:               &jsonapi.Client{Socket: socket},
-		IDs:             model.NewIDs(host),
+		IDs:             backend.NewIDs(host),
 		Notify:          true,
 		kick:            make(chan struct{}, 1),
 		paneSet:         make(chan struct{}, 1),
@@ -122,7 +121,7 @@ func New(socket string) *Backend {
 		wheel:           map[string]float64{},
 		drags:           map[dragKey]*drag{},
 		scrolled:        map[string]bool{},
-		floats:          map[string][]model.Float{},
+		floats:          map[string][]backend.Float{},
 		floated:         map[string]floatMark{},
 		tiledZoom:       map[string]string{},
 		floatZoom:       map[string]string{},

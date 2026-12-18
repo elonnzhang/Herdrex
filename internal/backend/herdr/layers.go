@@ -8,7 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/elonnzhang/herdrex/internal/model"
+	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/pkg/herdr/jsonapi"
 	"github.com/elonnzhang/herdrex/pkg/rex"
 	rexsvr "github.com/elonnzhang/herdrex/pkg/rex/server"
@@ -16,7 +16,7 @@ import (
 
 // Floating layers. Herdr has none, so the bridge keeps them: a floating
 // pane stays where it is in Herdr's layout, and the Rex view moves it out
-// of the tiled layer into a layer of its own (model.Float). Each layer holds
+// of the tiled layer into a layer of its own (backend.Float). Each layer holds
 // one block. Herdr sees no change, so every change here bumps the revision.
 
 // rebalanceWindow is how long after float_block, or after docking a block
@@ -52,10 +52,10 @@ func (b *Backend) rebalance(tab, client string) bool {
 }
 
 // tabFloats copies a tab's floating layers, back to front.
-func (b *Backend) tabFloats(tab string) []model.Float {
+func (b *Backend) tabFloats(tab string) []backend.Float {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return append([]model.Float(nil), b.floats[tab]...)
+	return append([]backend.Float(nil), b.floats[tab]...)
 }
 
 // pruneFloats drops layers whose pane closed or left its tab, and drops
@@ -76,7 +76,7 @@ func (b *Backend) pruneFloats(s *jsonapi.Snapshot) {
 	}
 	floating := map[string]bool{}
 	for tab, fs := range b.floats {
-		var keep []model.Float
+		var keep []backend.Float
 		for _, f := range fs {
 			if where[f.PaneID] == tab {
 				keep = append(keep, f)
@@ -225,7 +225,7 @@ func (b *Backend) focusPaneWithZoom(ctx context.Context, tab, targetPane string,
 // applyWindowZoom projects Rex's dual-zoom state (tiled_zoomed_block_id and
 // zoomed_block_id) onto w from Herdr's layout and the bridge's zoom tables.
 // It is strictly read-only and never mutates bridge zoom state.
-func (b *Backend) applyWindowZoom(w *rex.Window, tab string, panes []jsonapi.Pane, l *jsonapi.LayoutNode, floats []model.Float) {
+func (b *Backend) applyWindowZoom(w *rex.Window, tab string, panes []jsonapi.Pane, l *jsonapi.LayoutNode, floats []backend.Float) {
 	inTab := make(map[string]bool, len(panes))
 	for _, p := range panes {
 		inTab[p.ID] = true
@@ -279,13 +279,13 @@ func (b *Backend) applyWindowZoom(w *rex.Window, tab string, panes []jsonapi.Pan
 }
 
 // floatOf finds the floating layer of a pane.
-func (b *Backend) floatOf(tab, pane string) (model.Float, bool) {
+func (b *Backend) floatOf(tab, pane string) (backend.Float, bool) {
 	for _, f := range b.tabFloats(tab) {
 		if f.PaneID == pane {
 			return f, true
 		}
 	}
-	return model.Float{}, false
+	return backend.Float{}, false
 }
 
 // unfloat removes a pane's floating layer, reporting whether it had one.
@@ -388,7 +388,7 @@ func hFloatBlock(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, e
 			b.mu.Unlock()
 		}
 	}
-	f := model.Float{LayerID: "layer:" + uuid.NewString(), PaneID: x.ID, Bounds: bounds}
+	f := backend.Float{LayerID: "layer:" + uuid.NewString(), PaneID: x.ID, Bounds: bounds}
 	b.mu.Lock()
 	b.floats[x.TabID] = append(b.floats[x.TabID], f)
 	b.mu.Unlock()
@@ -516,7 +516,7 @@ func hNewLayer(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, err
 		reZoom()
 		return nil, err
 	}
-	f := model.Float{LayerID: "layer:" + uuid.NewString(), PaneID: pane, Bounds: bounds}
+	f := backend.Float{LayerID: "layer:" + uuid.NewString(), PaneID: pane, Bounds: bounds}
 	// Under refreshMu, so a refresh whose snapshot predates the split cannot
 	// prune the layer: any later refresh asks Herdr after the pane exists.
 	b.refreshMu.Lock()
@@ -574,7 +574,7 @@ func (b *Backend) layerArg(ctx context.Context, p P, key, op string) (ws, tab st
 		if s == nil {
 			return "", false, nil
 		}
-		if t, ok := b.IDs.Herdr(id); ok {
+		if t, ok := b.IDs.Native(id); ok {
 			for _, x := range s.Tabs {
 				if x.ID == t && x.WorkspaceID == ws && b.IDs.Rex("layer", t) == id {
 					return t, true, rex.NewError("bad_request", "cannot "+op+" tiled layer "+id, 400)
@@ -660,8 +660,8 @@ func restack(raise bool) handler {
 		}
 		b.mu.Lock()
 		old := b.floats[tab]
-		var moved model.Float
-		rest := []model.Float{}
+		var moved backend.Float
+		rest := []backend.Float{}
 		for _, f := range old {
 			if f.LayerID == id {
 				moved = f
@@ -681,7 +681,7 @@ func restack(raise bool) handler {
 				}
 			}
 		}
-		next := append(append(append([]model.Float{}, rest[:at]...), moved), rest[at:]...)
+		next := append(append(append([]backend.Float{}, rest[:at]...), moved), rest[at:]...)
 		same := true
 		for i := range next {
 			same = same && next[i].LayerID == old[i].LayerID
@@ -1121,13 +1121,13 @@ func (b *Backend) visiblePanes(l *jsonapi.LayoutNode, tab, except string) []stri
 	return out
 }
 
-func (b *Backend) layerByID(tab, id string) (model.Float, bool) {
+func (b *Backend) layerByID(tab, id string) (backend.Float, bool) {
 	for _, f := range b.tabFloats(tab) {
 		if f.LayerID == id {
 			return f, true
 		}
 	}
-	return model.Float{}, false
+	return backend.Float{}, false
 }
 
 func (b *Backend) setMinimized(tab, id string, on bool) {
@@ -1150,7 +1150,7 @@ func (b *Backend) raise(tab, id string) bool {
 			if i == len(fs)-1 {
 				return false
 			}
-			b.floats[tab] = append(append(append([]model.Float{}, fs[:i]...), fs[i+1:]...), f)
+			b.floats[tab] = append(append(append([]backend.Float{}, fs[:i]...), fs[i+1:]...), f)
 			return true
 		}
 	}
