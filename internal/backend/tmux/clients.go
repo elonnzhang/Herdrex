@@ -4,6 +4,8 @@ import (
 	"context"
 	"log"
 	"time"
+
+	tmuxctl "github.com/elonnzhang/herdrex/pkg/tmux"
 )
 
 // A tmux window has one size, and Rex and native tmux clients can show the
@@ -33,7 +35,7 @@ const (
 
 // nativeUse is how the native clients on a tmux window use it.
 type nativeUse struct {
-	at      time.Time // the last key in one of them, or its terminal getting the focus
+	at      time.Time // the last key in a focused one, or its terminal getting the focus
 	focused bool      // one of them is in the terminal that has the focus
 }
 
@@ -155,18 +157,7 @@ func (b *Backend) watchClients(ctx context.Context) {
 			cancel()
 			continue
 		}
-		natives := map[string]nativeUse{}
-		for _, c := range clients {
-			if c.Control || c.Window == "" {
-				continue
-			}
-			n := natives[c.Window]
-			if at := time.Unix(c.Activity, 0); at.After(n.at) {
-				n.at = at
-			}
-			n.focused = n.focused || c.Focused
-			natives[c.Window] = n
-		}
+		natives := nativeUses(clients)
 		b.mu.Lock()
 		// The windows that the last native client left, and the size Rex wants
 		// for each: the control connection's size applies to them again.
@@ -207,6 +198,28 @@ func (b *Backend) watchClients(ctx context.Context) {
 			b.requestRefresh()
 		}
 	}
+}
+
+// nativeUses is how the native clients use each tmux window they show. Only
+// a client whose terminal has the focus counts as using it: a key pressed in
+// a terminal that lost the focus since says nothing about the one that has
+// it now.
+func nativeUses(clients []tmuxctl.Client) map[string]nativeUse {
+	natives := map[string]nativeUse{}
+	for _, c := range clients {
+		if c.Control || c.Window == "" {
+			continue
+		}
+		n := natives[c.Window]
+		if c.Focused {
+			n.focused = true
+			if at := time.Unix(c.Activity, 0); at.After(n.at) {
+				n.at = at
+			}
+		}
+		natives[c.Window] = n
+	}
+	return natives
 }
 
 // releaseHolds gives every window Rex holds its own window-size back.

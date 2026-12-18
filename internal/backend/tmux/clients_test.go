@@ -102,6 +102,24 @@ func TestSizeGoesToTheFocusedSide(t *testing.T) {
 	sideIs("manual", "the focused native terminal was left alone")
 }
 
+func TestAKeyInAnUnfocusedTerminalLeavesTheWindowToRex(t *testing.T) {
+	fake, b, res := sharedWindow(t)
+	win := res.WindowID
+	b.rexWant[win] = [2]int{160, 45}
+	b.rexUsed[win] = time.Now().Add(-time.Minute)
+	// One terminal was just left for Rex.app; the other, which reports no
+	// focus, was last used before Rex.
+	b.natives = nativeUses([]tmuxctl.Client{
+		{Window: win, Activity: time.Now().Unix()},
+		{Window: win, Activity: time.Now().Add(-3 * time.Minute).Unix(), Focused: true},
+		{Window: win, Activity: time.Now().Unix(), Focused: true, Control: true},
+	})
+	b.arbitrate(t.Context(), win)
+	if own, size := windowSize(t, fake, win); own != "manual" || size != [2]int{160, 45} {
+		t.Fatalf("window-size %q, size %v; want Rex's manual 160x45", own, size)
+	}
+}
+
 // countResizes counts the windows the backend resizes itself.
 type countResizes struct {
 	tmuxctl.Driver
