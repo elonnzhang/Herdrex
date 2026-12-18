@@ -113,7 +113,7 @@ func (b *Backend) view(ctx context.Context, sessionID string) (*rex.View, error)
 			continue
 		}
 		floats := b.tabFloats(t.ID)
-		win := b.IDs.Window(t, panes, l, floats)
+		win := tabWindow(b.IDs, t, panes, l, floats)
 		b.applyWindowZoom(&win, t.ID, panes, l, floats)
 		v.Windows = append(v.Windows, win)
 		active = active || t.ID == ws.ActiveTabID

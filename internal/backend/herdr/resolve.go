@@ -9,7 +9,6 @@ import (
 	"strings"
 	"uuid"
 
-	"github.com/elonnzhang/herdrex/internal/model"
 	"github.com/elonnzhang/herdrex/pkg/herdr/jsonapi"
 	"github.com/elonnzhang/herdrex/pkg/rex"
 	rexsvr "github.com/elonnzhang/herdrex/pkg/rex/server"
@@ -403,7 +402,7 @@ func (r *resolver) blockItem(p jsonapi.Pane) found {
 		"session_id": r.b.IDs.Rex("session", p.WorkspaceID),
 		"window_id":  r.b.IDs.Rex("window", p.TabID),
 		"block_id":   r.b.IDs.Rex("block", p.ID),
-		"label":      model.PaneLabel(p),
+		"label":      paneLabel(p),
 		"where":      where,
 	}
 }
@@ -524,7 +523,7 @@ func (r *resolver) filter(k string, ok func(id, label string) bool) []found {
 	case "block":
 		for _, p := range r.s.Panes {
 			if r.inSearch(p.WorkspaceID) && (r.window == "" || p.TabID == r.window) &&
-				ok(b.IDs.Rex("block", p.ID), model.PaneLabel(p)) {
+				ok(b.IDs.Rex("block", p.ID), paneLabel(p)) {
 				m = append(m, r.blockItem(p))
 			}
 		}

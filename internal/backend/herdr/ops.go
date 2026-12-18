@@ -589,7 +589,7 @@ func (b *Backend) collectSplitIDs(tab string, n *jsonapi.LayoutNode, path []bool
 	if n == nil || n.First == nil {
 		return out
 	}
-	out = append(out, b.IDs.SplitID(tab, path))
+	out = append(out, splitID(b.IDs, tab, path))
 	out = b.collectSplitIDs(tab, n.First, append(append([]bool{}, path...), false), out)
 	return b.collectSplitIDs(tab, n.Second, append(append([]bool{}, path...), true), out)
 }
@@ -965,7 +965,7 @@ func (b *Backend) activeFocus(ctx context.Context, ws string) (string, string) {
 // placement is a list_blocks item. Like Rex, it leaves owner out when the
 // block has none.
 func (b *Backend) placement(p jsonapi.Pane) map[string]any {
-	blk := b.IDs.Block(p)
+	blk := paneBlock(b.IDs, p)
 	m := map[string]any{
 		"placement": "placed", "window_id": b.IDs.Rex("window", p.TabID),
 		"block_id": blk.BlockID, "label": blk.Label, "creator_name": blk.CreatorName,

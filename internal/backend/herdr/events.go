@@ -1,7 +1,6 @@
 package herdr
 
 import (
-	"github.com/elonnzhang/herdrex/internal/model"
 	"github.com/elonnzhang/herdrex/pkg/herdr/jsonapi"
 	"github.com/elonnzhang/herdrex/pkg/rex"
 )
@@ -102,7 +101,7 @@ func (b *Backend) created(p jsonapi.Pane) []map[string]any {
 		"block_id":     block,
 		"creator_name": rex.TerminalCreator,
 		"flavor":       rex.ShellFlavor,
-		"label":        model.PaneLabel(p),
+		"label":        paneLabel(p),
 	})}
 	b.mu.Lock()
 	gen := b.procs[block].gen

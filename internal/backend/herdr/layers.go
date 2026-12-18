@@ -740,7 +740,7 @@ func (b *Backend) splitAbove(ctx context.Context, tab, pane string) string {
 	if !ok || len(pth) == 0 {
 		return ""
 	}
-	return b.IDs.SplitID(tab, pth[:len(pth)-1])
+	return splitID(b.IDs, tab, pth[:len(pth)-1])
 }
 
 // movePane is pane.move, returning the pane's id afterwards.

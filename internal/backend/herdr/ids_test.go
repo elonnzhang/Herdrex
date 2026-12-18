@@ -23,7 +23,7 @@ func TestWindowIDKind(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, id := range map[string]string{
-		"split":   b.IDs.SplitID("w1:t1", nil),
+		"split":   splitID(b.IDs, "w1:t1", nil),
 		"layer":   b.IDs.Rex("layer", "w1:t1"),
 		"session": session,
 	} {
