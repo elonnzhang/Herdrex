@@ -235,7 +235,7 @@ func netFlags(f *pflag.FlagSet, o *options, defaultHost, testHost string, port i
 	f.StringVar(&o.ip, "ip", "127.0.0.1", "address to serve Rex on: a loopback address, a Tailscale address, or a LAN\naddress with --lan")
 	f.IntVar(&o.port, "port", port, fmt.Sprintf("port to serve Rex on, for every address; if omitted, %d, or the first free one from %d through %d", port, fallbackFirst, fallbackLast))
 	f.StringVar(&o.listen, "listen", "", "ip:port to serve Rex on, instead of --ip and --port; or unix:///PATH to serve on that Unix socket\nalone (mode 0600), which another machine reaches as ssh://USER@HOST/PATH")
-	f.BoolVar(&o.ts, "ts", false, "also serve on this machine's Tailscale address, on --port")
+	f.BoolVar(&o.ts, "ts", false, "also serve on this machine's Tailscale IPv4 addresses, on --port")
 	f.StringArrayVar(&o.lan, "lan", nil, "also serve on LAN addresses; bare --lan uses en0, values select by prefix (192, 172, 10), ipv6, IP or CIDR; repeat to add addresses")
 	f.StringSliceVar(&o.allow, "allow", nil, "LAN addresses that may use the bridge, as networks in CIDR form, bare addresses or\n\"all\" for every address, comma-separated or repeated. Loopback and Tailscale callers always may; without\n--allow no LAN device may connect; \"all\" admits every address")
 	f.DurationVar(&o.allowFor, "allow-for", 0, "how long --allow admits LAN callers after start, such as 30m or 2h; after that only loopback and\nTailscale callers may connect. 0 means no limit")
@@ -338,13 +338,13 @@ func serveHost(parent context.Context, h host, t *sshTarget) (err error) {
 		log.Printf("%s: the backend is %s", prefix, op.where)
 	}
 	if op.attach != "" {
-		log.Printf("%s: to use it natively, run: %s", prefix, op.attach)
+		log.Printf("%s: to use it natively, run: %s", prefix, styleCmd(op.attach))
 	}
 	logAdmission(prefix, addrs, allowed)
 	if until := allowed.Until(); !until.IsZero() {
 		timer := time.AfterFunc(time.Until(until), func() {
 			n := allowed.CloseAllowed()
-			log.Printf("%s: --allow has expired; closed %d LAN connections, and LAN callers are refused from now on; loopback and Tailscale still may connect", prefix, n)
+			log.Printf("%s: %s; closed %d LAN connections, and LAN callers are refused from now on; loopback and Tailscale still may connect", prefix, styleWarn("--allow has expired"), n)
 		})
 		defer timer.Stop()
 	}
@@ -356,10 +356,10 @@ func serveHost(parent context.Context, h host, t *sshTarget) (err error) {
 		sshHint(hint, o.socket)
 	} else {
 		appHint(hint, cmp.Or(names[url], url))
-		showQRCodes(shownURLs(urls), allowed)
+		showQRCodes(urls, allowed)
 	}
 	if o.cleanup {
-		log.Printf("try `rex -S %s ls`; Ctrl+C undoes it all, except a host added in Rex.app", o.addHost)
+		log.Printf("try %s; Ctrl+C undoes it all, except a host added in Rex.app", styleCmd("rex -S "+o.addHost+" ls"))
 	}
 	reg := *o
 	reg.backend, reg.sock = in.backend, op.label
@@ -430,31 +430,10 @@ func listen(o *options, t *sshTarget) (listeners []net.Listener, urls []string, 
 	return listeners, urls, addrs, nil
 }
 
-// shown reports whether the log names a, one of addrs: an IPv6 address only
-// when none of addrs is IPv4, since Tailscale gives one of each and they reach
-// the same devices.
-func shown(a netip.Addr, addrs []netip.Addr) bool {
-	return !a.Unmap().Is6() || !slices.ContainsFunc(addrs, func(b netip.Addr) bool { return b.Unmap().Is4() })
-}
-
 // urlAddr is the address of an http:// URL that names one.
 func urlAddr(u string) (netip.AddrPort, bool) {
 	ap, err := netip.ParseAddrPort(strings.TrimPrefix(u, "http://"))
 	return ap, err == nil
-}
-
-// shownURLs are the URLs of urls the log names, as shown says.
-func shownURLs(urls []string) []string {
-	var addrs []netip.Addr
-	for _, u := range urls {
-		if ap, ok := urlAddr(u); ok {
-			addrs = append(addrs, ap.Addr())
-		}
-	}
-	return slices.DeleteFunc(slices.Clone(urls), func(u string) bool {
-		ap, ok := urlAddr(u)
-		return ok && !shown(ap.Addr(), addrs)
-	})
 }
 
 // tailscaleNames maps each Tailscale URL of urls to the same URL by the
@@ -480,40 +459,55 @@ func tailscaleNames(ctx context.Context, urls []string) map[string]string {
 	return names
 }
 
-// logListening logs each URL of urls the log names, a Tailscale one by its
-// name, with note.
+// logListening logs each of urls, a Tailscale one by its name, with note
+// under it.
 func logListening(prefix string, urls []string, names map[string]string, note string) {
-	for _, u := range shownURLs(urls) {
+	for _, u := range urls {
+		shown, detail := u, note
 		if name, ok := names[u]; ok {
 			ap, _ := urlAddr(u)
-			log.Printf("%s listening on %s (%s; %s)", prefix, name, ap.Addr(), note)
-		} else {
-			log.Printf("%s listening on %s (%s)", prefix, u, note)
+			shown, detail = name, ap.Addr().String()+"; "+note
 		}
+		logIndented(prefix+" listening on "+styleURL(shown), styleNote("("+detail+")"))
 	}
 }
 
-// logAdmission says, for every address that is not loopback, who may use it.
+// logAdmission says, for the addresses that are not loopback, who may use
+// them, once for all the addresses it says the same of.
 func logAdmission(prefix string, addrs []netip.AddrPort, allowed util.AllowList) {
-	all := make([]netip.Addr, len(addrs))
-	for i, a := range addrs {
-		all[i] = a.Addr()
-	}
+	var tailnet, lan []string
 	for _, a := range addrs {
-		if a.Addr().IsLoopback() || !shown(a.Addr(), all) {
-			continue
-		}
 		switch {
+		case a.Addr().IsLoopback():
 		case util.Tailscale(a.Addr()):
-			log.Printf("%s: no authentication on %s; every tailnet device that can reach it can use every pane", prefix, a.Addr())
-		case !allowed.Empty() && allowed.String() == util.AllowAll:
-			log.Printf("%s: no authentication on %s; --allow all admits every device that can reach it%s", prefix, a.Addr(), allowedUntil(allowed))
-		case !allowed.Empty():
-			log.Printf("%s: on %s only %s may connect from the LAN%s; every other LAN caller is refused", prefix, a.Addr(), allowed, allowedUntil(allowed))
+			tailnet = append(tailnet, a.Addr().String())
 		default:
-			log.Printf("%s: %s is served, but without --allow no device on the LAN may use it", prefix, a.Addr())
+			lan = append(lan, a.Addr().String())
 		}
 	}
+	if len(tailnet) > 0 {
+		log.Printf("%s: %s on %s; every tailnet device that can reach %s can use every pane", prefix, styleWarn("no authentication"), strings.Join(tailnet, ", "), them(tailnet))
+	}
+	if len(lan) == 0 {
+		return
+	}
+	on := strings.Join(lan, ", ")
+	switch {
+	case !allowed.Empty() && allowed.String() == util.AllowAll:
+		log.Printf("%s: %s on %s; --allow all admits every device that can reach %s%s", prefix, styleWarn("no authentication"), on, them(lan), allowedUntil(allowed))
+	case !allowed.Empty():
+		log.Printf("%s: on %s only %s may connect from the LAN%s; every other LAN caller is refused", prefix, on, styleWarn(allowed.String()), allowedUntil(allowed))
+	default:
+		log.Printf("%s: serving %s, but %s", prefix, on, styleWarn("without --allow no device on the LAN may use "+them(lan)))
+	}
+}
+
+// them is the pronoun for addrs: it, or them.
+func them(addrs []string) string {
+	if len(addrs) == 1 {
+		return "it"
+	}
+	return "them"
 }
 
 // oldSSHForm is the error for herdrex NAME ssh HOST, which --remote replaced,

@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -120,34 +121,46 @@ func TestRewriteLAN(t *testing.T) {
 	}
 }
 
-func TestLogListeningNamesIPv4AndTailscale(t *testing.T) {
-	old := util.TailscaleName
-	t.Cleanup(func() { util.TailscaleName = old })
+func TestLogListeningAndAdmission(t *testing.T) {
+	oldName, oldColor := util.TailscaleName, colorOK
+	t.Cleanup(func() { util.TailscaleName, colorOK = oldName, oldColor })
+	colorOK = func() bool { return false }
 	util.TailscaleName = func(_ context.Context, a netip.Addr) string {
 		if a == netip.MustParseAddr("100.66.0.1") {
 			return "mac.tail.ts.net"
 		}
 		return ""
 	}
-	urls := []string{
-		"http://127.0.0.1:7395",
-		"http://100.66.0.1:7395",
-		"http://100.66.0.2:7395",
-		"http://[fd7a:115c:a1e0::1]:7395",
-	}
+	urls := []string{"http://127.0.0.1:7395", "http://100.66.0.1:7395", "http://100.66.0.2:7395"}
 	var buf bytes.Buffer
 	log.SetOutput(&buf)
-	log.SetFlags(0)
-	t.Cleanup(func() { log.SetOutput(os.Stderr); log.SetFlags(log.LstdFlags) })
-	names := tailscaleNames(context.Background(), urls)
-	logListening("hx", urls, names, "hc: sock")
-	want := "hx listening on http://127.0.0.1:7395 (hc: sock)\n" +
-		"hx listening on http://mac.tail.ts.net:7395 (100.66.0.1; hc: sock)\n" +
-		"hx listening on http://100.66.0.2:7395 (hc: sock)\n"
-	if buf.String() != want {
-		t.Errorf("log:\n%s\nwant:\n%s", buf.String(), want)
+	log.SetFlags(log.LstdFlags)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	logListening("hx", urls, tailscaleNames(context.Background(), urls), "hc: sock")
+	var addrs []netip.AddrPort
+	for _, u := range urls {
+		ap, _ := urlAddr(u)
+		addrs = append(addrs, ap)
 	}
-	if got := shownURLs([]string{"http://[::1]:7395", "http://[fd7a:115c:a1e0::1]:7395"}); len(got) != 2 {
-		t.Errorf("IPv6 only: shown %v, want both", got)
+	logAdmission("hx", addrs, util.AllowList{})
+	indent := strings.Repeat(" ", len("2006/01/02 15:04:05 "))
+	var got []string
+	for line := range strings.Lines(buf.String()) {
+		if !strings.HasPrefix(line, " ") {
+			line = line[len(indent):]
+		}
+		got = append(got, line)
+	}
+	want := []string{
+		"hx listening on http://127.0.0.1:7395\n",
+		indent + "(hc: sock)\n",
+		"hx listening on http://mac.tail.ts.net:7395\n",
+		indent + "(100.66.0.1; hc: sock)\n",
+		"hx listening on http://100.66.0.2:7395\n",
+		indent + "(hc: sock)\n",
+		"hx: no authentication on 100.66.0.1, 100.66.0.2; every tailnet device that can reach them can use every pane\n",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("log:\n%s\nwant:\n%s", strings.Join(got, ""), strings.Join(want, ""))
 	}
 }

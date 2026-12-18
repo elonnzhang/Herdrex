@@ -435,8 +435,8 @@ func allowedUntil(allowed util.AllowList) string {
 // loopback included, then says when the LAN codes refuse every device.
 func showQRCodes(urls []string, allowed util.AllowList) {
 	closed, loopback := 0, ""
+	util.ShowQRCodes(urls, styleURL)
 	for _, url := range urls {
-		util.ShowQRCode(url)
 		ap, err := netip.ParseAddrPort(strings.TrimPrefix(url, "http://"))
 		if err != nil {
 			continue
@@ -448,7 +448,7 @@ func showQRCodes(urls []string, allowed util.AllowList) {
 		}
 	}
 	if closed > 0 && loopback != "" {
-		log.Printf("herdrex: this machine can use %s; devices that scan a LAN code are refused until --allow names their network", loopback)
+		log.Printf("herdrex: this machine can use %s; devices that scan a LAN code are refused until %s names their network", styleURL(loopback), styleWarn("--allow"))
 	}
 }
 
@@ -474,7 +474,7 @@ func appHint(name, url string) {
 	if name == "" {
 		name = defaultHost
 	}
-	log.Printf("to use it in Rex.app: Settings > Remote Host, add a host named %s at %s", name, url)
+	log.Printf("to use it in Rex.app: Settings > Remote Host, add a host named %s at %s", styleCmd(name), styleURL(url))
 }
 
 // sshHint tells how another machine reaches the bridge on the Unix socket at
@@ -484,7 +484,7 @@ func sshHint(name, path string) {
 	if name == "" {
 		name = defaultHost
 	}
-	log.Printf("from another machine: rex hosts add %s %s (or Rex.app: Settings > Remote Host); HOST may be your SSH alias for this machine", name, sshEndpoint(path))
+	log.Printf("from another machine: %s (or Rex.app: Settings > Remote Host); HOST may be your SSH alias for this machine", styleCmd("rex hosts add "+name+" "+sshEndpoint(path)))
 }
 
 // sshEndpoint is the ssh:// address of the socket at path on this machine,

@@ -92,6 +92,7 @@ func TestListenAddrs(t *testing.T) {
 		return []netip.Addr{
 			netip.MustParseAddr("192.168.1.5"),
 			netip.MustParseAddr("100.64.0.9"),
+			netip.MustParseAddr("fd7a:115c:a1e0::9"),
 			netip.MustParseAddr("127.0.0.1"),
 			netip.MustParseAddr("8.8.8.8"),
 		}, nil

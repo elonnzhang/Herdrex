@@ -232,7 +232,7 @@ rex -S http://127.0.0.1:7388 ls
 herdrex --ts --add-host=studio
 ```
 
-在 `127.0.0.1` 之外,另外监听这台机器的 Tailscale 地址(100.64.0.0/10、fd7a:115c:a1e0::/48),端口同 `--port`。Tailscale 允许连到这台机器的 tailnet 设备都能用,不需要 `--allow`:这些设备已经过 Tailscale 认证。免 `--allow` 只对连到 Tailscale 地址的连接成立:100.64.0.0/10 也是运营商和云上 VPC 的 CGNAT 网段,这个网段里的地址连到局域网地址时,和其他局域网设备一样要 `--allow`。`--ts` 按网段认 Tailscale 地址,本机某个不是 Tailscale 的网卡有 100.64.0.0/10 的地址时也会被监听,并对 tailnet 网段的来访免 `--allow`;这是已知的限制。其他设备连 herdrex 打印的 Tailscale 地址,例如 `http://100.64.0.9:7388`。
+在 `127.0.0.1` 之外,另外监听这台机器的 Tailscale IPv4 地址(100.64.0.0/10),端口同 `--port`;不监听 Tailscale 的 IPv6 地址。日志按 MagicDNS 域名显示这些地址,括号里附上 IP。Tailscale 允许连到这台机器的 tailnet 设备都能用,不需要 `--allow`:这些设备已经过 Tailscale 认证。免 `--allow` 只对连到 Tailscale 地址的连接成立:100.64.0.0/10 也是运营商和云上 VPC 的 CGNAT 网段,这个网段里的地址连到局域网地址时,和其他局域网设备一样要 `--allow`。`--ts` 按网段认 Tailscale 地址,本机某个不是 Tailscale 的网卡有 100.64.0.0/10 的地址时也会被监听,并对 tailnet 网段的来访免 `--allow`;这是已知的限制。其他设备连 herdrex 打印的 Tailscale 地址,例如 `http://100.64.0.9:7388`。
 
 ### 6.3 局域网 HTTP:`--lan` 和 `--allow`
 

@@ -13,6 +13,7 @@ Herdrex 把一个 Herdr server 当作 Rex host 提供出去。Rex.app 和 `rex` 
 - [Rex](https://www.superlogical.com/rex/docs):下载 [macOS 版 Rex.app](https://blob.superlogical.com/download/rex-app/preview/latest.dmg);Linux 只有 server,见 [Linux 安装](https://www.superlogical.com/rex/docs/linux/installation)。
 - [herdr](https://herdr.dev/)
 - [hc: herdr-core](https://herdr.dev/core/)
+- [tmux](https://tmux.app)
 - 用 `herdrex BACKEND --remote` 时,本机要有 `ssh`,另一台机器上要有对应的后端(Herdr、`hc`,或 3.2 及以上的 tmux)。
 - macOS 或 Linux。Herdrex 不能直接在 Windows 上运行;在 Windows 上请把它和 Herdr 都装在 [WSL](https://learn.microsoft.com/windows/wsl/) 里,WSL 就是 Linux。
 
@@ -151,7 +152,7 @@ SSH 服务端必须允许 Unix socket 转发(OpenSSH 默认允许)。经过不�
 桥接没有鉴权,所以默认只监听回环地址,只有本机能连。
 
 - `--listen unix:///PATH` 改在 Unix socket 上提供,权限 0600:只有你这个用户和 root 能连,在本机或经 `ssh -L`。
-- `--ts` 另外监听本机的 Tailscale 地址(100.64.0.0/10、fd7a:115c:a1e0::/48)。Tailscale 允许连到本机的 tailnet 设备都能用:这些设备已经过 Tailscale 认证。这只对连到 Tailscale 地址的连接成立:100.64.0.0/10 也是运营商和云上 VPC 的 CGNAT 网段,这个网段里的地址连到局域网地址时,和其他局域网设备一样要 `--allow`。`--ts` 按网段认地址,不是 Tailscale 的网卡有 100.64.0.0/10 的地址时也会被监听,这是已知的限制。
+- `--ts` 另外监听本机的 Tailscale IPv4 地址(100.64.0.0/10),日志按 MagicDNS 域名显示每一个。Tailscale 允许连到本机的 tailnet 设备都能用:这些设备已经过 Tailscale 认证。这只对连到 Tailscale 地址的连接成立:100.64.0.0/10 也是运营商和云上 VPC 的 CGNAT 网段,这个网段里的地址连到局域网地址时,和其他局域网设备一样要 `--allow`。`--ts` 按网段认地址,不是 Tailscale 的网卡有 100.64.0.0/10 的地址时也会被监听,这是已知的限制。
 - `--lan` 另外监听本机的局域网地址:不带值时用 `en0` 的局域网 IP,`192`、`172`、`10`、`ipv6`、具体 IP 或 CIDR 选择别的;要多个就重复写 `--lan`。`en0` 没有局域网 IP 时显式指定,例如 `--lan 192` 或 `--lan 192.168.1.5`。
 - 局域网地址会被监听,但没给 `--allow` 时局域网设备都连不上;`--allow` 给出允许连入的局域网网段或地址(CIDR 或单个地址,逗号分隔或重复),名单外的局域网连接一律回 403。`--allow all` 放开所有地址。`--allow-for 2h` 让 `--allow` 只在启动后的这段时间里有效(如 `30m`、`2h`),到点后局域网连接回 403,靠 `--allow` 连进来的连接也被关掉,回环和 Tailscale 不受影响;要和 `--allow` 一起用。所以只写 `--lan` 不会放开任何外部访问。
 

@@ -219,7 +219,8 @@ func defaultLAN(candidates []netip.Addr) (netip.Addr, error) {
 }
 
 // ListenSelected serves base, the LAN addresses selected by --lan and,
-// when requested, this machine's Tailscale addresses.
+// when requested, this machine's Tailscale IPv4 addresses. Tailscale gives
+// every device an IPv6 address as well, which reaches the same devices.
 func ListenSelected(base netip.AddrPort, lanAddrs []netip.Addr, wantTS bool) ([]netip.AddrPort, error) {
 	baseIP := base.Addr().Unmap()
 	switch {
@@ -247,12 +248,12 @@ func ListenSelected(base netip.AddrPort, lanAddrs []netip.Addr, wantTS bool) ([]
 		}
 		var found []netip.Addr
 		for _, a := range local {
-			if Tailscale(a) && !slices.Contains(found, a) {
+			if a.Is4() && Tailscale(a) && !slices.Contains(found, a) {
 				found = append(found, a)
 			}
 		}
 		if len(found) == 0 {
-			return nil, fmt.Errorf("--ts: this machine has no Tailscale address")
+			return nil, fmt.Errorf("--ts: this machine has no Tailscale IPv4 address")
 		}
 		slices.SortFunc(found, func(a, b netip.Addr) int { return a.Compare(b) })
 		for _, a := range found {
