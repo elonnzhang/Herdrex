@@ -39,10 +39,32 @@ func NewCLIDriver(t Target) *CLIDriver { return &CLIDriver{Target: t} }
 func (d *CLIDriver) run(ctx context.Context, args ...string) (string, error) {
 	if s := d.ctl.Load(); s != nil && viaControl(args) {
 		out, err := runControl(ctx, s, args)
-		if !errors.Is(err, errNotSent) {
+		switch {
+		case errors.Is(err, errNotSent), errors.Is(err, errStreamClosed) && readOnly(args):
+		case errors.Is(err, errStreamClosed) && killing(args):
+			if _, err := d.exec(ctx, args); err != nil && !IsNotFound(err) {
+				return "", err
+			}
+			return "", nil
+		default:
 			return out, err
 		}
 	}
+	return d.exec(ctx, args)
+}
+
+// readOnly says whether a command changes nothing, so that running it again
+// is harmless.
+func readOnly(args []string) bool {
+	switch name := commandName(args); name {
+	case "capture-pane", "display-message", "has-session", "show-options":
+		return true
+	default:
+		return strings.HasPrefix(name, "list-")
+	}
+}
+
+func (d *CLIDriver) exec(ctx context.Context, args []string) (string, error) {
 	cmd := d.Target.command(ctx, args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -68,14 +90,18 @@ func commandName(args []string) string {
 	return ""
 }
 
-// viaControl says whether a command can run through a control client. A
-// control client reads a command a line, and one that kills a session may
-// take the client's own with it before tmux answers.
+// viaControl says whether a command can run through a control client, which
+// reads a command a line.
 func viaControl(args []string) bool {
-	if strings.HasPrefix(commandName(args), "kill-") {
-		return false
-	}
 	return !slices.ContainsFunc(args, func(a string) bool { return strings.ContainsAny(a, "\r\n") })
+}
+
+// killing says whether a command kills something. tmux answers one that
+// takes the control client's own session before the client exits, but
+// commands sent after it then get no answer, and a kill that got none may
+// or may not have run.
+func killing(args []string) bool {
+	return strings.HasPrefix(commandName(args), "kill-")
 }
 
 // runControl runs a command through the control client and returns what
