@@ -2,10 +2,12 @@ package tmux
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -56,6 +58,7 @@ type cmdResult struct {
 type cmdEntry struct {
 	ch    chan cmdResult
 	after func() // runs in the reader goroutine, once the result is delivered
+	rest  int    // the entries after it in its command list, which tmux drops when it fails
 }
 
 type subscriber struct {
@@ -68,6 +71,8 @@ type sessionStream struct {
 	cmd   *exec.Cmd
 	stdin io.WriteCloser
 	done  chan struct{}
+
+	noRawPaste atomic.Bool // tmux knows no paste-buffer -S, and pastes control characters as they are
 
 	mu      sync.Mutex
 	pending []*cmdEntry
@@ -202,8 +207,13 @@ func (s *sessionStream) layoutChanged(line string) {
 func (s *sessionStream) deliver(lines []string, failed bool) {
 	s.mu.Lock()
 	var e *cmdEntry
+	var dropped []*cmdEntry
 	if len(s.pending) > 0 {
 		e, s.pending = s.pending[0], s.pending[1:]
+		if failed {
+			n := min(e.rest, len(s.pending))
+			dropped, s.pending = s.pending[:n], s.pending[n:]
+		}
 	}
 	s.mu.Unlock()
 	if e == nil {
@@ -217,6 +227,9 @@ func (s *sessionStream) deliver(lines []string, failed bool) {
 		}
 	}
 	e.ch <- res
+	for _, d := range dropped {
+		d.ch <- cmdResult{err: fmt.Errorf("not run: %w", res.err)}
+	}
 	if e.after != nil {
 		e.after()
 	}
@@ -264,7 +277,7 @@ func (s *sessionStream) send(line string, entries []*cmdEntry) error {
 func (s *sessionStream) batch(ctx context.Context, cmds []string, after func()) ([]cmdResult, error) {
 	entries := make([]*cmdEntry, len(cmds))
 	for i := range cmds {
-		entries[i] = &cmdEntry{ch: make(chan cmdResult, 1)}
+		entries[i] = &cmdEntry{ch: make(chan cmdResult, 1), rest: len(cmds) - 1 - i}
 	}
 	entries[len(entries)-1].after = after
 	if err := s.send(strings.Join(cmds, " ; "), entries); err != nil {
@@ -394,12 +407,72 @@ func (s *sessionStream) SubscribeAndCapture(ctx context.Context, paneID string, 
 	return c, cancel, nil
 }
 
-// SendBytes types data into the pane.
+// pasteFrom is the size from which input goes into a pane through a tmux
+// buffer rather than key by key: tmux takes ~30 ms to type 4 KiB, and ~3 ms
+// to paste it. Like tmux's own paste, it goes to the program even when the
+// pane is in a mode such as copy mode, which typed keys would drive.
+const pasteFrom = 256
+
+var pastes atomic.Uint64
+
+// SendBytes types data into the pane, or pastes it when it is long.
 func (s *sessionStream) SendBytes(ctx context.Context, paneID string, data []byte) error {
+	if len(data) >= pasteFrom && bytes.IndexByte(data, 0) < 0 { // a tmux string holds no NUL
+		return s.paste(ctx, paneID, data)
+	}
 	return sendBytes(ctx, paneID, data, func(ctx context.Context, cmd string) error {
 		_, err := s.exec(ctx, cmd)
 		return err
 	})
+}
+
+func (s *sessionStream) paste(ctx context.Context, paneID string, data []byte) error {
+	const chunk = 32 << 10
+	for len(data) > 0 {
+		n := min(len(data), chunk)
+		buf := tq(fmt.Sprintf("herdrex-%d-%d", os.Getpid(), pastes.Add(1)))
+		flags := "-dS" // -S keeps control characters, which tmux 3.6 and later replace
+		if s.noRawPaste.Load() {
+			flags = "-d"
+		}
+		res, err := s.batch(ctx, []string{
+			"set-buffer -b " + buf + " " + dq(data[:n]),
+			"paste-buffer " + flags + " -r -b " + buf + " -t " + tq(paneID),
+		}, nil)
+		if err != nil {
+			return err
+		}
+		if res[0].err != nil {
+			if msg := res[0].err.Error(); flags == "-dS" && (strings.Contains(msg, "unknown flag -S") || strings.Contains(msg, "usage: paste-buffer")) {
+				s.noRawPaste.Store(true)
+				continue
+			}
+			return res[0].err
+		}
+		if res[1].err != nil {
+			s.exec(ctx, "delete-buffer -b "+buf)
+			return res[1].err
+		}
+		data = data[n:]
+	}
+	return nil
+}
+
+// dq quotes b for a tmux command in double quotes, which, unlike tq's single
+// quotes, can hold any byte but NUL.
+func dq(b []byte) string {
+	var sb strings.Builder
+	sb.Grow(len(b) + len(b)/4 + 2)
+	sb.WriteByte('"')
+	for _, c := range b {
+		if c >= ' ' && c < 0x7f && c != '"' && c != '\\' && c != '$' {
+			sb.WriteByte(c)
+			continue
+		}
+		sb.Write([]byte{'\\', '0' + c>>6, '0' + c>>3&7, '0' + c&7})
+	}
+	sb.WriteByte('"')
+	return sb.String()
 }
 
 // ResizeWindow sets the size this client gives the window.

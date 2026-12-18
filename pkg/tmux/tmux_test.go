@@ -538,3 +538,77 @@ func TestRealTmuxCommandsThroughControl(t *testing.T) {
 		t.Fatalf("snapshot once the control client is gone: %v", err)
 	}
 }
+
+func TestRealTmuxPaste(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux is not installed")
+	}
+	t.Setenv("TMUX", "")
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	srv, err := StartIsolatedServer(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { srv.Stop(context.Background()) })
+	d := NewCLIDriver(srv.Target)
+
+	var want []byte
+	for len(want) < 40<<10 { // more than one buffer
+		for c := 1; c < 256; c++ {
+			want = append(want, byte(c))
+		}
+		want = append(want, "中文 $HOME #{pane_id} \"q\" \\ ; {x}\r\n"...)
+	}
+	out := filepath.Join(t.TempDir(), "got")
+	a, err := d.NewSession(ctx, SpawnParams{SessionName: "p", Width: 80, Height: 24, Argv: []string{"sh", "-c",
+		fmt.Sprintf("stty raw -echo -iexten; printf ready; head -c %d > %s; exec sleep 60", len(want), out)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		screen, err := d.FormatPane(ctx, a.PaneID, false, false, 0)
+		if err == nil && strings.Contains(screen, "ready") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the pane did not get ready: %q, %v", screen, err)
+		}
+	}
+	conn, err := d.OpenSessionStream(ctx, a.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	st := conn.(*sessionStream)
+
+	// A command list that fails part way leaves the next answers in step.
+	if _, _, err := st.SubscribeAndCapture(ctx, "%999", func([]byte) {}, func(int, int) {}); !IsNotFound(err) {
+		t.Fatalf("capture a missing pane: %v", err)
+	}
+	if got, err := st.exec(ctx, "display-message -p after"); err != nil || !slices.Equal(got, []string{"after"}) {
+		t.Fatalf("the command after a failed list got %q, %v", got, err)
+	}
+
+	if err := st.SendBytes(ctx, a.PaneID, want); err != nil {
+		t.Fatal(err)
+	}
+	var got []byte
+	for deadline := time.Now().Add(10 * time.Second); len(got) < len(want) && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		got, _ = os.ReadFile(out)
+	}
+	if !bytes.Equal(got, want) {
+		i := 0
+		for i < min(len(got), len(want)) && got[i] == want[i] {
+			i++
+		}
+		t.Fatalf("pasted %d bytes, want %d; they differ from byte %d: % x", len(got), len(want), i, got[i:min(len(got), i+48)])
+	}
+
+	if err := st.SendBytes(ctx, "%999", want[:1000]); !IsNotFound(err) {
+		t.Fatalf("paste into a missing pane: %v", err)
+	}
+	if bufs, err := d.exec(ctx, []string{"list-buffers"}); err != nil || bufs != "" {
+		t.Fatalf("buffers left: %q, %v", bufs, err)
+	}
+}
