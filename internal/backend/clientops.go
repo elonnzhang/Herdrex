@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -317,14 +318,20 @@ func (c *Common) ConfigGeneration() int64 {
 	return c.configGen
 }
 
-// TerminalCreator is the block_creator.list entry for the terminal blocks
-// of the Rex host hostID: the real server's, cut down to the methods and
-// events Herdrex serves.
-func TerminalCreator(hostID string) Creator {
+var parsedCreator = sync.OnceValue(func() Creator {
 	var c Creator
 	if err := json.Unmarshal(terminalCreator, &c); err != nil {
 		panic(err)
 	}
+	return c
+})
+
+// TerminalCreator is the block_creator.list entry for the terminal blocks
+// of the Rex host hostID: the real server's, cut down to the methods and
+// events Herdrex serves.
+// Every result shares one parsed API, which callers must not change.
+func TerminalCreator(hostID string) Creator {
+	c := parsedCreator()
 	if hostID != "" {
 		c.HostID = &hostID
 	}

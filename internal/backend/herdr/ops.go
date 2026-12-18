@@ -1007,7 +1007,7 @@ func hDescribeBlock(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"block": b.placement(x), "api": b.IDs.CreatorInfo()["api"]}, nil
+	return map[string]any{"block": b.placement(x)}, nil
 }
 
 // hasPane reports whether the subtree holds the pane.

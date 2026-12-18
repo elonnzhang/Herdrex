@@ -51,7 +51,13 @@ func (b *Backend) SessionCreate(ctx context.Context, c *rexsvr.Client, p *backen
 }
 
 func (b *Backend) SessionDescribeBlock(ctx context.Context, c *rexsvr.Client, p *backend.SessionDescribeBlockParams) (*backend.SessionDescribeBlockResult, error) {
-	return serve[backend.SessionDescribeBlockResult](ctx, b, c, hDescribeBlock, p)
+	r, err := serve[backend.SessionDescribeBlockResult](ctx, b, c, hDescribeBlock, p)
+	if err != nil {
+		return nil, err
+	}
+	api := backend.TerminalCreator(b.IDs.HostID).API
+	r.API = &api
+	return r, nil
 }
 
 func (b *Backend) SessionDestroy(ctx context.Context, c *rexsvr.Client, p *backend.SessionDestroyParams) error {

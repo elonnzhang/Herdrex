@@ -96,3 +96,32 @@ func sentEvents(t *testing.T) []string {
 	}
 	return slices.Sorted(maps.Keys(names))
 }
+
+// session.describe_block answers with the terminal creator's API.
+func TestDescribeBlockHasTheCreatorAPI(t *testing.T) {
+	f := newFakeHerdr(t)
+	f.edit(func(s *fakeState) {
+		s.addWorkspace("w1", "main")
+		s.addTab("w1", "w1:t1", "w1:p1")
+	})
+	b := registered(f.api)
+	if err := b.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := rexTestClient(t, b)
+	var r struct {
+		Block struct {
+			BlockID string `json:"block_id"`
+		} `json:"block"`
+		API struct {
+			Methods map[string]any `json:"methods"`
+		} `json:"api"`
+	}
+	bid := b.IDs.Rex("block", "w1:p1")
+	if err := c.Call(t.Context(), "session.describe_block", map[string]any{"session_id": b.IDs.Rex("session", "w1"), "block_id": bid}, &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.Block.BlockID != bid || len(r.API.Methods) == 0 {
+		t.Fatalf("describe_block = %+v", r)
+	}
+}
