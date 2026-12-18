@@ -25,13 +25,18 @@ import (
 type Record struct {
 	PID         int       `json:"pid"`
 	Version     string    `json:"version"`
+	Exe         string    `json:"exe,omitempty"`         // binary path that started this bridge
 	StartedAt   time.Time `json:"started_at"`
-	URLs        []string  `json:"urls"`                // where Rex reaches it, first the one to hand out
-	Backend     Backend   `json:"backend,omitempty"`   // "" / "herdr" for legacy Herdr, "hc" for herdr-core
-	HerdrSocket string    `json:"herdr_socket"`        // the Herdr/hc socket on this machine; for ssh, the forwarded one
-	SSHHost     string    `json:"ssh_host,omitempty"`  // --remote: [USER@]HOST[:PORT]
-	Temporary   bool      `json:"temporary,omitempty"` // --new: the Herdr server goes away with the bridge
-	Log         string    `json:"log,omitempty"`       // --daemon: its log file
+	URLs        []string  `json:"urls"`                  // where Rex reaches it, first the one to hand out
+	Backend     Backend   `json:"backend,omitempty"`     // "" / "herdr" for legacy Herdr, "hc" for herdr-core, "tmux" for tmux
+	HerdrSocket string    `json:"herdr_socket"`          // the Herdr/hc/tmux target; for ssh, the forwarded/remote one
+	SSHHost     string    `json:"ssh_host,omitempty"`    // --remote: [USER@]HOST[:PORT][/SOCKET]
+	Daemon      bool      `json:"daemon"`                // true for background (--daemon), false for foreground
+	Temporary   bool      `json:"temporary,omitempty"`   // --new: the server goes away with the bridge
+	OwnsServer  bool      `json:"owns_server,omitempty"` // --new or --start: stopping the bridge stops its server
+	AllowUntil  time.Time `json:"allow_until,omitempty"` // --allow-for: absolute expiry of LAN admission
+	Log         string    `json:"log,omitempty"`         // --daemon: its log file
+	Args        []string  `json:"args,omitempty"`        // --daemon: normalized CLI args to restart this bridge
 }
 
 // Backend support backend
@@ -126,6 +131,13 @@ func All(dir string) iter.Seq[Record] {
 			var r Record
 			if json.Unmarshal(b, &r) != nil || strconv.Itoa(r.PID)+".json" != name {
 				continue
+			}
+			// Normalize records written by older herdrex binaries before daemon/owns_server existed.
+			if r.Log != "" {
+				r.Daemon = true
+			}
+			if r.Temporary {
+				r.OwnsServer = true
 			}
 			if !alive(r.PID) {
 				os.Remove(path)

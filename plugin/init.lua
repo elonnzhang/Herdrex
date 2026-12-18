@@ -274,11 +274,13 @@ function M.setup(opts)
   end
 
   local function item(b)
+    local ver = (type(b.version) == "string" and b.version ~= "") and (" · " .. b.version) or ""
+    local mode = b.daemon == true and " · daemon" or (b.daemon == false and " · foreground" or "")
     return {
       id = tostring(b.pid),
       title = url_of(b),
       subtitle = what(b),
-      detail = "pid " .. b.pid,
+      detail = "pid " .. b.pid .. ver .. mode,
       icon = "server",
     }
   end
@@ -898,6 +900,9 @@ function M.setup(opts)
       bridge_items[#bridge_items + 1] = { id = "hc_prune", title = "hc prune", subtitle = "Remove all finished terminals", icon = "gear" }
     end
     bridge_items[#bridge_items + 1] = { id = "add", title = "Add as remote host…", subtitle = url_of(b), icon = "plus" }
+    if b.daemon == true and not b.temporary and not b.owns_server then
+      bridge_items[#bridge_items + 1] = { id = "restart", title = "Restart bridge", subtitle = "pid " .. b.pid, icon = "gear" }
+    end
     bridge_items[#bridge_items + 1] = { id = "stop", title = "Stop bridge", subtitle = "pid " .. b.pid, icon = "gear" }
     local choice = rex.ui.pick({
       title = url_of(b),
@@ -909,6 +914,13 @@ function M.setup(opts)
     if choice == "hc_rm" then return hc_rm(ctx, { pid = b.pid }) end
     if choice == "hc_prune" then return hc_prune(ctx, { pid = b.pid }, "prompt") end
     if choice == "add" then pcall(rex.client.queue, "client.host.add") end
+    if choice == "restart" then
+      local r = herdrex({ "restart", "--wait", "10s", tostring(b.pid) }, 35)
+      if not r.ok then
+        fail("herdrex restart: " .. trim(r.stderr .. "\n" .. r.stdout))
+      end
+      return { restarted = tostring(b.pid) }
+    end
     if choice == "stop" then return stop(ctx, { pid = b.pid }) end
     return nil
   end

@@ -191,3 +191,78 @@ func TestInstallBesideHomebrewInAnotherDirectory(t *testing.T) {
 		t.Fatalf("Homebrew's herdrex is now %q, want it untouched", got)
 	}
 }
+
+func TestInstallRestartsDaemonsUnlessDisabled(t *testing.T) {
+	root := installRoot(t)
+	dir := filepath.Join(root, "bin")
+	logFile := filepath.Join(root, "calls.log")
+
+	// Publish a recording stand-in binary that logs every invocation.
+	script := "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo \"herdrex version v0.2.2\"; exit 0; fi\nprintf '%s\\n' \"$*\" >> \"$CALL_LOG\"\n"
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	if err := tw.WriteHeader(&tar.Header{Name: "herdrex", Mode: 0o755, Size: int64(len(script))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write([]byte(script)); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	asset := fmt.Sprintf("herdrex_v0.2.2_%s_%s.tar.gz", runtime.GOOS, runtime.GOARCH)
+	release := filepath.Join(root, "release")
+	if err := os.WriteFile(filepath.Join(release, asset), buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sum := fmt.Sprintf("%x  %s\n", sha256.Sum256(buf.Bytes()), asset)
+	if err := os.WriteFile(filepath.Join(release, "checksums.txt"), []byte(sum), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Fresh install invokes restart --quiet-empty.
+	out, err := runInstall(t, root, dir, "HERDREX_VERSION=v0.2.2", "HERDREX_INSTALL_DIR="+dir, "CALL_LOG="+logFile)
+	if err != nil {
+		t.Fatalf("install.sh: %v\n%s", err, out)
+	}
+	calls, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(calls), "restart --outdated --quiet-empty") {
+		t.Fatalf("expected restart --outdated --quiet-empty call, got:\n%s", calls)
+	}
+
+	// 2. Re-running with same version and HERDREX_NO_RESTART=1 skips restart.
+	if err := os.WriteFile(logFile, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err = runInstall(t, root, dir, "HERDREX_VERSION=v0.2.2", "HERDREX_INSTALL_DIR="+dir, "CALL_LOG="+logFile, "HERDREX_NO_RESTART=1")
+	if err != nil {
+		t.Fatalf("install.sh no-restart: %v\n%s", err, out)
+	}
+	calls, err = os.ReadFile(logFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(strings.TrimSpace(string(calls))) != 0 {
+		t.Fatalf("HERDREX_NO_RESTART=1 should not invoke restart, got:\n%s", calls)
+	}
+
+	// 3. Re-running with same version (without HERDREX_NO_RESTART) still calls restart to upgrade stale daemons.
+	out, err = runInstall(t, root, dir, "HERDREX_VERSION=v0.2.2", "HERDREX_INSTALL_DIR="+dir, "CALL_LOG="+logFile)
+	if err != nil {
+		t.Fatalf("install.sh same-version restart: %v\n%s", err, out)
+	}
+	calls, err = os.ReadFile(logFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(calls), "restart --outdated --quiet-empty") {
+		t.Fatalf("same-version install should still invoke restart --outdated --quiet-empty, got:\n%s", calls)
+	}
+}

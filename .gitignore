@@ -34,6 +34,7 @@ go.work.sum
 
 # Local
 bin/
+.agt/
 __pycache__/
 *.pyc
 .DS_Store

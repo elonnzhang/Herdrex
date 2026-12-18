@@ -390,11 +390,14 @@ stop it with: kill 43985
 ## 9. 升级
 
 ```sh
-herdrex update            # 也可以写 herdrex upgrade
-herdrex update --dry-run  # 只打印要执行的命令
+herdrex update                 # 也可以写 herdrex upgrade
+herdrex update --dry-run       # 只打印要执行的命令（含将重启的 daemon）
+herdrex update --restart=false # 升级但不自动重启后台 daemon
+herdrex restart                # 用当前二进制重启全部后台 daemon（适合 brew upgrade / 本地编译后）
+herdrex restart 32489          # 仅重启指定 PID 的后台 daemon
 ```
 
-它按安装方式升级:Homebrew 装的执行 `brew update` 和 `brew upgrade elonnzhang/tap/herdrex`;`install.sh` 装的运行最新 release 标签下的 `install.sh`(不用 `main` 上的);在 `$GOBIN` 或 `$GOPATH/bin` 里的执行 `go install ...@latest`。看不出安装方式时(例如自己编译的),用 `--channel brew|go|script` 指定。已经在运行的 herdrex 不会换成新版本,要 `kill PID` 后重新启动。用法三要在远端升级。
+它按安装方式升级:Homebrew 装的执行 `brew update` 和 `brew upgrade elonnzhang/tap/herdrex`;`install.sh` 装的运行最新 release 标签下的 `install.sh`(不用 `main` 上的);在 `$GOBIN` 或 `$GOPATH/bin` 里的执行 `go install ...@latest`。看不出安装方式时(例如自己编译的),用 `--channel brew|go|script` 指定。升级完成后会自动委托新二进制的 `herdrex restart` 重启正在运行的后台 `--daemon` 桥接（保留原监听端口、后端目标和日志文件，兼容旧版无 `args` 的记录；加 `--restart=false` 可跳过）。通过 `brew upgrade`、`go install` 或本地编译更新二进制后，直接执行 `herdrex restart` 即可离线原地重启旧版后台 daemon。前台进程以及由 `--new`/`--start` 启动了后端 server 的桥接不会被自动停止。用法三要在远端升级。
 
 ## 10. 已知限制
 

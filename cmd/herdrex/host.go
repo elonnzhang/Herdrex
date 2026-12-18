@@ -22,6 +22,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/elonnzhang/herdrex/internal/backend"
+	"github.com/elonnzhang/herdrex/internal/programstatus"
 	"github.com/elonnzhang/herdrex/internal/registry"
 	"github.com/elonnzhang/herdrex/pkg/util"
 )
@@ -115,6 +116,11 @@ func logPrefix(h host) string {
 
 // runHost serves a host once its flags are read; tests replace it.
 var runHost = serveHost
+
+// newStatusReporter creates the foreground OSC 7501 reporter; tests replace it.
+var newStatusReporter = func(title string) *programstatus.Reporter {
+	return programstatus.NewReporter(title)
+}
 
 // hostCommand is herdrex NAME, with its test subcommand.
 func hostCommand(name, use string) *cobra.Command {
@@ -254,6 +260,22 @@ func netFlags(f *pflag.FlagSet, o *options, defaultHost, testHost string, port i
 // cleanup.
 func serveHost(parent context.Context, h host, t *sshTarget) (err error) {
 	o, in, prefix := h.opts(), h.info(), logPrefix(h)
+	ready := daemonReady()
+	if ready != nil {
+		defer ready.Close()
+	}
+	sigCtx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	var status *programstatus.Reporter
+	if ready == nil && !o.daemon && os.Getenv(daemonLogEnv) == "" {
+		status = newStatusReporter(prefix)
+		status.Report(programstatus.StateWorking, "starting")
+		defer func() {
+			status.Finish(err, sigCtx.Err() != nil)
+		}()
+	}
+
 	allowed, err := util.ParseAllow(o.allow)
 	if err != nil {
 		return err
@@ -278,12 +300,6 @@ func serveHost(parent context.Context, h host, t *sshTarget) (err error) {
 		}
 	}()
 
-	ready := daemonReady()
-	if ready != nil {
-		defer ready.Close()
-	}
-	sigCtx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	var undo undoStack
 	defer func() { err = errors.Join(err, undo.run()) }()
 
@@ -334,6 +350,7 @@ func serveHost(parent context.Context, h host, t *sshTarget) (err error) {
 	go func() { <-ctx.Done(); _ = srv.Close() }()
 	names := tailscaleNames(ctx, urls)
 	logListening(prefix, urls, names, in.name+": "+op.label)
+	status.Report(programstatus.StateWorking, "listening on "+cmp.Or(names[url], url))
 	if op.where != "" {
 		log.Printf("%s: the backend is %s", prefix, op.where)
 	}
@@ -363,7 +380,7 @@ func serveHost(parent context.Context, h host, t *sshTarget) (err error) {
 	}
 	reg := *o
 	reg.backend, reg.sock = in.backend, op.label
-	if unregister, err := register(reg, allURLs, url); err != nil {
+	if unregister, err := register(reg, allURLs, url, allowed.Until()); err != nil {
 		log.Printf("%s: not listed by herdrex ls: %v", prefix, err)
 	} else {
 		defer unregister()

@@ -25,6 +25,7 @@ func TestPackageBoundaries(t *testing.T) {
 		{"pkg/tmux", []string{"pkg/rex", "pkg/herdr", "pkg/hc", "internal", "cmd"}, false},
 		{"pkg/util", []string{"pkg/rex", "pkg/herdr", "pkg/hc", "pkg/tmux", "internal", "cmd"}, false},
 		{"internal", []string{"cmd"}, false},
+		{"internal/programstatus", []string{"pkg", "internal/backend", "internal/registry", "internal/e2e", "cmd"}, false},
 		{"internal/registry", []string{"cmd"}, false},
 		{"internal/e2e", []string{"cmd"}, false},
 		{"internal/backend", []string{"pkg/herdr", "pkg/hc", "pkg/tmux", "internal/backend/herdr", "internal/backend/hc", "internal/backend/tmux", "cmd"}, true},

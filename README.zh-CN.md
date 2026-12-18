@@ -33,7 +33,7 @@ curl -fsSL https://raw.githubusercontent.com/elonnzhang/Herdrex/main/install.sh 
 
 `install.sh` 按你的系统从最新的 [GitHub Release](https://github.com/elonnzhang/Herdrex/releases) 下载压缩包,用 `checksums.txt` 校验后,装到 PATH 上已有的 `herdrex` 旁边,没有就装到 `/usr/local/bin` 或 `~/.local/bin`。Homebrew 装的不动,提示改用 `brew upgrade`。再运行一次就是更新。`checksums.txt` 没有签名,和压缩包来自同一个 Release,只能发现下载损坏,发现不了 Release 被整个替换。`HERDREX_VERSION=v0.1.0` 指定版本,`HERDREX_INSTALL_DIR` 指定目录。推送 `v*` 标签后,GitHub Actions(`.github/workflows/release.yml`)会自动构建四个平台的压缩包并发布。`scripts/release.sh vX.Y.Z` 打标签并推送、等发布工作流跑完、核对压缩包,再更新 `elonnzhang/homebrew-tap` 里的 Homebrew formula(`scripts/bump-tap.sh`)。
 
-`herdrex update`(或 `herdrex upgrade`)按安装渠道升级:Homebrew 安装执行 `brew update` 和 `brew upgrade`,二进制在 `$GOBIN` 或 `$GOPATH/bin` 时执行 `go install ...@latest`,`install.sh` 装的则运行最新 release 标签下的 `install.sh`(不用 `main` 上的)。二进制在其他位置(例如自己编译的)时用 `--channel brew|go|script` 指定;`--dry-run` 只打印命令不执行。已经在运行的 herdrex 要重启后才会用新版本。
+`herdrex update`(或 `herdrex upgrade`)按安装渠道升级:Homebrew 安装执行 `brew update` 和 `brew upgrade`,二进制在 `$GOBIN` 或 `$GOPATH/bin` 时执行 `go install ...@latest`,`install.sh` 装的则运行最新 release 标签下的 `install.sh`(不用 `main` 上的)。二进制在其他位置(例如自己编译的)时用 `--channel brew|go|script` 指定;`--dry-run` 只打印命令不执行。升级完成后会自动调用新二进制的 `herdrex restart` 重启正在运行的后台 `--daemon` 桥接（`--restart=false` 可跳过；前台桥接以及 `--new`/`--start` 启动了后端 server 的桥接保持运行不动）。如果通过 `brew upgrade`、`go install` 或本地编译升级，直接运行 `herdrex restart`（或 `herdrex restart PID`）即可将已有后台 daemon 原地切到新版本。
 
 ## 用法
 
@@ -106,7 +106,7 @@ herdrex --daemon                           # 在后台运行,直到 kill PID
 
 没指定 `--port` 和 `--listen` 时,每个后端有自己的默认端口:Herdr 7388、hc 7389、tmux 7390,带 `--remote` 时是 17388、17389、17390。默认端口被占用时,从 7395 到 7400(带 `--remote` 时 17395 到 17400)取第一个空闲的;显式指定 `--port` 时按指定的来。启动时还会打印后端在哪里运行,以及用它自己的客户端直接连上去的命令,例如 `HERDR_SOCKET_PATH=… herdr`、`tmux -S … attach`,远端的则是 `ssh -t HOST …`。
 
-herdrex 在前台运行,直到 Ctrl+C。加 `--daemon` 改在后台运行,在自己的会话里,关掉终端也不退出:桥接开始服务后才返回,失败时打印原因;日志写到 `<用户缓存目录>/herdrex/herdrex-PORT.log`(`--log FILE` 指定别的文件)。用它打印的 pid `kill PID` 停止,效果与 Ctrl+C 相同。
+herdrex 在前台运行,直到 Ctrl+C（stderr 为终端时会上报 OSC 7501 程序状态，`app=herdrex`：启动与监听中为 `working`，Ctrl+C/SIGTERM 退出为 `idle`，启动失败或断连异常为 `error`，正常结束为 `clear`）。加 `--daemon` 改在后台运行,在自己的会话里,关掉终端也不退出:桥接开始服务后才返回,失败时打印原因;日志写到 `<用户缓存目录>/herdrex/herdrex-PORT.log`(`--log FILE` 指定别的文件)。用它打印的 pid `kill PID` 停止,效果与 Ctrl+C 相同。
 
 ### 提供另一台机器上的 Herdr
 
@@ -220,7 +220,7 @@ herdrex rex uninstall
 
 无论当前焦点在哪个 session，Rex.app 都在本机执行这些动作，因此启动和列出的都是本机的桥接。浮动 TUI 只能在本机的 session 中打开:在其他 host 的 session 里 pane 会跑在远端，而在 herdrex host 的 session 里它本身就是一个 Herdr pane，Herdr 不允许嵌套运行。
 
-这些动作调用的命令也可以单独使用:`herdrex ls [--json]` 列出本机正在运行的桥接（每个桥接记录在 `$XDG_STATE_HOME/herdrex/bridges` 下），`herdrex stop PID... | --all` 像 Ctrl+C 一样停止它们，`herdrex rex hc ls [--all] | focus TERMINAL | rm TERMINAL... | prune` 则用来查看、聚焦跳转或清理运行中 `herdrex hc` 桥接上的终端（未启动 `herdrex hc` 时直接报错提示）。
+这些动作调用的命令也可以单独使用:`herdrex ls [--json]` 列出本机正在运行的桥接，包含运行模式是前台还是后台 daemon（JSON 中为 `"daemon": true|false`，表格中为 `MODE` 列；每个桥接记录在 `$XDG_STATE_HOME/herdrex/bridges` 下），`herdrex restart [PID... | --all]` 用当前二进制重启后台 `--daemon` 桥接，`herdrex stop PID... | --all` 像 Ctrl+C 一样停止它们，`herdrex rex hc ls [--all] | focus TERMINAL | rm TERMINAL... | prune` 则用来查看、聚焦跳转或清理运行中 `herdrex hc` 桥接上的终端（未启动 `herdrex hc` 时直接报错提示）。
 
 ## 通知
 

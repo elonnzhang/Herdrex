@@ -11,6 +11,7 @@
 #                          is left alone: update it with brew upgrade.
 #   HERDREX_DOWNLOAD_BASE  URL of the directory that holds the archives and
 #                          checksums.txt (default: the release's download URL)
+#   HERDREX_NO_RESTART     set to 1 to skip restarting running --daemon bridges
 set -eu
 
 repo=elonnzhang/Herdrex
@@ -93,6 +94,16 @@ record() {
     warn "could not write $marker; herdrex update will ask for --channel"
 }
 
+restart_daemons() {
+  [ "${HERDREX_NO_RESTART:-}" = "1" ] && return 0
+  if "$dir/herdrex" restart --quiet-empty --dry-run >/dev/null 2>&1; then
+    "$dir/herdrex" restart --outdated --quiet-empty ||
+      warn "not every running daemon bridge restarted; run: $dir/herdrex restart"
+  else
+    say "a herdrex that is already running keeps the old version until you restart it"
+  fi
+}
+
 installed=
 if [ -x "$dir/herdrex" ]; then
   installed=$("$dir/herdrex" --version 2>/dev/null | awk '{ print $NF }') || installed=
@@ -100,6 +111,7 @@ fi
 if [ "$installed" = "$version" ]; then
   say "herdrex $version is already installed in $dir"
   record
+  restart_daemons
   exit 0
 fi
 
@@ -139,4 +151,4 @@ other=$(command -v herdrex 2>/dev/null || true)
 if [ -n "$other" ] && [ "$other" != "$dir/herdrex" ]; then
   warn "another herdrex comes first on PATH: $other"
 fi
-say "a herdrex that is already running keeps the old version until you restart it"
+restart_daemons

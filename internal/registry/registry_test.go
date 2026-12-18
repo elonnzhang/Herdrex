@@ -1,9 +1,11 @@
 package registry
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -81,5 +83,44 @@ func TestAliveNeedsHerdrex(t *testing.T) {
 	}
 	if defaultAlive(1 << 30) {
 		t.Fatal("a pid that does not exist counts")
+	}
+}
+
+func TestRecordDaemonJSONAndLegacyNormalization(t *testing.T) {
+	// Foreground record must always serialize "daemon": false (no omitempty).
+	fgBytes, err := json.Marshal(Record{PID: 1, URLs: []string{"http://127.0.0.1:7388"}, Daemon: false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(fgBytes), `"daemon":false`) {
+		t.Fatalf("foreground JSON missing explicit daemon=false: %s", fgBytes)
+	}
+
+	// Daemon record serializes "daemon": true.
+	bgBytes, err := json.Marshal(Record{PID: 2, URLs: []string{"http://127.0.0.1:7389"}, Daemon: true, Log: "/tmp/a.log"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(bgBytes), `"daemon":true`) {
+		t.Fatalf("daemon JSON missing daemon=true: %s", bgBytes)
+	}
+
+	// Legacy record written by older herdrex (has "log", no "daemon" key) normalizes to Daemon=true.
+	dir := t.TempDir()
+	alive = func(int) bool { return true }
+	t.Cleanup(func() { alive = defaultAlive })
+	legacy := `{"pid":42,"version":"0.2.1","started_at":"2026-01-01T00:00:00Z","urls":["http://127.0.0.1:7388"],"herdr_socket":"/tmp/h.sock","temporary":true,"log":"/tmp/h.log"}`
+	if err := os.WriteFile(filepath.Join(dir, "42.json"), []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec, ok := Find(dir, 42)
+	if !ok {
+		t.Fatal("legacy record not found")
+	}
+	if !rec.Daemon {
+		t.Errorf("legacy record with log should normalize Daemon=true, got false")
+	}
+	if !rec.OwnsServer {
+		t.Errorf("legacy temporary record should normalize OwnsServer=true, got false")
 	}
 }
