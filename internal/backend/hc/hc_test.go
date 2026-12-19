@@ -174,7 +174,7 @@ func TestBackendEndToEndOpsStreamingStatusAndUploads(t *testing.T) {
 	}, nil); err != nil {
 		t.Fatal(err)
 	}
-	fs.UpdateTerminal(t1, func(t *hcctl.Terminal) { t.Status = "working" })
+	fs.UpdateTerminal(t1, func(t *hcctl.Terminal) { t.Status = hcctl.Status{State: "working"} })
 	if err := b.Refresh(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -297,7 +297,7 @@ func TestBackendEndToEndOpsStreamingStatusAndUploads(t *testing.T) {
 	// 5. OSC 7501 status change -> program_status.
 	nowMS := time.Now().UnixMilli()
 	fs.UpdateTerminal(t2Addr, func(t *hcctl.Terminal) {
-		t.Status = "blocked"
+		t.Status = hcctl.Status{State: "blocked"}
 		t.StatusMS = &nowMS
 	})
 	if err := b.Refresh(ctx); err != nil {

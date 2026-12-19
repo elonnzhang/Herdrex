@@ -584,7 +584,7 @@ func printHCTerminals(w io.Writer, res hc.ListResult, all bool) error {
 			t.CanonicalAddress(),
 			cmp.Or(t.Name, "-"),
 			formatHCTerminalState(t),
-			cmp.Or(string(t.Status), "-"),
+			cmp.Or(t.Status.State, "-"),
 			formatHCTerminalCommand(t),
 			cmp.Or(t.CWD, "-"),
 		)

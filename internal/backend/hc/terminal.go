@@ -131,10 +131,11 @@ func (b *Backend) TerminalProgramStatus(ctx context.Context, _ *server.Client, t
 	res := &backend.TerminalProgramStatusResult{Records: []backend.TerminalProgramStatusResultRecord{}}
 	if blk := w.ByAddr[addr]; blk != nil {
 		if rec := b.statusRecord(blk.Terminal); rec != nil {
-			res.Records = append(res.Records, backend.TerminalProgramStatusResultRecord{
-				State:     rec["state"].(string),
-				UpdatedAt: rec["updated_at"].(string),
-			})
+			var r backend.TerminalProgramStatusResultRecord
+			if err := convert(rec, &r); err != nil {
+				return nil, err
+			}
+			res.Records = append(res.Records, r)
 		}
 	}
 	return res, nil

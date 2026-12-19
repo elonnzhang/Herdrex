@@ -53,7 +53,7 @@ func TestLabelsAndStatusUnmarshal(t *testing.T) {
 	if tObj.MachineName() != "vps" || tObj.LocalID() != "t7" {
 		t.Fatalf("machine=%q local=%q", tObj.MachineName(), tObj.LocalID())
 	}
-	if tObj.Labels["rex.session"] != "api" || tObj.Labels["herdr.space"] != "sp1" || tObj.Status != "working" {
+	if tObj.Labels["rex.session"] != "api" || tObj.Labels["herdr.space"] != "sp1" || tObj.Status.State != "working" {
 		t.Fatalf("unexpected parsed terminal: %+v", tObj)
 	}
 
@@ -65,7 +65,7 @@ func TestLabelsAndStatusUnmarshal(t *testing.T) {
 	}`), &tArr); err != nil {
 		t.Fatal(err)
 	}
-	if tArr.Labels["rex.session"] != "web" || tArr.Labels["rex.window"] != "w1" || tArr.Status != "blocked" {
+	if tArr.Labels["rex.session"] != "web" || tArr.Labels["rex.window"] != "w1" || tArr.Status.State != "blocked" {
 		t.Fatalf("unexpected array-label terminal: %+v", tArr)
 	}
 }
@@ -80,5 +80,30 @@ func TestReadFrameRejectsOversizedUint32(t *testing.T) {
 		if !errors.Is(err, ErrFrameTooLarge) {
 			t.Fatalf("ReadFrame(len=0x%x): err=%v, want ErrFrameTooLarge", n, err)
 		}
+	}
+}
+
+// hc 0.1.23 reports a terminal's status as an object, as hc get --json
+// printed it for Claude Code 2.1.353 at its folder trust prompt.
+func TestStatusObjectUnmarshal(t *testing.T) {
+	var term Terminal
+	if err := json.Unmarshal([]byte(`{"address":"t1","status":{"app":"claude-code","kind":"permission","msg":"trust this folder","state":"blocked"}}`), &term); err != nil {
+		t.Fatal(err)
+	}
+	want := Status{State: "blocked", App: "claude-code", Kind: "permission", Msg: "trust this folder"}
+	if term.Status != want {
+		t.Fatalf("status = %+v, want %+v", term.Status, want)
+	}
+	// It goes back out the same way, so the fake server serves it as hc does.
+	b, err := json.Marshal(term.Status)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var again Status
+	if err := json.Unmarshal(b, &again); err != nil || again != want {
+		t.Fatalf("round trip %s = %+v, %v", b, again, err)
+	}
+	if b, _ := json.Marshal(Status{}); string(b) != "null" {
+		t.Errorf("no status marshals as %s, want null", b)
 	}
 }

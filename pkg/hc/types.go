@@ -80,37 +80,55 @@ func (l Labels) Clone() Labels {
 	return Labels(maps.Clone(l))
 }
 
-// StatusWord unmarshals hc's status field whether encoded as a string
-// ("idle", "working", "done", "blocked", "error"), null, or an object
-// containing "word" or "state".
-type StatusWord string
+// Status is a terminal's program status as hc reports it: the state word
+// ("idle", "working", "done", "blocked", "error") and, when the program said
+// them in its OSC 7501 report, its app, what a blocked program waits for
+// (kind) and a message. hc sends an object, a bare string or null; older
+// builds name the state "word".
+type Status struct {
+	State string
+	App   string
+	Kind  string
+	Msg   string
+}
 
-func (w *StatusWord) UnmarshalJSON(data []byte) error {
+func (st *Status) UnmarshalJSON(data []byte) error {
 	s := strings.TrimSpace(string(data))
+	*st = Status{}
 	if s == "" || s == "null" {
-		*w = ""
 		return nil
 	}
 	if strings.HasPrefix(s, `"`) {
-		var str string
-		if err := json.Unmarshal(data, &str); err != nil {
-			return err
-		}
-		*w = StatusWord(str)
-		return nil
+		return json.Unmarshal(data, &st.State)
 	}
 	if strings.HasPrefix(s, "{") {
 		var obj struct {
 			Word  string `json:"word"`
 			State string `json:"state"`
+			App   string `json:"app"`
+			Kind  string `json:"kind"`
+			Msg   string `json:"msg"`
 		}
 		if err := json.Unmarshal(data, &obj); err != nil {
 			return err
 		}
-		*w = StatusWord(cmp.Or(obj.Word, obj.State))
-		return nil
+		*st = Status{State: cmp.Or(obj.State, obj.Word), App: obj.App, Kind: obj.Kind, Msg: obj.Msg}
 	}
 	return nil
+}
+
+// MarshalJSON writes the status as hc does: null for none, else an object.
+func (st Status) MarshalJSON() ([]byte, error) {
+	if st == (Status{}) {
+		return []byte("null"), nil
+	}
+	type field struct {
+		State string `json:"state"`
+		App   string `json:"app,omitempty"`
+		Kind  string `json:"kind,omitempty"`
+		Msg   string `json:"msg,omitempty"`
+	}
+	return json.Marshal(field(st))
 }
 
 // SignalString unmarshals a terminal's signal field whether encoded as a JSON
@@ -174,7 +192,7 @@ type Terminal struct {
 	Parent     string       `json:"parent,omitempty"`
 	Labels     Labels       `json:"labels,omitempty"`
 	State      string       `json:"state,omitempty"` // "live" or "finished"
-	Status     StatusWord   `json:"status,omitempty"`
+	Status     Status       `json:"status"`
 	StatusMS   *int64       `json:"status_ms,omitempty"`
 	AgentSince *int64       `json:"agent_since,omitempty"`
 	Title      string       `json:"title,omitempty"`

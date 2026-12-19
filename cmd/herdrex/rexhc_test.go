@@ -120,7 +120,7 @@ func TestRexHCLSRMAndPrune(t *testing.T) {
 	t1 := fs.AddTerminal(hc.Terminal{
 		Name:   "dev",
 		CWD:    "/srv/app",
-		Status: "working",
+		Status: hc.Status{State: "working"},
 		Argv:   []string{"zsh"},
 		Labels: hc.Labels{"env": "dev"},
 	})

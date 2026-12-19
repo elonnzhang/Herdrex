@@ -19,9 +19,11 @@ type procState struct {
 	name string
 }
 
+// statusState is a terminal's status as hc last reported it and when it
+// first did.
 type statusState struct {
-	word string
-	at   time.Time
+	status hcctl.Status
+	at     time.Time
 }
 
 type sessionEvent struct {
@@ -57,13 +59,12 @@ func (b *Backend) seedInitialBlockStateLocked(w *World) {
 			ps.name = t.Foreground.Name
 		}
 		b.procs[block] = ps
-		word := string(t.Status)
-		if isKnownStatus(word) {
+		if isKnownStatus(t.Status.State) {
 			at := time.Now()
 			if t.StatusMS != nil && *t.StatusMS > 0 {
 				at = time.UnixMilli(*t.StatusMS)
 			}
-			b.statuses[addr] = statusState{word: word, at: at}
+			b.statuses[addr] = statusState{status: t.Status, at: at}
 		}
 	}
 }
@@ -440,13 +441,13 @@ func (b *Backend) emitBlockDiffs(prev, cur *World) {
 					"record": rec,
 					"reason": "report",
 				})
-			} else if isKnownStatus(string(ot.Status)) {
+			} else if isKnownStatus(ot.Status.State) {
 				emitBlockEvent(b.Srv.SessionEvent, sid, block, "program_status_removed", map[string]any{
 					"ids":    []string{""},
 					"reason": "foreground",
 				})
 			}
-			if what := statusAttention(string(ct.Status)); b.Notify && what != "" {
+			if what := statusAttention(ct.Status.State); b.Notify && what != "" && ot.Status.State != ct.Status.State {
 				body := sessionContext(cur, addr)
 				emitBlockEvent(b.Srv.SessionEvent, sid, block, "desktop_notification", map[string]any{
 					"title": cmp.Or(ct.Name, foregroundOrCmd(ct), "agent") + " " + what,
@@ -548,11 +549,10 @@ func statusAttention(s string) string {
 }
 
 func (b *Backend) statusRecord(t hcctl.Terminal) map[string]any {
-	word := string(t.Status)
 	addr := t.CanonicalAddress()
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !isKnownStatus(word) {
+	if !isKnownStatus(t.Status.State) {
 		delete(b.statuses, addr)
 		return nil
 	}
@@ -561,14 +561,30 @@ func (b *Backend) statusRecord(t hcctl.Terminal) map[string]any {
 		at = time.UnixMilli(*t.StatusMS)
 	}
 	s, ok := b.statuses[addr]
-	if !ok || s.word != word {
-		s = statusState{word: word, at: at}
+	if !ok || s.status != t.Status {
+		s = statusState{status: t.Status, at: at}
 		b.statuses[addr] = s
 	}
-	return map[string]any{
-		"state":      s.word,
+	rec := map[string]any{
+		"state":      s.status.State,
 		"updated_at": s.at.UTC().Format(time.RFC3339Nano),
 	}
+	// The fields of the program's report, as native Rex keeps them: kind
+	// only for blocked, effective_app is app for the root record.
+	if s.status.Kind != "" && s.status.State == "blocked" {
+		rec["kind"] = s.status.Kind
+	}
+	if s.status.App != "" {
+		rec["app"] = s.status.App
+		rec["effective_app"] = s.status.App
+	}
+	if s.status.Msg != "" {
+		rec["msg"] = s.status.Msg
+	}
+	if fg := t.Foreground; fg != nil && fg.PID > 0 {
+		rec["owner"] = map[string]any{"pid": fg.PID, "name": fg.Name}
+	}
+	return rec
 }
 
 func pwdOf(t hcctl.Terminal) string {
