@@ -1,0 +1,12 @@
+//go:build !darwin && !linux
+
+package util
+
+import "errors"
+
+// ForegroundGroup reads no process here: herdrex reads processes in-process
+// only on macOS and Linux.
+func ForegroundGroup(int) (int, error) { return 0, errors.ErrUnsupported }
+
+// GroupLeader reads no process here, as ForegroundGroup.
+func GroupLeader(int) (Process, error) { return Process{}, errors.ErrUnsupported }

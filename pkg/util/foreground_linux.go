@@ -1,0 +1,55 @@
+package util
+
+import (
+	"bytes"
+	"errors"
+	"io/fs"
+	"os"
+	"strconv"
+)
+
+// stat is the comm and tpgid of pid, from /proc/<pid>/stat.
+func stat(pid int) (string, int, error) {
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", 0, ErrNoForeground
+	}
+	if err != nil {
+		return "", 0, err
+	}
+	return parseStat(b)
+}
+
+// ForegroundGroup is the foreground process group of the controlling
+// terminal of pid, such as a tmux pane's pane_pid.
+func ForegroundGroup(pid int) (int, error) {
+	_, tpgid, err := stat(pid)
+	if err != nil {
+		return 0, err
+	}
+	if tpgid <= 0 {
+		return 0, ErrNoForeground
+	}
+	return tpgid, nil
+}
+
+// GroupLeader is the process that leads process group pgid, the one whose
+// pid is pgid.
+func GroupLeader(pgid int) (Process, error) {
+	comm, _, err := stat(pgid)
+	if err != nil {
+		return Process{}, err
+	}
+	cmdline, err := os.ReadFile("/proc/" + strconv.Itoa(pgid) + "/cmdline")
+	if errors.Is(err, fs.ErrNotExist) {
+		return Process{}, ErrNoForeground
+	}
+	if err != nil {
+		return Process{}, err
+	}
+	argv0, _, _ := bytes.Cut(cmdline, []byte{0})
+	if len(argv0) == 0 {
+		return Process{}, errors.New("cmdline: no argv[0]")
+	}
+	return Process{PID: pgid, Name: comm, Argv0: string(argv0)}, nil
+}

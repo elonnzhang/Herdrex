@@ -1,13 +1,18 @@
 package tmux
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/elonnzhang/herdrex/internal/backend"
+	"github.com/elonnzhang/herdrex/pkg/rex"
 	tmuxctl "github.com/elonnzhang/herdrex/pkg/tmux"
 )
 
@@ -134,5 +139,44 @@ func waitReads(t *testing.T, fake *tmuxctl.FakeServer, n int) {
 			t.Fatalf("ps ran %d times, want %d", len(fake.ForegroundReads()), n)
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// A tmux server on this machine has its panes' foreground read in-process,
+// from each pane_pid, so it needs no ps: with sh and ps failing, the
+// foreground still has its argv0.
+func TestForegroundWithoutPS(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux is not installed")
+	}
+	t.Setenv("TMUX", "")
+	srv, err := tmuxctl.StartIsolatedServer(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { srv.Stop(context.Background()) })
+	f := newFixture(t, tmuxctl.NewCLIDriver(srv.Target), srv.Target.Label())
+	var created backend.SessionCreateResult
+	f.must(t, "session.create", map[string]any{"label": "fg", "initial_windows": []map[string]any{{"layout": map[string]any{"block": map[string]any{
+		"flavor": rex.ShellFlavor, "options": map[string]any{"cwd": "/tmp", "command": []string{"sleep", "600"}},
+	}}}}}, &created)
+	sid, bid := created.SessionID, created.InitialWindows[0].BlockIDs[0]
+
+	bin := t.TempDir()
+	for _, name := range []string{"sh", "ps"} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	var p backend.TerminalProcessResult
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		f.must(t, "block.method", map[string]any{"session_id": sid, "block_id": bid, "method": "process"}, &p)
+		if p.Foreground != nil && val(p.Foreground.Argv0) == "sleep" {
+			break
+		}
+	}
+	if p.Foreground == nil || p.Foreground.Name != "sleep" || val(p.Foreground.Argv0) != "sleep" {
+		t.Fatalf("process foreground = %+v, want name sleep argv0 sleep", p.Foreground)
 	}
 }

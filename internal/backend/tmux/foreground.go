@@ -2,10 +2,12 @@ package tmux
 
 import (
 	"context"
+	"errors"
 	"log"
 	"time"
 
 	tmuxctl "github.com/elonnzhang/herdrex/pkg/tmux"
+	"github.com/elonnzhang/herdrex/pkg/util"
 )
 
 const (
@@ -19,34 +21,79 @@ const (
 	defaultForegroundFullEvery = 5 * time.Second
 )
 
-// readForegrounds reads with ps the foreground process of the panes'
-// terminals, and keeps it by pane. When ps fails it forgets theirs, so that
-// each pane's own process stands in, as before herdrex read ps, and logs the
-// failure once.
+// readForegrounds reads the foreground process of the panes' terminals, and
+// keeps it by pane. For a tmux server on this machine it reads each pane's
+// in-process, from its pane_pid, and runs ps only for the panes that read
+// fails for; for another, ps runs where tmux runs. When ps fails it forgets
+// the foreground of the panes it was to read, so that each pane's own
+// process stands in, as before herdrex read ps, and logs the failure once.
 func (b *Backend) readForegrounds(ctx context.Context, panes []tmuxctl.Pane) {
-	ttys := make([]string, 0, len(panes))
-	for _, p := range panes {
+	read := map[string]tmuxctl.Foreground{} // pane id -> its foreground
+	ps := panes
+	if b.local() {
+		ps = nil
+		for _, p := range panes {
+			fg, err := localForeground(p.PID)
+			switch {
+			case err == nil:
+				read[p.ID] = fg
+			case !errors.Is(err, util.ErrNoForeground):
+				ps = append(ps, p)
+			}
+		}
+	}
+	ttys := make([]string, 0, len(ps))
+	for _, p := range ps {
 		if p.TTY != "" {
 			ttys = append(ttys, p.TTY)
 		}
 	}
-	if len(ttys) == 0 {
+	if len(ttys) > 0 {
+		fgs, err := b.D.Foregrounds(ctx, ttys)
+		b.mu.Lock()
+		if err != nil && !b.psFailed {
+			log.Printf("tmux: reading foreground processes: %v; using each pane's own process", err)
+		}
+		b.psFailed = err != nil
+		b.mu.Unlock()
+		for _, p := range ps {
+			if fg, ok := fgs[p.TTY]; ok && p.TTY != "" {
+				read[p.ID] = fg
+			}
+		}
+	} else if len(ps) == len(panes) {
 		return
 	}
-	fgs, err := b.D.Foregrounds(ctx, ttys)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if err != nil && !b.psFailed {
-		log.Printf("tmux: reading foreground processes: %v; using each pane's own process", err)
-	}
-	b.psFailed = err != nil
 	for _, p := range panes {
-		if fg, ok := fgs[p.TTY]; ok && p.TTY != "" {
+		if fg, ok := read[p.ID]; ok {
 			b.foregrounds[p.ID] = fg
 		} else {
 			delete(b.foregrounds, p.ID)
 		}
 	}
+}
+
+// local is whether tmux runs on this machine, where herdrex can read its
+// panes' processes itself.
+func (b *Backend) local() bool {
+	d, ok := b.D.(*tmuxctl.CLIDriver)
+	return ok && b.Files == nil && len(d.Target.Via) == 0
+}
+
+// localForeground is the process group leader in the foreground of the
+// terminal of the process pid, read in-process.
+func localForeground(pid int) (tmuxctl.Foreground, error) {
+	if pid <= 0 {
+		return tmuxctl.Foreground{}, errors.ErrUnsupported
+	}
+	pgid, err := util.ForegroundGroup(pid)
+	if err != nil {
+		return tmuxctl.Foreground{}, err
+	}
+	p, err := util.GroupLeader(pgid)
+	return tmuxctl.Foreground{PID: p.PID, Name: p.Name, Argv0: p.Argv0}, err
 }
 
 // foregroundOf is the pane's foreground process: what ps last found in the
