@@ -259,13 +259,13 @@ func paneContext(s *jsonapi.Snapshot, p jsonapi.Pane) string {
 }
 
 // processChanged sends process_changed when the foreground process differs
-// from the last one reported for the block.
-func (b *Backend) processChanged(ctx context.Context, sid, block, pane string) {
-	r, err := termProcess(ctx, b, pane)
+// from the last one reported for the block. It returns the pid of the
+// pane's shell, or 0 when Herdr did not say.
+func (b *Backend) processChanged(ctx context.Context, sid, block, pane string) int {
+	res, shell, err := processInfo(ctx, b, pane)
 	if err != nil {
-		return
+		return 0
 	}
-	res := r.(map[string]any)
 	fg, _ := res["foreground"].(map[string]any)
 	pid, name, argv0 := 0, "", ""
 	if fg != nil {
@@ -277,12 +277,13 @@ func (b *Backend) processChanged(ctx context.Context, sid, block, pane string) {
 	last, seen := b.procs[block]
 	if seen && last.pid == pid && last.name == name && last.argv0 == argv0 {
 		b.mu.Unlock()
-		return
+		return shell
 	}
 	payload := map[string]any{"generation": last.gen + 1, "foreground": res["foreground"]}
 	b.procs[block] = proc{gen: last.gen + 1, pid: pid, name: name, argv0: argv0}
 	b.mu.Unlock()
 	emitBlockEvent(b.Srv.SessionEvent, sid, block, "process_changed", payload)
+	return shell
 }
 
 // paneSession is the Rex session of a Herdr pane, from the last snapshot.

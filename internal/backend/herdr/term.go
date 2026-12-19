@@ -38,6 +38,15 @@ func (b *Backend) paneSize(ctx context.Context, id string) (cols, rows int) {
 // exit status, so the bridge assumes it runs as the same user as Herdr and
 // leaves last_exit null. Like Rex, it returns argv0 but no other arguments.
 func termProcess(ctx context.Context, b *Backend, pane string) (any, error) {
+	r, _, err := processInfo(ctx, b, pane)
+	if err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+// processInfo is termProcess's result, and the pid of the pane's shell.
+func processInfo(ctx context.Context, b *Backend, pane string) (map[string]any, int, error) {
 	var r struct {
 		Info struct {
 			ShellPID int `json:"shell_pid"`
@@ -52,7 +61,7 @@ func termProcess(ctx context.Context, b *Backend, pane string) (any, error) {
 		} `json:"process_info"`
 	}
 	if err := b.call(ctx, "pane.process_info", map[string]any{"pane_id": pane}, &r); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	var uid int
 	name := ""
@@ -89,7 +98,7 @@ func termProcess(ctx context.Context, b *Backend, pane string) (any, error) {
 			child = proc
 		}
 	}
-	return map[string]any{"last_exit": nil, "child": child, "foreground": fg, "ancestors": nil, "home": home}, nil
+	return map[string]any{"last_exit": nil, "child": child, "foreground": fg, "ancestors": nil, "home": home}, r.Info.ShellPID, nil
 }
 
 // hBlockEvent forwards keys, pastes, mouse and wheel events. Focus has no

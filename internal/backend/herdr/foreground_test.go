@@ -2,10 +2,12 @@ package herdr
 
 import (
 	"encoding/json"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/elonnzhang/herdrex/pkg/herdr/jsonapi"
+	"github.com/elonnzhang/herdrex/pkg/util"
 )
 
 // Herdr tells of no program starting in a pane unless its title or
@@ -22,7 +24,9 @@ func TestProcessChangedOnProgramStart(t *testing.T) {
 			"foreground_processes": []map[string]any{{"pid": 100, "name": "sh", "argv": []string{"-sh"}, "cwd": "/tmp"}},
 		}}
 	})
+	groups := &groupStandIn{groups: map[int]int{100: 100}}
 	b, conn := newRexBridge(t, f)
+	b.ForegroundGroup = groups.read
 	b.ForegroundEvery = 20 * time.Millisecond
 	go b.WatchForegrounds(t.Context())
 	call(t, conn, "session.attach", P{"session_id": b.IDs.Rex("session", "w1")}, nil)
@@ -33,6 +37,7 @@ func TestProcessChangedOnProgramStart(t *testing.T) {
 			"foreground_processes": []map[string]any{{"pid": 101, "name": "btop", "argv": []string{"btop"}, "cwd": "/tmp"}},
 		}
 	})
+	groups.set(100, 101)
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		for _, e := range drain(t, conn) {
@@ -47,6 +52,225 @@ func TestProcessChangedOnProgramStart(t *testing.T) {
 			t.Fatal("no process_changed for btop")
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// For a Herdr on this machine the bridge asks Herdr for a pane's processes
+// only when the foreground process group of the pane's terminal changed,
+// which it reads itself from the shell's pid.
+func TestForegroundReadsFollowGroup(t *testing.T) {
+	f := newFakeHerdr(t)
+	f.edit(func(s *fakeState) {
+		s.addWorkspace("w1", "one")
+		s.addTab("w1", "w1:t1", "w1:p1")
+		s.procs = map[string]map[string]any{"w1:p1": {
+			"shell_pid": 100, "foreground_process_group_id": 100,
+			"foreground_processes": []map[string]any{{"pid": 100, "name": "sh", "argv": []string{"-sh"}, "cwd": "/tmp"}},
+		}}
+	})
+	groups := &groupStandIn{groups: map[int]int{100: 100}}
+	b, conn := newRexBridge(t, f)
+	b.ForegroundGroup = groups.read
+	b.ForegroundEvery = 10 * time.Millisecond
+	b.ForegroundFullEvery = time.Hour
+	go b.WatchForegrounds(t.Context())
+	call(t, conn, "session.attach", P{"session_id": b.IDs.Rex("session", "w1")}, nil)
+	procReads := func() (n int) {
+		f.edit(func(s *fakeState) { n = s.procReads })
+		return n
+	}
+	var changed []string // the argv0 of each process_changed
+	collect := func() {
+		for _, e := range drain(t, conn) {
+			var p struct {
+				Foreground map[string]any `json:"foreground"`
+			}
+			if e.Name == "block_event/process_changed" && json.Unmarshal(e.Payload, &p) == nil {
+				argv0, _ := p.Foreground["argv0"].(string)
+				changed = append(changed, argv0)
+			}
+		}
+	}
+
+	groups.waitReads(t, 5)
+	base := procReads()
+	groups.waitReads(t, groups.count()+20)
+	if n := procReads() - base; n != 0 {
+		t.Fatalf("%d pane.process_info calls over 20 sweeps with the same group, want none", n)
+	}
+
+	f.edit(func(s *fakeState) {
+		s.procs["w1:p1"] = map[string]any{
+			"shell_pid": 100, "foreground_process_group_id": 101,
+			"foreground_processes": []map[string]any{{"pid": 101, "name": "btop", "argv": []string{"btop"}, "cwd": "/tmp"}},
+		}
+	})
+	groups.set(100, 101)
+	deadline := time.Now().Add(5 * time.Second)
+	for collect(); len(changed) == 0 || changed[len(changed)-1] != "btop"; collect() {
+		if time.Now().After(deadline) {
+			t.Fatalf("process_changed %v, want one for btop", changed)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	groups.waitReads(t, groups.count()+20)
+	collect()
+	// Once in the new group, and once more in case the first came before
+	// the program's exec.
+	if n := procReads() - base; n != 2 {
+		t.Errorf("%d pane.process_info calls after the group changed once, want 2", n)
+	}
+	if want := []string{"-sh", "btop"}; len(changed) != 2 || changed[0] != want[0] || changed[1] != want[1] {
+		t.Errorf("process_changed argv0s %v, want %v", changed, want)
+	}
+}
+
+// A program that replaces another in the same process group, as exec does,
+// leaves the group as it was: the bridge reads every pane all the same each
+// ForegroundFullEvery.
+func TestForegroundFullSweep(t *testing.T) {
+	f := newFakeHerdr(t)
+	f.edit(func(s *fakeState) {
+		s.addWorkspace("w1", "one")
+		s.addTab("w1", "w1:t1", "w1:p1")
+		s.procs = map[string]map[string]any{"w1:p1": {
+			"shell_pid": 100, "foreground_process_group_id": 101,
+			"foreground_processes": []map[string]any{{"pid": 101, "name": "bash", "argv": []string{"/bin/bash"}, "cwd": "/tmp"}},
+		}}
+	})
+	groups := &groupStandIn{groups: map[int]int{100: 101}}
+	b, conn := newRexBridge(t, f)
+	b.ForegroundGroup = groups.read
+	b.ForegroundEvery = 10 * time.Millisecond
+	b.ForegroundFullEvery = 100 * time.Millisecond
+	go b.WatchForegrounds(t.Context())
+	call(t, conn, "session.attach", P{"session_id": b.IDs.Rex("session", "w1")}, nil)
+	groups.waitReads(t, 3)
+
+	f.edit(func(s *fakeState) {
+		s.procs["w1:p1"]["foreground_processes"] = []map[string]any{{"pid": 101, "name": "btop", "argv": []string{"btop"}, "cwd": "/tmp"}}
+	})
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		for _, e := range drain(t, conn) {
+			var p struct {
+				Foreground map[string]any `json:"foreground"`
+			}
+			if e.Name == "block_event/process_changed" && json.Unmarshal(e.Payload, &p) == nil && p.Foreground["argv0"] == "btop" {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no process_changed for btop in the same group")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// A shell gives the terminal to a new process group between its fork and
+// the child's exec: Herdr, asked then, still names the shell. The bridge
+// asks again on the next sweep, and so reports the program that exec
+// started.
+func TestForegroundGroupBeforeExec(t *testing.T) {
+	f := newFakeHerdr(t)
+	f.edit(func(s *fakeState) {
+		s.addWorkspace("w1", "one")
+		s.addTab("w1", "w1:t1", "w1:p1")
+		s.procs = map[string]map[string]any{"w1:p1": {
+			"shell_pid": 100, "foreground_process_group_id": 100,
+			"foreground_processes": []map[string]any{{"pid": 100, "name": "sh", "argv": []string{"-sh"}, "cwd": "/tmp"}},
+		}}
+	})
+	groups := &groupStandIn{groups: map[int]int{100: 100}}
+	b, conn := newRexBridge(t, f)
+	b.ForegroundGroup = groups.read
+	b.ForegroundEvery = 10 * time.Millisecond
+	b.ForegroundFullEvery = time.Hour
+	go b.WatchForegrounds(t.Context())
+	call(t, conn, "session.attach", P{"session_id": b.IDs.Rex("session", "w1")}, nil)
+	groups.waitReads(t, 5)
+
+	// The first ask in group 101 finds the forked shell, before its exec;
+	// btop runs from the next.
+	forked := false
+	f.edit(func(s *fakeState) {
+		s.failMethod = func(method string, _ map[string]any) string {
+			if method != "pane.process_info" || groups.get(100) != 101 {
+				return ""
+			}
+			if forked {
+				s.procs["w1:p1"] = map[string]any{
+					"shell_pid": 100, "foreground_process_group_id": 101,
+					"foreground_processes": []map[string]any{{"pid": 101, "name": "btop", "argv": []string{"btop"}, "cwd": "/tmp"}},
+				}
+			}
+			forked = true
+			return ""
+		}
+	})
+	groups.set(100, 101)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		for _, e := range drain(t, conn) {
+			var p struct {
+				Foreground map[string]any `json:"foreground"`
+			}
+			if e.Name == "block_event/process_changed" && json.Unmarshal(e.Payload, &p) == nil && p.Foreground["argv0"] == "btop" {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no process_changed for btop after the group changed before its exec")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// groupStandIn stands in for the foreground process group of the terminals
+// of the fake's shells, which run no process: shell pid -> group.
+type groupStandIn struct {
+	mu     sync.Mutex
+	groups map[int]int
+	reads  int
+}
+
+func (g *groupStandIn) read(pid int) (int, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.reads++
+	if group, ok := g.groups[pid]; ok {
+		return group, nil
+	}
+	return 0, util.ErrNoForeground
+}
+
+func (g *groupStandIn) get(pid int) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.groups[pid]
+}
+
+func (g *groupStandIn) set(pid, group int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.groups[pid] = group
+}
+
+func (g *groupStandIn) count() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.reads
+}
+
+// waitReads waits until the bridge has read some shell's group n times.
+func (g *groupStandIn) waitReads(t *testing.T, n int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for g.count() < n {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d group reads, want %d", g.count(), n)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 

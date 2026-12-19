@@ -42,6 +42,14 @@ type Backend struct {
 	// ForegroundEvery is how often WatchForegrounds reads the foreground
 	// process of attached sessions' panes; 0 is once a second.
 	ForegroundEvery time.Duration
+	// ForegroundFullEvery is how often WatchForegrounds asks Herdr for the
+	// processes of every attached pane, even one whose foreground process
+	// group stayed as it was; 0 is every 30 seconds.
+	ForegroundFullEvery time.Duration
+	// ForegroundGroup is the foreground process group of the terminal of a
+	// pane's shell, by the shell's pid, for a Herdr on this machine; nil is
+	// util.ForegroundGroup.
+	ForegroundGroup func(shellPID int) (int, error)
 
 	// Listeners describes the endpoints serving this backend, primary first,
 	// for server.status. Left empty when unknown (such as in httptest).

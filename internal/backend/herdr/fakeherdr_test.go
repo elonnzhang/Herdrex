@@ -48,6 +48,7 @@ type fakeState struct {
 	reads       int                                          // pane.read calls answered from screens
 	scrolls     int                                          // pane.scroll calls for panes with screens
 	procs       map[string]map[string]any                    // pane -> its pane.process_info; missing is unsupported
+	procReads   int                                          // pane.process_info calls
 }
 
 func newFakeHerdr(t *testing.T) *fakeHerdr {
@@ -228,6 +229,7 @@ func (f *fakeHerdr) result(method string, p map[string]any) (any, string) {
 	}
 	switch method {
 	case "pane.process_info":
+		s.procReads++
 		id, _ := p["pane_id"].(string)
 		if info, ok := s.procs[id]; ok {
 			return map[string]any{"type": "pane_process_info", "process_info": info}, ""
