@@ -43,10 +43,11 @@ func termProcess(ctx context.Context, b *Backend, pane string) (any, error) {
 			ShellPID int `json:"shell_pid"`
 			FgPGID   int `json:"foreground_process_group_id"`
 			Procs    []struct {
-				PID  int      `json:"pid"`
-				Name string   `json:"name"`
-				Argv []string `json:"argv"`
-				CWD  string   `json:"cwd"`
+				PID   int      `json:"pid"`
+				Name  string   `json:"name"`
+				Argv  []string `json:"argv"`
+				Argv0 string   `json:"argv0"`
+				CWD   string   `json:"cwd"`
 			} `json:"foreground_processes"`
 		} `json:"process_info"`
 	}
@@ -71,8 +72,12 @@ func termProcess(ctx context.Context, b *Backend, pane string) (any, error) {
 		if name != "" {
 			proc["user"] = name
 		}
-		if len(p.Argv) > 0 { // Herdr's argv0 field drops the login dash; argv[0] keeps it
+		// Herdr's argv0 field drops a login shell's dash, which argv[0]
+		// keeps; it is all there is when Herdr sends no argv, as for pi.
+		if len(p.Argv) > 0 {
 			proc["argv0"] = p.Argv[0]
+		} else if p.Argv0 != "" {
+			proc["argv0"] = p.Argv0
 		}
 		if p.CWD != "" {
 			proc["cwd"] = p.CWD

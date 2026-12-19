@@ -47,6 +47,7 @@ type fakeState struct {
 	screens     map[string]*fakeScreen                       // pane -> rows that pane.get and pane.read report
 	reads       int                                          // pane.read calls answered from screens
 	scrolls     int                                          // pane.scroll calls for panes with screens
+	procs       map[string]map[string]any                    // pane -> its pane.process_info; missing is unsupported
 }
 
 func newFakeHerdr(t *testing.T) *fakeHerdr {
@@ -226,6 +227,12 @@ func (f *fakeHerdr) result(method string, p map[string]any) (any, string) {
 		return r, ""
 	}
 	switch method {
+	case "pane.process_info":
+		id, _ := p["pane_id"].(string)
+		if info, ok := s.procs[id]; ok {
+			return map[string]any{"type": "pane_process_info", "process_info": info}, ""
+		}
+		return nil, "unsupported"
 	case "ping":
 		return map[string]any{"type": "pong", "version": "0.9.5", "protocol": 22}, ""
 	case "session.snapshot":

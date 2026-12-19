@@ -135,6 +135,7 @@ func (h *herdrOptions) open(ctx context.Context, r *remote, undo *undoStack) (*o
 		go b.Watch(ctx)
 		go b.WatchStatus(ctx)
 		go b.Poll(ctx, 5*time.Second) // safety net if an event is missed
+		go b.WatchForegrounds(ctx)
 	}
 	op.label = o.sock
 	return op, nil

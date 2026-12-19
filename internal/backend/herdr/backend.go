@@ -39,6 +39,10 @@ type Backend struct {
 	// RemotePATH is the remote host's $PATH for path_prepend under --remote.
 	RemotePATH string
 
+	// ForegroundEvery is how often WatchForegrounds reads the foreground
+	// process of attached sessions' panes; 0 is once a second.
+	ForegroundEvery time.Duration
+
 	// Listeners describes the endpoints serving this backend, primary first,
 	// for server.status. Left empty when unknown (such as in httptest).
 	Listeners []backend.Listener

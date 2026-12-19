@@ -96,9 +96,10 @@ func longestRun(seq []string, pos map[string]int) map[string]bool {
 
 // proc is what process_changed last reported for a block.
 type proc struct {
-	gen  int
-	pid  int
-	name string
+	gen   int
+	pid   int
+	name  string
+	argv0 string
 }
 
 // paneEvents compares each surviving pane with its previous state and sends
@@ -192,7 +193,23 @@ func (b *Backend) statusRecord(p jsonapi.Pane) map[string]any {
 		s = status{state: p.AgentStatus, at: time.Now()}
 		b.statuses[p.ID] = s
 	}
-	return map[string]any{"state": s.state, "updated_at": s.at.UTC().Format(time.RFC3339Nano)}
+	rec := map[string]any{"state": s.state, "updated_at": s.at.UTC().Format(time.RFC3339Nano)}
+	if app := agentApps[p.Agent]; app != "" {
+		rec["app"] = app
+		rec["effective_app"] = app
+	}
+	if fg, ok := b.procs[b.IDs.Rex("block", p.ID)]; ok && fg.pid > 0 {
+		rec["owner"] = map[string]any{"pid": fg.pid, "name": fg.name}
+	}
+	return rec
+}
+
+// agentApps maps Herdr's agent ids (src/detect/manifests in Herdr 0.9.5) to
+// the app the agent reports itself as with OSC 7501, which Rex shows. Only
+// agents whose report is known are here; the others get no app.
+var agentApps = map[string]string{
+	"claude": "claude-code",
+	"pi":     "pi",
 }
 
 // attention is what an agent's new status asks of the user, in the words of
@@ -250,19 +267,20 @@ func (b *Backend) processChanged(ctx context.Context, sid, block, pane string) {
 	}
 	res := r.(map[string]any)
 	fg, _ := res["foreground"].(map[string]any)
-	pid, name := 0, ""
+	pid, name, argv0 := 0, "", ""
 	if fg != nil {
 		pid, _ = fg["pid"].(int)
 		name, _ = fg["name"].(string)
+		argv0, _ = fg["argv0"].(string)
 	}
 	b.mu.Lock()
 	last, seen := b.procs[block]
-	if seen && last.pid == pid && last.name == name {
+	if seen && last.pid == pid && last.name == name && last.argv0 == argv0 {
 		b.mu.Unlock()
 		return
 	}
 	payload := map[string]any{"generation": last.gen + 1, "foreground": res["foreground"]}
-	b.procs[block] = proc{gen: last.gen + 1, pid: pid, name: name}
+	b.procs[block] = proc{gen: last.gen + 1, pid: pid, name: name, argv0: argv0}
 	b.mu.Unlock()
 	emitBlockEvent(b.Srv.SessionEvent, sid, block, "process_changed", payload)
 }
