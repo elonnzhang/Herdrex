@@ -1,0 +1,81 @@
+name: Bug report
+description: Something in Herdrex does not work as described.
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Herdrex version
+      description: Output of `herdrex --version`.
+      placeholder: herdrex version 0.2.3
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How you installed it
+      options:
+        - Homebrew
+        - install.sh
+        - go install
+        - Built from source
+    validations:
+      required: true
+  - type: dropdown
+    id: backend
+    attributes:
+      label: Backend
+      options:
+        - Herdr (herdrex)
+        - herdr-core (herdrex hc)
+        - tmux (herdrex tmux)
+        - Herdr over SSH (herdrex --remote)
+        - hc or tmux over SSH (herdrex hc/tmux --remote)
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Rex version and OS
+      placeholder: Rex 1.0.2-preview.2, macOS 26
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command
+      description: The exact herdrex command line you ran.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Start Claude Code in a pane.
+        2. Open the host in Rex.
+        3. Look at the sidebar.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Raw output and logs
+      description: |
+        Output that shows the problem, such as `hc get <terminal> --json`, `herdrex ls`, or the bridge log.
+        `--daemon` writes the log to `<user cache dir>/herdrex/herdrex-PORT.log` (`~/Library/Caches/herdrex/` on macOS).
+        Remove anything private, such as host names or paths, first.
+      render: text

@@ -1,0 +1,28 @@
+name: Feature request
+description: Something Herdrex should do that it does not.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What you are trying to do and what gets in the way today.
+    validations:
+      required: true
+  - type: dropdown
+    id: backend
+    attributes:
+      label: Backend
+      multiple: true
+      options:
+        - Herdr (herdrex)
+        - herdr-core (herdrex hc)
+        - tmux (herdrex tmux)
+        - SSH (--remote)
+        - Rex plugin
+        - All
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: How it could work, if you have an idea. Note what the backend or Rex already offers for it.

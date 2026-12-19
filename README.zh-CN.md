@@ -234,7 +234,7 @@ pane 里的 agent 需要处理(blocked)或完成(done)时,桥接给 Rex.app 发 
 
 ## 开发
 
-用 `sh scripts/check.sh` 构建,运行 `go vet` 和离线测试。
+用 `sh scripts/check.sh` 构建,运行 `go vet` 和离线测试。报告 bug 和提交 PR 的流程见 [CONTRIBUTING.md](CONTRIBUTING.md)(英文)。
 
 ## 文档
 

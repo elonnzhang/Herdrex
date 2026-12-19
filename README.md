@@ -231,7 +231,7 @@ When an agent in a pane is blocked or done, the bridge sends Rex.app a `desktop_
 
 ## Development
 
-Run `sh scripts/check.sh` for the build, vet, and offline tests.
+Run `sh scripts/check.sh` for the build, vet, and offline tests. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to report bugs and send pull requests.
 
 ## Docs
 
