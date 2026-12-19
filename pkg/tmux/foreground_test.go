@@ -54,3 +54,16 @@ func TestParseForegrounds(t *testing.T) {
 		t.Errorf("rows without tpgid gave %v", got)
 	}
 }
+
+// ps lists only the terminals asked for, by the names ps takes, and leaves
+// out a name it could not pass to sh as it is.
+func TestPSForegroundsCommand(t *testing.T) {
+	got := psForegrounds([]string{"/dev/ttys003", "/dev/pts/3", "/dev/tty;rm", "ttys9"})
+	want := "ps -ww -t ttys003,pts/3,ttys9 -o pid=,tpgid=,tty=,ucomm= && echo --herdrex-ps-- && ps -ww -t ttys003,pts/3,ttys9 -o pid=,args="
+	if got != want {
+		t.Fatalf("psForegrounds =\n%s\nwant\n%s", got, want)
+	}
+	if got := psForegrounds([]string{"/dev/tty;rm"}); got != "" {
+		t.Errorf("psForegrounds of no usable terminal = %q, want none", got)
+	}
+}

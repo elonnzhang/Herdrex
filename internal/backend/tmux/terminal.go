@@ -9,6 +9,7 @@ import (
 	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/pkg/rex"
 	"github.com/elonnzhang/herdrex/pkg/rex/server"
+	tmuxctl "github.com/elonnzhang/herdrex/pkg/tmux"
 )
 
 // scrollbackLines is how much history terminal.format reads above the screen.
@@ -98,7 +99,7 @@ func (b *Backend) TerminalProcess(ctx context.Context, _ *server.Client, t backe
 		}
 		res.Child = child
 	}
-	b.readForegrounds(ctx)
+	b.readForegrounds(ctx, []tmuxctl.Pane{pane})
 	b.mu.Lock()
 	fg := b.foregroundOf(addr, pane)
 	b.mu.Unlock()

@@ -37,9 +37,11 @@ type Backend struct {
 	Files      backend.Files      // where the panes' files are; nil for this machine
 	Hostname   string             // the machine tmux runs on, for pwd; "" for this one
 	RemotePATH string             // remote $PATH for path_prepend under --remote
-	// ForegroundEvery is how often WatchForegrounds reads the panes'
-	// foreground processes; 0 is once a second.
-	ForegroundEvery time.Duration
+	// ForegroundEvery is how often WatchForegrounds asks tmux what the
+	// attached panes run, and ForegroundFullEvery how often it reads them
+	// all with ps; 0 is once a second and every 5 seconds.
+	ForegroundEvery     time.Duration
+	ForegroundFullEvery time.Duration
 
 	home    string
 	git     *gitCache

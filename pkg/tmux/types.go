@@ -190,9 +190,9 @@ type Driver interface {
 	FormatPane(ctx context.Context, paneID string, escapeANSI, keepSpaces bool, scrollbackLines int) (string, error)
 	ClearHistory(ctx context.Context, paneID string) error
 	OpenSessionStream(ctx context.Context, sessionID string) (SessionStreamConn, error)
-	// Foregrounds reads the foreground process of each terminal by its
-	// device path, such as a pane's TTY.
-	Foregrounds(ctx context.Context) (map[string]Foreground, error)
+	// Foregrounds reads the foreground process of each of the terminals,
+	// such as panes' TTYs, by device path.
+	Foregrounds(ctx context.Context, ttys []string) (map[string]Foreground, error)
 	WatchTopology(ctx context.Context, sessionID string, onEvent func()) error
 	Close() error
 }

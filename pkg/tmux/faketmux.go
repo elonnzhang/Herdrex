@@ -33,7 +33,7 @@ type FakeServer struct {
 	clients  []Client
 	fgs      map[string]Foreground // pane id -> foreground, set by SetForeground
 	fgErr    error
-	fgReads  int
+	fgReads  [][]string // the terminals of each Foregrounds call
 }
 
 type fakeSession struct {
@@ -871,23 +871,33 @@ func (f *FakeServer) SetForegroundsError(err error) {
 	f.fgErr = err
 }
 
-// ForegroundReads counts the calls to Foregrounds.
-func (f *FakeServer) ForegroundReads() int {
+// ForegroundReads lists the terminals of each Foregrounds call, sorted.
+func (f *FakeServer) ForegroundReads() [][]string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.fgReads
+	out := make([][]string, len(f.fgReads))
+	for i, r := range f.fgReads {
+		out[i] = slices.Clone(r)
+	}
+	return out
 }
 
-func (f *FakeServer) Foregrounds(context.Context) (map[string]Foreground, error) {
+func (f *FakeServer) Foregrounds(_ context.Context, ttys []string) (map[string]Foreground, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.fgReads++
+	if len(ttys) == 0 {
+		return map[string]Foreground{}, nil
+	}
+	read := slices.Sorted(slices.Values(ttys))
+	f.fgReads = append(f.fgReads, read)
 	if f.fgErr != nil {
 		return nil, f.fgErr
 	}
 	out := map[string]Foreground{}
 	for id, fg := range f.fgs {
-		out[fakeTTY(id)] = fg
+		if slices.Contains(read, fakeTTY(id)) {
+			out[fakeTTY(id)] = fg
+		}
 	}
 	return out, nil
 }

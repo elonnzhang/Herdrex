@@ -16,20 +16,43 @@ type Foreground struct {
 	Argv0 string
 }
 
-// psForegrounds lists, in one process, each process's pid, the foreground
-// process group of its terminal (tpgid), its terminal and its name, then,
-// after a line of its own, each pid and its arguments. The name and the
-// arguments may hold spaces, so each comes last on its line.
-const psForegrounds = "ps -ww -A -o pid=,tpgid=,tty=,ucomm= && echo " + psSplit + " && ps -ww -A -o pid=,args="
+// psForegrounds is the sh command that lists, for the processes of the
+// terminals (device paths, such as a pane's pane_tty), each one's pid, the
+// foreground process group of its terminal (tpgid), its terminal and its
+// name, then, after a line of its own, each pid and its arguments. The name
+// and the arguments may hold spaces, so each comes last on its line. It
+// leaves out a terminal whose name is not plain, and is "" when none is.
+// Listing the terminals alone, not every process, keeps ps cheap: about 12
+// ms for 8 terminals on macOS, against 80 ms for 750 processes.
+func psForegrounds(ttys []string) string {
+	var names []string
+	for _, t := range ttys {
+		n := strings.TrimPrefix(t, "/dev/")
+		if n != "" && !strings.ContainsFunc(n, func(r rune) bool {
+			return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/._-", r))
+		}) {
+			names = append(names, n)
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	list := strings.Join(names, ",")
+	return "ps -ww -t " + list + " -o pid=,tpgid=,tty=,ucomm= && echo " + psSplit + " && ps -ww -t " + list + " -o pid=,args="
+}
 
 const psSplit = "--herdrex-ps--"
 
-// Foregrounds reads the foreground process of every terminal where tmux
-// runs, here or through Target.Via, with ps, keyed by terminal device path
-// (a pane's pane_tty). It reports an error when ps fails, and nothing for a
-// ps without the tpgid column, such as busybox's.
-func (d *CLIDriver) Foregrounds(ctx context.Context) (map[string]Foreground, error) {
-	out, err := d.Target.exec(ctx, "sh", "-c", psForegrounds).Output()
+// Foregrounds reads with ps the foreground process of each of the
+// terminals, where tmux runs, here or through Target.Via, keyed by terminal
+// device path. It reports an error when ps fails, and nothing for a ps
+// without the tpgid column, such as busybox's, or no terminals.
+func (d *CLIDriver) Foregrounds(ctx context.Context, ttys []string) (map[string]Foreground, error) {
+	cmd := psForegrounds(ttys)
+	if cmd == "" {
+		return map[string]Foreground{}, nil
+	}
+	out, err := d.Target.exec(ctx, "sh", "-c", cmd).Output()
 	if err != nil {
 		return nil, err
 	}

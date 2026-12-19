@@ -3,6 +3,7 @@ package tmux
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -23,6 +24,7 @@ func TestForegroundFromTerminal(t *testing.T) {
 	fake.SetPaneProcess(main.PaneID, 51540, "zsh")
 	f := newFixture(t, fake, "fake")
 	f.b.ForegroundEvery = 20 * time.Millisecond
+	f.b.ForegroundFullEvery = 20 * time.Millisecond
 	go f.b.WatchForegrounds(t.Context())
 	sid := f.b.IDs.Rex("session", main.SessionID)
 	bid := f.b.IDs.Rex("block", main.PaneID)
@@ -35,8 +37,10 @@ func TestForegroundFromTerminal(t *testing.T) {
 		return p
 	}
 
-	// Claude Code's process name is its version.
+	// Claude Code's process name is its version, which tmux names the pane's
+	// command by.
 	fake.SetForeground(main.PaneID, tmuxctl.Foreground{PID: 51543, Name: "2.1.353", Argv0: "claude"})
+	fake.SetPaneProcess(main.PaneID, 51540, "2.1.353")
 	p := process()
 	if p.Foreground == nil || p.Foreground.PID != 51543 || p.Foreground.Name != "2.1.353" || val(p.Foreground.Argv0) != "claude" {
 		t.Fatalf("process foreground = %+v, want pid 51543 name 2.1.353 argv0 claude", p.Foreground)
@@ -46,9 +50,11 @@ func TestForegroundFromTerminal(t *testing.T) {
 	// mo status is a bash script: the name stays bash and only argv0 tells it
 	// from the shell.
 	fake.SetForeground(main.PaneID, tmuxctl.Foreground{PID: 51940, Name: "bash", Argv0: "/bin/bash"})
+	fake.SetPaneProcess(main.PaneID, 51540, "bash")
 	waitForeground(t, f, "/bin/bash")
 
 	// Without ps the pane's own process stands in, without an argv0.
+	fake.SetPaneProcess(main.PaneID, 51540, "zsh")
 	fake.SetForegroundsError(errors.New("ps: not found"))
 	p = process()
 	if p.Foreground == nil || p.Foreground.PID != 51540 || p.Foreground.Name != "zsh" || p.Foreground.Argv0 != nil {
@@ -76,4 +82,57 @@ func waitForeground(t *testing.T, f *fixture, argv0 string) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("no process_changed with argv0 %q", argv0)
+}
+
+// ps runs only for the terminals of attached sessions' panes, and only when
+// it can find something new: once for each pane at first, then for a pane
+// whose process tmux names differently, and for all of them every
+// ForegroundFullEvery. With no client attached it does not run.
+func TestForegroundReadsAreFew(t *testing.T) {
+	fake := tmuxctl.NewFakeServer()
+	a, err := fake.NewSession(t.Context(), tmuxctl.SpawnParams{SessionName: "a", CWD: "/tmp", Argv: []string{"sh"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := fake.NewSession(t.Context(), tmuxctl.SpawnParams{SessionName: "b", CWD: "/tmp", Argv: []string{"sh"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake.SetPaneProcess(a.PaneID, 100, "zsh")
+	fake.SetPaneProcess(other.PaneID, 200, "zsh")
+	f := newFixture(t, fake, "fake")
+	f.b.ForegroundEvery = 10 * time.Millisecond
+	f.b.ForegroundFullEvery = time.Hour
+	go f.b.WatchForegrounds(t.Context())
+
+	time.Sleep(100 * time.Millisecond)
+	if n := len(fake.ForegroundReads()); n != 0 {
+		t.Fatalf("%d ps runs with no client attached, want none", n)
+	}
+
+	f.must(t, "session.attach", map[string]any{"session_id": f.b.IDs.Rex("session", a.SessionID)}, nil)
+	waitReads(t, fake, 1)
+	time.Sleep(100 * time.Millisecond)
+	reads := fake.ForegroundReads()
+	if len(reads) != 1 || !slices.Equal(reads[0], []string{"/dev/ttys" + a.PaneID[1:]}) {
+		t.Fatalf("ps runs %v, want one for the attached pane's terminal alone", reads)
+	}
+
+	// tmux names a new program: its terminal is read again.
+	fake.SetPaneProcess(a.PaneID, 100, "btop")
+	waitReads(t, fake, 2)
+	if got := fake.ForegroundReads()[1]; !slices.Equal(got, []string{"/dev/ttys" + a.PaneID[1:]}) {
+		t.Fatalf("ps run after the program changed read %v", got)
+	}
+}
+
+func waitReads(t *testing.T, fake *tmuxctl.FakeServer, n int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(fake.ForegroundReads()) < n {
+		if time.Now().After(deadline) {
+			t.Fatalf("ps ran %d times, want %d", len(fake.ForegroundReads()), n)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
