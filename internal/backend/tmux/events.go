@@ -6,21 +6,31 @@ import (
 	"net/url"
 	"os"
 	"slices"
-	"strings"
 	"time"
 
+	"github.com/elonnzhang/herdrex/internal/programstatus"
 	"github.com/elonnzhang/herdrex/pkg/rex"
+	tmuxctl "github.com/elonnzhang/herdrex/pkg/tmux"
 )
 
 type procState struct {
-	gen  int
-	pid  int
-	name string
+	gen   int
+	pid   int
+	name  string
+	argv0 string
 }
 
+// statusState is the last OSC 7501 report of a pane's program, when it
+// came, and the foreground process then, as native Rex records them.
 type statusState struct {
-	word string
-	at   time.Time
+	report programstatus.Report
+	at     time.Time
+	owner  *statusOwner
+}
+
+type statusOwner struct {
+	pid  int
+	name string
 }
 
 type sessionEvent struct {
@@ -203,24 +213,20 @@ func (b *Backend) createdEvents(cur *World, addr string) []sessionEvent {
 	out := []sessionEvent{{"block_created", map[string]any{"block_id": block}}}
 
 	var fg any
-	pid, name := 0, ""
+	var proc tmuxctl.Foreground
 	var title, dir string
+	b.mu.Lock()
 	if cur != nil {
 		if blk := cur.ByAddr[addr]; blk != nil {
-			pid, name = blk.Pane.PID, blk.Pane.CurrentCommand
+			proc = b.foregroundOf(addr, blk.Pane)
 			title, dir = blk.Pane.Title, blk.Pane.CurrentPath
-			m := map[string]any{"pid": pid, "name": name, "user_id": b.localUID()}
-			if dir != "" {
-				m["cwd"] = dir
-			}
-			fg = m
+			fg = b.foregroundMap(proc, dir)
 		}
 	}
-	b.mu.Lock()
 	gen := b.procs[block].gen
 	if gen == 0 {
 		gen = 1
-		b.procs[block] = procState{gen: gen, pid: pid, name: name}
+		b.procs[block] = procState{gen: gen, pid: proc.PID, name: proc.Name, argv0: proc.Argv0}
 	}
 	st, hasStatus := b.statuses[addr]
 	b.mu.Unlock()
@@ -327,7 +333,7 @@ func (b *Backend) emitBlockDiffs(prev, cur *World) {
 			b.blockEvent(sid, block, "pwd_changed", map[string]any{"pwd": b.pwdURL(cp.CurrentPath)})
 		}
 		if op.CurrentCommand != cp.CurrentCommand || op.PID != cp.PID {
-			b.emitProcessChanged(sid, block, cp.PID, cp.CurrentCommand, cp.CurrentPath)
+			b.emitProcessChanged(sid, block, addr, cp)
 		}
 		if op.Width != cp.Width || op.Height != cp.Height {
 			size := b.cellSize(block)
@@ -337,21 +343,20 @@ func (b *Backend) emitBlockDiffs(prev, cur *World) {
 	}
 }
 
-func (b *Backend) emitProcessChanged(sid, block string, pid int, name, dir string) {
+// emitProcessChanged sends process_changed when the pane's foreground
+// process differs from the one last reported for the block.
+func (b *Backend) emitProcessChanged(sid, block, addr string, pane tmuxctl.Pane) {
 	b.mu.Lock()
+	fg := b.foregroundOf(addr, pane)
 	last, seen := b.procs[block]
-	if seen && last.pid == pid && last.name == name {
+	if seen && last.pid == fg.PID && last.name == fg.Name && last.argv0 == fg.Argv0 {
 		b.mu.Unlock()
 		return
 	}
 	gen := last.gen + 1
-	b.procs[block] = procState{gen: gen, pid: pid, name: name}
+	b.procs[block] = procState{gen: gen, pid: fg.PID, name: fg.Name, argv0: fg.Argv0}
 	b.mu.Unlock()
-	fg := map[string]any{"pid": pid, "name": name, "user_id": b.localUID()}
-	if dir != "" {
-		fg["cwd"] = dir
-	}
-	b.blockEvent(sid, block, "process_changed", map[string]any{"generation": gen, "foreground": fg})
+	b.blockEvent(sid, block, "process_changed", map[string]any{"generation": gen, "foreground": b.foregroundMap(fg, pane.CurrentPath)})
 }
 
 // localUID is the user the panes' programs run as, as far as this process
@@ -386,6 +391,7 @@ func (b *Backend) forgetClosed(prev, cur *World, destroyed []string) {
 		delete(b.themes, block)
 		delete(b.sizes, block)
 		delete(b.statuses, addr)
+		delete(b.foregrounds, addr)
 	}
 	for _, sk := range destroyed {
 		delete(b.revs, sk)
@@ -403,14 +409,6 @@ func (b *Backend) forgetClosed(prev, cur *World, destroyed []string) {
 	}
 }
 
-func isKnownStatus(s string) bool {
-	switch s {
-	case "idle", "working", "done", "blocked", "error":
-		return true
-	}
-	return false
-}
-
 func statusAttention(s string) string {
 	switch s {
 	case "blocked":
@@ -421,11 +419,32 @@ func statusAttention(s string) string {
 	return ""
 }
 
+// statusRecordOf is the program_status root record of a report, with the
+// fields native Rex sets: effective_app is app, as a root record has no
+// parent to take one from.
 func statusRecordOf(s statusState) map[string]any {
-	return map[string]any{
-		"state":      s.word,
+	r := s.report
+	m := map[string]any{
+		"state":      string(r.State),
 		"updated_at": s.at.UTC().Format(time.RFC3339Nano),
 	}
+	if r.Kind != programstatus.KindNone {
+		m["kind"] = string(r.Kind)
+	}
+	if r.App != "" {
+		m["app"] = r.App
+		m["effective_app"] = r.App
+	}
+	if r.Title != "" {
+		m["title"] = r.Title
+	}
+	if r.Message != "" {
+		m["msg"] = r.Message
+	}
+	if s.owner != nil {
+		m["owner"] = map[string]any{"pid": s.owner.pid, "name": s.owner.name}
+	}
+	return m
 }
 
 // statusRecord is the program status an agent in the pane last reported.
@@ -439,24 +458,28 @@ func (b *Backend) statusRecord(addr string) map[string]any {
 	return statusRecordOf(s)
 }
 
-// paneStatus takes a status an agent reported with OSC 7501 in a pane.
-func (b *Backend) paneStatus(addr, word string) {
-	word = strings.TrimSpace(word)
+// paneStatus takes what a program in a pane wrote with OSC 7501: a report,
+// which replaces the pane's record and is sent on even when it changes
+// nothing, as Rex does; state=clear, which removes the record; or a query,
+// which the monitor answers.
+func (b *Backend) paneStatus(addr, payload string) {
+	r, ok := programstatus.Parse(payload)
+	if !ok {
+		return
+	}
 	b.mu.Lock()
 	w := b.world
-	old, had := b.statuses[addr]
-	if isKnownStatus(word) {
-		if had && old.word == word {
-			b.mu.Unlock()
-			return
-		}
-		b.statuses[addr] = statusState{word: word, at: time.Now()}
-	} else {
-		if !had {
-			b.mu.Unlock()
-			return
-		}
+	_, had := b.statuses[addr]
+	if r.State == programstatus.StateClear {
 		delete(b.statuses, addr)
+	} else {
+		var owner *statusOwner
+		if fg, ok := b.foregrounds[addr]; ok {
+			owner = &statusOwner{pid: fg.PID, name: fg.Name}
+		} else if w != nil && w.ByAddr[addr] != nil && w.ByAddr[addr].Pane.PID > 0 {
+			owner = &statusOwner{pid: w.ByAddr[addr].Pane.PID, name: w.ByAddr[addr].Pane.CurrentCommand}
+		}
+		b.statuses[addr] = statusState{report: r, at: time.Now(), owner: owner}
 	}
 	cur := b.statuses[addr]
 	notify := b.Notify
@@ -466,17 +489,19 @@ func (b *Backend) paneStatus(addr, word string) {
 	}
 	sid := b.IDs.Rex("session", w.SessOf[addr])
 	block := b.IDs.Rex("block", addr)
-	if !isKnownStatus(word) {
-		b.blockEvent(sid, block, "program_status_removed", map[string]any{"ids": []string{""}, "reason": "foreground"})
+	if r.State == programstatus.StateClear {
+		if had {
+			b.blockEvent(sid, block, "program_status_removed", map[string]any{"ids": []string{""}, "reason": "clear"})
+		}
 		return
 	}
 	b.blockEvent(sid, block, "program_status_changed", map[string]any{
 		"id": "", "record": statusRecordOf(cur), "reason": "report",
 	})
-	if what := statusAttention(word); notify && what != "" {
+	if what := statusAttention(string(r.State)); notify && what != "" {
 		blk := w.ByAddr[addr]
 		b.blockEvent(sid, block, "desktop_notification", map[string]any{
-			"title": cmp.Or(blk.Pane.CurrentCommand, "agent") + " " + what,
+			"title": cmp.Or(r.App, blk.Pane.CurrentCommand, "agent") + " " + what,
 			"body":  sessionContext(w, addr),
 		})
 	}

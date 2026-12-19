@@ -165,6 +165,7 @@ func (o *tmuxOptions) open(ctx context.Context, r *remote, undo *undoStack) (*op
 	op.watch = func(ctx context.Context) {
 		go b.Watch(ctx)
 		go b.Poll(ctx, 5*time.Second)
+		go b.WatchForegrounds(ctx)
 	}
 	op.label = serverID
 	return op, nil

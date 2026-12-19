@@ -137,12 +137,16 @@ func (m *paneMonitor) feedLocked(data []byte) (clips, words []string) {
 	return clips, words
 }
 
-func (m *paneMonitor) dispatchParsed(clips, words []string) {
+// dispatchParsed acts on what the pane's output held: clipboard copies and
+// OSC 7501 reports. It does not answer the OSC 7501 query: tmux answers the
+// DA1 query programs send after it before herdrex sees either, and Claude
+// Code and pi take no answer after DA1's.
+func (m *paneMonitor) dispatchParsed(clips, payloads []string) {
 	for _, b64 := range clips {
 		m.b.emitClipboard(m.addr, m.block, b64)
 	}
-	for _, word := range words {
-		m.b.paneStatus(m.addr, word)
+	for _, p := range payloads {
+		m.b.paneStatus(m.addr, p)
 	}
 }
 

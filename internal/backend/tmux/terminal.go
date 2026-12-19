@@ -97,7 +97,13 @@ func (b *Backend) TerminalProcess(ctx context.Context, _ *server.Client, t backe
 			child.Argv0 = &f[0]
 		}
 		res.Child = child
-		res.Foreground = &backend.Child{PID: int64(pane.PID), UserID: uid, User: uname, Name: name, Cwd: optional(pane.CurrentPath)}
+	}
+	b.readForegrounds(ctx)
+	b.mu.Lock()
+	fg := b.foregroundOf(addr, pane)
+	b.mu.Unlock()
+	if fg.PID > 0 {
+		res.Foreground = &backend.Child{PID: int64(fg.PID), UserID: uid, User: uname, Name: cmp.Or(fg.Name, name), Cwd: optional(pane.CurrentPath), Argv0: optional(fg.Argv0)}
 	}
 	if pane.DeadStatus != nil {
 		res.LastExit = &backend.LastExit{ExitCode: int64(*pane.DeadStatus)}
@@ -115,10 +121,11 @@ func (b *Backend) TerminalProgramStatus(ctx context.Context, _ *server.Client, t
 	st, ok := b.statuses[addr]
 	b.mu.Unlock()
 	if ok {
-		rec := statusRecordOf(st)
-		res.Records = append(res.Records, backend.TerminalProgramStatusResultRecord{
-			State: rec["state"].(string), UpdatedAt: rec["updated_at"].(string),
-		})
+		var rec backend.TerminalProgramStatusResultRecord
+		if err := convert(statusRecordOf(st), &rec); err != nil {
+			return nil, err
+		}
+		res.Records = append(res.Records, rec)
 	}
 	return res, nil
 }

@@ -239,7 +239,7 @@ func TestProcessChangedHasAUserID(t *testing.T) {
 	f.must(t, "session.attach_all", map[string]any{"event_scope": "all"}, nil)
 	block := f.b.IDs.Rex("block", bs.PaneID)
 	// A new process in the pane, then the pane's window to the other session.
-	f.b.emitProcessChanged(bsid, block, 77, "vim", "/tmp")
+	f.b.emitProcessChanged(bsid, block, bs.PaneID, tmuxctl.Pane{PID: 77, CurrentCommand: "vim", CurrentPath: "/tmp"})
 	f.must(t, "session.transfer_window", map[string]any{"session_id": bsid, "window_id": f.b.IDs.Rex("window", bs.WindowID), "to_session_id": asid}, nil)
 	ev := f.ev.wait(t, "block_event/process_changed", `"generation":2`)
 	for _, want := range []string{`"user_id":` + itoa(os.Getuid())} {

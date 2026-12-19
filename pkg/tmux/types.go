@@ -11,6 +11,9 @@ type ServerInfo struct {
 	PID        int
 	SocketPath string
 	Version    string
+	// Host is the host name of tmux's machine, which tmux gives a pane as
+	// its title until a program sets one.
+	Host string
 }
 
 // Session is a tmux session. The Rex fields are user options herdrex keeps.
@@ -69,13 +72,16 @@ type Pane struct {
 	FloatBounds    string // @rex_float_bounds
 	FloatMinimized bool   // @rex_float_min
 	FloatZ         int    // @rex_float_z
+	TTY            string // pane_tty, the terminal device, such as /dev/ttys003
 }
 
-// Snapshot is every session, window and pane of a server.
+// Snapshot is every session, window and pane of a server, and the host
+// name of its machine (#{host}).
 type Snapshot struct {
 	Sessions []Session
 	Windows  []Window
 	Panes    []Pane
+	Host     string
 }
 
 // PaneCapture is what a viewer needs to paint a pane before live output.
@@ -184,6 +190,9 @@ type Driver interface {
 	FormatPane(ctx context.Context, paneID string, escapeANSI, keepSpaces bool, scrollbackLines int) (string, error)
 	ClearHistory(ctx context.Context, paneID string) error
 	OpenSessionStream(ctx context.Context, sessionID string) (SessionStreamConn, error)
+	// Foregrounds reads the foreground process of each terminal by its
+	// device path, such as a pane's TTY.
+	Foregrounds(ctx context.Context) (map[string]Foreground, error)
 	WatchTopology(ctx context.Context, sessionID string, onEvent func()) error
 	Close() error
 }

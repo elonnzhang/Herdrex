@@ -37,6 +37,9 @@ type Backend struct {
 	Files      backend.Files      // where the panes' files are; nil for this machine
 	Hostname   string             // the machine tmux runs on, for pwd; "" for this one
 	RemotePATH string             // remote $PATH for path_prepend under --remote
+	// ForegroundEvery is how often WatchForegrounds reads the panes'
+	// foreground processes; 0 is once a second.
+	ForegroundEvery time.Duration
 
 	home    string
 	git     *gitCache
@@ -66,13 +69,15 @@ type Backend struct {
 	themes        map[string]map[string]any
 	procs         map[string]procState
 	statuses      map[string]statusState
-	sizes         map[string]backend.Size   // block id -> size Common last applied
-	pending       map[string]*pendingResize // tmux window id -> a size it is about to get
-	rexWant       map[string][2]int         // tmux window id -> the size Rex wants for it
-	rexUsed       map[string]time.Time      // tmux window id -> when Rex last used it
-	natives       map[string]nativeUse      // tmux window id -> how native clients use it, while one is on it
-	nativeSess    map[string]bool           // tmux session id -> a native client is attached to it
-	holds         map[string]sizeHold       // tmux window id -> Rex holds it at its size over native clients
+	foregrounds   map[string]tmuxctl.Foreground // pane id -> its foreground process, as ps last read it
+	psFailed      bool                          // the last ps failed, and said so in the log
+	sizes         map[string]backend.Size       // block id -> size Common last applied
+	pending       map[string]*pendingResize     // tmux window id -> a size it is about to get
+	rexWant       map[string][2]int             // tmux window id -> the size Rex wants for it
+	rexUsed       map[string]time.Time          // tmux window id -> when Rex last used it
+	natives       map[string]nativeUse          // tmux window id -> how native clients use it, while one is on it
+	nativeSess    map[string]bool               // tmux session id -> a native client is attached to it
+	holds         map[string]sizeHold           // tmux window id -> Rex holds it at its size over native clients
 	nextRev       int64
 
 	resizeMu sync.Mutex // one window resize for Rex at a time; taken before arbMu
@@ -114,6 +119,7 @@ func New(d tmuxctl.Driver, serverID string) *Backend {
 		themes:        map[string]map[string]any{},
 		procs:         map[string]procState{},
 		statuses:      map[string]statusState{},
+		foregrounds:   map[string]tmuxctl.Foreground{},
 		sizes:         map[string]backend.Size{},
 		pending:       map[string]*pendingResize{},
 		rexWant:       map[string][2]int{},
@@ -239,6 +245,13 @@ func (b *Backend) refreshAfter(ctx context.Context, t time.Duration) error {
 	snap, err := b.D.Snapshot(ctx)
 	if err != nil {
 		return err
+	}
+	// tmux titles a pane with the host name until a program sets a title;
+	// Rex has no title then.
+	for i := range snap.Panes {
+		if snap.Host != "" && snap.Panes[i].Title == snap.Host {
+			snap.Panes[i].Title = ""
+		}
 	}
 	world := Resolve(snap, cmp.Or(b.Hostname, localHostname))
 	b.asked = asked

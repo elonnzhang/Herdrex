@@ -174,7 +174,7 @@ func lines(s string) []string {
 }
 
 func (d *CLIDriver) Ping(ctx context.Context) (ServerInfo, error) {
-	out, err := d.runNoStart(ctx, "display-message", "-p", "#{pid}\t#{socket_path}\t#{version}")
+	out, err := d.runNoStart(ctx, "display-message", "-p", "#{pid}\t#{socket_path}\t#{version}\t#{host}")
 	if err != nil {
 		return ServerInfo{}, err
 	}
@@ -185,7 +185,11 @@ func (d *CLIDriver) Ping(ctx context.Context) (ServerInfo, error) {
 	pid, _ := strconv.Atoi(f[0])
 	v := f[2]
 	d.version.Store(&v)
-	return ServerInfo{PID: pid, SocketPath: f[1], Version: v}, nil
+	info := ServerInfo{PID: pid, SocketPath: f[1], Version: v}
+	if len(f) > 3 {
+		info.Host = f[3]
+	}
+	return info, nil
 }
 
 // reportsFocus says whether the server is known to be tmux 3.3 or newer,
@@ -235,7 +239,7 @@ func fields(names ...string) string {
 const (
 	sessionFields = 6
 	windowFields  = 10
-	paneFields    = 30
+	paneFields    = 31
 )
 
 var (
@@ -245,14 +249,16 @@ var (
 	paneFormat = fields("pane_id", "session_id", "window_id", "pane_index", "pane_active", "pane_width", "pane_height", "pane_left", "pane_top",
 		"~pane_title", "~pane_current_path", "~pane_current_command", "~pane_start_command", "pane_pid", "pane_dead", "pane_dead_status", "pane_dead_signal",
 		"alternate_on", "bracket_paste_flag", "mouse_any_flag", "mouse_sgr_flag", "mouse_button_flag", "mouse_all_flag", "pane_in_mode",
-		"~@rex_label", "~@rex_float_parent", "~@rex_float_layer", "~@rex_float_bounds", "~@rex_float_min", "~@rex_float_z")
+		"~@rex_label", "~@rex_float_parent", "~@rex_float_layer", "~@rex_float_bounds", "~@rex_float_min", "~@rex_float_z", "pane_tty")
 )
 
 func (d *CLIDriver) Snapshot(ctx context.Context) (Snapshot, error) {
 	var snap Snapshot
-	if _, err := d.Ping(ctx); err != nil {
+	info, err := d.Ping(ctx)
+	if err != nil {
 		return snap, err
 	}
+	snap.Host = info.Host
 	sout, err := d.runNoStart(ctx, "list-sessions", "-F", sessionFormat)
 	if err != nil {
 		if strings.Contains(err.Error(), "no sessions") {
@@ -303,7 +309,7 @@ func (d *CLIDriver) Snapshot(ctx context.Context) (Snapshot, error) {
 			Dead: flag(f[14]), DeadSignal: f[16],
 			AlternateOn: flag(f[17]), BracketPaste: flag(f[18]), MouseAny: flag(f[19]), MouseSGR: flag(f[20]),
 			MouseButton: flag(f[21]), MouseAll: flag(f[22]), InMode: flag(f[23]),
-			RexLabel: f[24], FloatParent: f[25], FloatLayer: f[26], FloatBounds: f[27], FloatMinimized: f[28] == "1", FloatZ: atoi(f[29]),
+			RexLabel: f[24], FloatParent: f[25], FloatLayer: f[26], FloatBounds: f[27], FloatMinimized: f[28] == "1", FloatZ: atoi(f[29]), TTY: f[30],
 		}
 		if p.Dead && f[15] != "" {
 			n := atoi(f[15])

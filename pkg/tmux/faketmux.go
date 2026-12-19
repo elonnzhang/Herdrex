@@ -15,8 +15,9 @@ import (
 // Driver. It keeps sessions, windows, panes and their layouts, and delivers
 // WriteOutput to the streams that watch a pane.
 type FakeServer struct {
-	// SocketPath is what Ping reports.
+	// SocketPath and Host are what Ping reports.
 	SocketPath string
+	Host       string
 
 	mu       sync.Mutex
 	nextSess int
@@ -30,6 +31,9 @@ type FakeServer struct {
 	nextW    int
 	pings    int
 	clients  []Client
+	fgs      map[string]Foreground // pane id -> foreground, set by SetForeground
+	fgErr    error
+	fgReads  int
 }
 
 type fakeSession struct {
@@ -65,6 +69,8 @@ type fakePane struct {
 	capture PaneCapture
 	title   string
 	cleared int
+	pid     int
+	command string
 }
 
 // NewFakeServer returns an empty server.
@@ -101,7 +107,7 @@ func (f *FakeServer) Ping(context.Context) (ServerInfo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.pings++
-	return ServerInfo{PID: 4242, SocketPath: f.SocketPath, Version: "3.8"}, nil
+	return ServerInfo{PID: 4242, SocketPath: f.SocketPath, Version: "3.8", Host: f.Host}, nil
 }
 
 func (f *FakeServer) newPaneLocked(win *fakeWindow, p SpawnParams) *fakePane {
@@ -800,7 +806,7 @@ func (f *FakeServer) layoutString(c *LayoutCell, g cellGeom) string {
 func (f *FakeServer) Snapshot(context.Context) (Snapshot, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	var snap Snapshot
+	snap := Snapshot{Host: f.Host}
 	for _, s := range f.sessions {
 		snap.Sessions = append(snap.Sessions, Session{ID: s.id, Name: s.name, Created: s.created, RexLabel: s.opts["@rex_session_label"], RexSyncedName: s.opts["@rex_synced_name"]})
 		for i, wid := range s.windows {
@@ -818,15 +824,72 @@ func (f *FakeServer) Snapshot(context.Context) (Snapshot, error) {
 				z, _ := strconv.Atoi(p.opts["@rex_float_z"])
 				snap.Panes = append(snap.Panes, Pane{
 					ID: pid, SessionID: s.id, WindowID: w.id, Index: pi, Active: w.active == pid, Width: g.w, Height: g.h, Left: g.x, Top: g.y,
-					Title: p.title, CurrentPath: p.cwd, StartCommand: strings.Join(p.argv, " "),
+					Title: p.title, CurrentPath: p.cwd, StartCommand: strings.Join(p.argv, " "), PID: p.pid, CurrentCommand: p.command,
 					AlternateOn: p.capture.AlternateOn, BracketPaste: p.capture.BracketPaste, MouseAny: p.capture.MouseAny,
 					RexLabel: p.opts["@rex_label"], FloatParent: p.opts["@rex_float_parent"], FloatLayer: p.opts["@rex_float_layer"],
 					FloatBounds: p.opts["@rex_float_bounds"], FloatMinimized: p.opts["@rex_float_min"] == "1", FloatZ: z,
+					TTY: fakeTTY(pid),
 				})
 			}
 		}
 	}
 	return snap, nil
+}
+
+// SetPaneProcess sets the pane's pane_pid and pane_current_command.
+func (f *FakeServer) SetPaneProcess(paneID string, pid int, command string) {
+	f.changed(func() {
+		if p := f.panes[paneID]; p != nil {
+			p.pid, p.command = pid, command
+		}
+	})
+}
+
+// fakeTTY is the terminal of a fake pane: /dev/ttys<number of its id>.
+func fakeTTY(paneID string) string { return "/dev/ttys" + strings.TrimPrefix(paneID, "%") }
+
+// SetForeground makes fg the foreground process of the pane's terminal, as
+// Foregrounds reports it; a zero fg takes it out.
+func (f *FakeServer) SetForeground(paneID string, fg Foreground) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fgs == nil {
+		f.fgs = map[string]Foreground{}
+	}
+	if fg == (Foreground{}) {
+		delete(f.fgs, paneID)
+		return
+	}
+	f.fgs[paneID] = fg
+}
+
+// SetForegroundsError makes Foregrounds fail with err, as a ps that is
+// missing would; nil undoes it.
+func (f *FakeServer) SetForegroundsError(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fgErr = err
+}
+
+// ForegroundReads counts the calls to Foregrounds.
+func (f *FakeServer) ForegroundReads() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.fgReads
+}
+
+func (f *FakeServer) Foregrounds(context.Context) (map[string]Foreground, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fgReads++
+	if f.fgErr != nil {
+		return nil, f.fgErr
+	}
+	out := map[string]Foreground{}
+	for id, fg := range f.fgs {
+		out[fakeTTY(id)] = fg
+	}
+	return out, nil
 }
 
 // Input returns what was typed into the pane.
