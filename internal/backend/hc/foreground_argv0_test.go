@@ -7,6 +7,7 @@ import (
 
 	hcctl "github.com/elonnzhang/herdrex/pkg/hc"
 	"github.com/elonnzhang/herdrex/pkg/rex"
+	rexcli "github.com/elonnzhang/herdrex/pkg/rex/client"
 )
 
 // Rex picks a pane's agent icon from the foreground process's argv0. hc
@@ -55,6 +56,32 @@ func TestForegroundArgv0ReachesRex(t *testing.T) {
 	if err := b.Refresh(ctx); err != nil {
 		t.Fatal(err)
 	}
+	if got := waitProcessChanged(t, c, block)["argv0"]; got != "nvim" {
+		t.Fatalf("process_changed.foreground.argv0 = %v, want nvim", got)
+	}
+
+	// A block created while a client is attached gets its first
+	// process_changed from createdEvents, which builds its own foreground map.
+	addr2 := fs.AddTerminal(hcctl.Terminal{
+		Address: "t2", ID: "t2", CWD: "/tmp", State: "live", PID: 50,
+		Argv:       []string{"/bin/zsh"},
+		Foreground: &hcctl.Foreground{PID: 51, Name: "2.1.352", Argv: []string{"claude"}},
+	})
+	if err := b.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.sessionIDForAddr(addr2); got != sid {
+		t.Fatalf("t2 is in session %q, want %q", got, sid)
+	}
+	if got := waitProcessChanged(t, c, b.IDs.Rex("block", addr2))["argv0"]; got != "claude" {
+		t.Fatalf("new block process_changed.foreground.argv0 = %v, want claude", got)
+	}
+}
+
+// waitProcessChanged returns the foreground of the next process_changed event
+// for block.
+func waitProcessChanged(t *testing.T, c *rexcli.Conn, block string) map[string]any {
+	t.Helper()
 	deadline := time.After(3 * time.Second)
 	for {
 		select {
@@ -67,7 +94,7 @@ func TestForegroundArgv0ReachesRex(t *testing.T) {
 				continue
 			}
 			var be rex.BlockEvent
-			if json.Unmarshal(se.Event.Payload, &be) != nil || be.Name != "process_changed" {
+			if json.Unmarshal(se.Event.Payload, &be) != nil || be.Name != "process_changed" || be.BlockID != block {
 				continue
 			}
 			var p struct {
@@ -76,12 +103,9 @@ func TestForegroundArgv0ReachesRex(t *testing.T) {
 			if err := json.Unmarshal(be.Payload, &p); err != nil {
 				t.Fatal(err)
 			}
-			if got := p.Foreground["argv0"]; got != "nvim" {
-				t.Fatalf("process_changed.foreground.argv0 = %v, want nvim", got)
-			}
-			return
+			return p.Foreground
 		case <-deadline:
-			t.Fatal("no process_changed event")
+			t.Fatalf("no process_changed event for %s", block)
 		}
 	}
 }
