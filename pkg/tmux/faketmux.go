@@ -836,6 +836,18 @@ func (f *FakeServer) Snapshot(context.Context) (Snapshot, error) {
 	return snap, nil
 }
 
+func (f *FakeServer) PaneProcesses(ctx context.Context) ([]Pane, error) {
+	snap, err := f.Snapshot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	panes := make([]Pane, len(snap.Panes))
+	for i, p := range snap.Panes {
+		panes[i] = Pane{ID: p.ID, SessionID: p.SessionID, PID: p.PID, CurrentCommand: p.CurrentCommand, CurrentPath: p.CurrentPath, TTY: p.TTY, Dead: p.Dead}
+	}
+	return panes, nil
+}
+
 // SetPaneProcess sets the pane's pane_pid and pane_current_command.
 func (f *FakeServer) SetPaneProcess(paneID string, pid int, command string) {
 	f.changed(func() {

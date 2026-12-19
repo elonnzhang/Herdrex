@@ -320,6 +320,33 @@ func (d *CLIDriver) Snapshot(ctx context.Context) (Snapshot, error) {
 	return snap, nil
 }
 
+const processFields = 7
+
+var processFormat = fields("pane_id", "session_id", "pane_pid", "~pane_current_command", "~pane_current_path", "pane_tty", "pane_dead")
+
+func (d *CLIDriver) PaneProcesses(ctx context.Context) ([]Pane, error) {
+	out, err := d.runNoStart(ctx, "list-panes", "-a", "-F", processFormat)
+	if err != nil {
+		// tmux 3.8 says "no current target" when the server has no sessions.
+		if msg := err.Error(); strings.Contains(msg, "no sessions") || strings.Contains(msg, "no current target") {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var panes []Pane
+	for _, l := range records(out) {
+		f := strings.Split(l, fieldSep)
+		if len(f) != processFields {
+			continue
+		}
+		pid, _ := strconv.Atoi(f[2])
+		panes = append(panes, Pane{
+			ID: f[0], SessionID: f[1], PID: pid, CurrentCommand: f[3], CurrentPath: f[4], TTY: f[5], Dead: f[6] != "" && f[6] != "0",
+		})
+	}
+	return panes, nil
+}
+
 func spawnCommand(p SpawnParams) []string {
 	switch {
 	case p.Line != "":

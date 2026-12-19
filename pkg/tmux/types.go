@@ -159,6 +159,9 @@ type Client struct {
 type Driver interface {
 	Ping(ctx context.Context) (ServerInfo, error)
 	Snapshot(ctx context.Context) (Snapshot, error)
+	// PaneProcesses lists every pane with only its ID, SessionID, PID,
+	// CurrentCommand, CurrentPath, TTY and Dead set, in one tmux command.
+	PaneProcesses(ctx context.Context) ([]Pane, error)
 	NewSession(ctx context.Context, p SpawnParams) (SpawnResult, error)
 	KillSession(ctx context.Context, sessionID string) error
 	RenameSession(ctx context.Context, sessionID, newName string) error

@@ -1209,3 +1209,77 @@ func TestRealTmuxFormatPaneAlternateScreenOmitsHistory(t *testing.T) {
 		t.Fatalf("FormatPane on normal screen lost scrollback history: %q", gotNorm)
 	}
 }
+
+func TestRealTmuxPaneProcesses(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux is not installed")
+	}
+	t.Setenv("TMUX", "")
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	srv, err := StartIsolatedServer(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { srv.Stop(context.Background()) })
+	d := NewCLIDriver(srv.Target)
+	if panes, err := d.PaneProcesses(ctx); err != nil || len(panes) != 0 {
+		t.Fatalf("empty server PaneProcesses = %+v, %v", panes, err)
+	}
+
+	a, err := d.NewSession(ctx, SpawnParams{SessionName: "one", CWD: "/tmp", Argv: []string{"sleep", "600"}, Width: 80, Height: 24})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.run(ctx, "set-option", "-g", "remain-on-exit", "on"); err != nil {
+		t.Fatal(err)
+	}
+	dead, err := d.SplitWindow(ctx, SpawnParams{TargetPane: a.PaneID, Argv: []string{"sh", "-c", "exit 3"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	check := func(via string) {
+		t.Helper()
+		var panes []Pane
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			if panes, err = d.PaneProcesses(ctx); err != nil {
+				t.Fatalf("PaneProcesses %s: %v", via, err)
+			}
+			if i := slices.IndexFunc(panes, func(p Pane) bool { return p.ID == dead.PaneID }); i >= 0 && panes[i].Dead {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("PaneProcesses %s never showed %s dead: %+v", via, dead.PaneID, panes)
+			}
+		}
+		snap, err := d.Snapshot(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(panes) != 2 || len(snap.Panes) != 2 {
+			t.Fatalf("PaneProcesses %s = %+v, want two panes", via, panes)
+		}
+		for _, p := range panes {
+			s := snap.Panes[slices.IndexFunc(snap.Panes, func(s Pane) bool { return s.ID == p.ID })]
+			want := Pane{ID: s.ID, SessionID: a.SessionID, PID: s.PID, CurrentCommand: s.CurrentCommand, CurrentPath: s.CurrentPath, TTY: s.TTY, Dead: p.ID == dead.PaneID}
+			if p != want {
+				t.Fatalf("PaneProcesses %s pane = %+v, want %+v", via, p, want)
+			}
+			if p.ID == a.PaneID && (p.PID <= 0 || p.CurrentCommand != "sleep" || !strings.HasPrefix(p.TTY, "/dev/") || !strings.HasSuffix(p.CurrentPath, "/tmp")) {
+				t.Fatalf("PaneProcesses %s live pane = %+v, want a pid, sleep, a /dev/ terminal and a /tmp cwd", via, p)
+			}
+		}
+	}
+	check("over the command line")
+
+	wctx, wcancel := context.WithCancel(ctx)
+	defer wcancel()
+	go d.WatchTopology(wctx, a.SessionID, func() {})
+	for deadline := time.Now().Add(5 * time.Second); d.ctl.Load() == nil; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("WatchTopology did not attach control client")
+		}
+	}
+	check("over the control connection")
+}

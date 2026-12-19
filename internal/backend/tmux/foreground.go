@@ -99,7 +99,7 @@ func (b *Backend) WatchForegrounds(ctx context.Context) {
 			continue
 		}
 		cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		snap, err := b.D.Snapshot(cctx)
+		panes, err := b.D.PaneProcesses(cctx)
 		if err != nil {
 			cancel()
 			continue
@@ -107,7 +107,7 @@ func (b *Backend) WatchForegrounds(ctx context.Context) {
 		all := time.Since(lastFull) >= full
 		var read []tmuxctl.Pane
 		now := map[string]seen{}
-		for _, p := range snap.Panes {
+		for _, p := range panes {
 			if !attached[p.SessionID] || p.Dead {
 				continue
 			}
