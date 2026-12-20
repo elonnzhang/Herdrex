@@ -406,3 +406,58 @@ func parseTermNum(id string) (int, bool) {
 	n, err := strconv.Atoi(id[1:])
 	return n, err == nil
 }
+
+// modelLocked converts the world, with what herdrex keeps of each window, to
+// the Rex model. b.mu must be held.
+func (b *Backend) modelLocked() *backend.Model {
+	w := b.world
+	if w == nil {
+		return backend.NewModel(nil)
+	}
+	sessions := make([]backend.ModelSession, 0, len(w.Sessions))
+	for _, s := range w.Sessions {
+		ms := backend.ModelSession{ID: b.IDs.Rex("session", s.Key), Label: s.Label}
+		for _, win := range s.Windows {
+			ws := b.wins[win.Key]
+			if ws == nil {
+				ws = &windowState{}
+				ws.reconcile(win)
+				b.wins[win.Key] = ws
+			}
+			mw := backend.ModelWindow{View: ws.buildWindow(b.IDs, win)}
+			focus := ws.Focused
+			if w.ByAddr[focus] == nil || w.WinOf[focus] != win.Key {
+				focus = win.Primary
+			}
+			mw.Focus = b.IDs.Rex("block", focus)
+			for _, blk := range win.Blocks {
+				mw.Blocks = append(mw.Blocks, b.modelBlockLocked(blk))
+			}
+			ms.Windows = append(ms.Windows, mw)
+		}
+		if ak := b.active[s.Key]; ak != "" && w.ByWin[ak] != nil && w.ByWin[ak].SessionKey == s.Key {
+			ms.ActiveWindow = b.IDs.Rex("window", ak)
+		} else if len(ms.Windows) > 0 {
+			ms.ActiveWindow = ms.Windows[0].ID()
+		}
+		sessions = append(sessions, ms)
+	}
+	return backend.NewModel(sessions)
+}
+
+// modelBlockLocked is a terminal's state as Rex reports it. Its directory
+// names the machine the terminal runs on. b.mu must be held.
+func (b *Backend) modelBlockLocked(blk ResolvedBlock) backend.ModelBlock {
+	t := blk.Terminal
+	mb := backend.ModelBlock{
+		ID:         b.IDs.Rex("block", blk.Addr),
+		Label:      blk.Label,
+		Title:      t.Title,
+		Foreground: b.foreground(t),
+		Status:     b.statusRecordLocked(t),
+	}
+	if d := pwdOf(t); d != "" {
+		mb.Pwd = b.pwdURL(t.MachineName(), d)
+	}
+	return mb
+}

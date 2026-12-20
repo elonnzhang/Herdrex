@@ -494,8 +494,9 @@ func (ws *windowState) reconcileAt(w *ResolvedWindow, asked time.Duration, addrB
 	}
 }
 
-// buildWindow converts ResolvedWindow + windowState into a backend.WindowInfo.
-func (ws *windowState) buildWindow(ids *backend.IDs, w *ResolvedWindow, ownerOf func(string) string) backend.WindowInfo {
+// buildWindow converts ResolvedWindow + windowState into the view's window,
+// without the blocks' owners.
+func (ws *windowState) buildWindow(ids *backend.IDs, w *ResolvedWindow) backend.WindowInfo {
 	floating := make(map[string]bool, len(ws.Floats))
 	for _, f := range ws.Floats {
 		floating[f.PaneID] = true
@@ -511,7 +512,6 @@ func (ws *windowState) buildWindow(ids *backend.IDs, w *ResolvedWindow, ownerOf 
 			CreatorName: creator,
 			Flavor:      flavor,
 			HostID:      host,
-			Owner:       backend.Optional(ownerOf(bid)),
 		}
 		byAddr[blk.Addr] = rb
 		if !floating[blk.Addr] {

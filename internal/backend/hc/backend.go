@@ -54,32 +54,27 @@ type Backend struct {
 
 	docMu sync.Mutex // taken before mu when both are needed
 
-	mu             sync.Mutex
-	closed         bool
-	world          *World
-	sigs           map[string]string        // sessionKey -> view signature
-	revs           map[string]int64         // sessionKey -> Rex view revision
-	wins           map[string]*windowState  // windowKey -> sticky BSP + floats + focus
-	active         map[string]string        // sessionKey -> active windowKey
-	emittedActive  map[string]string        // sessionKey -> last emitted active windowKey
-	creatingSess   map[string]int           // in-flight session.create reservations
-	addrBorn       map[string]time.Duration // "winKey\x00addr" -> spawn timestamp (refresh race guard)
-	winBorn        map[string]time.Duration // windowKey -> spawn timestamp
-	sessBorn       map[string]time.Duration // sessionKey -> spawn timestamp
-	customLabels   map[string]string        // sessionKey -> persisted custom label
-	wantSessOrd    []string                 // user-requested session ordering (session.move)
-	emittedSessOrd []string                 // last emitted session ordering (emitSessionMoves)
-	winOrd         map[string][]string      // sessionKey -> custom window ordering
-	themes         map[string]map[string]any
-	procs          map[string]procState
-	statuses       map[string]statusState
-	sizes          map[string]backend.Size // block id -> size Common last applied
-	machinePaths   map[string]string       // remote machine name -> cached $PATH
-	docVer         uint64
-	docGen         uint64
-	docDirty       bool
-	docTimer       *time.Timer
-	nextRev        int64
+	mu           sync.Mutex
+	closed       bool
+	world        *World
+	track        *backend.Tracker
+	wins         map[string]*windowState  // windowKey -> sticky BSP + floats + focus
+	active       map[string]string        // sessionKey -> active windowKey
+	creatingSess map[string]int           // in-flight session.create reservations
+	addrBorn     map[string]time.Duration // "winKey\x00addr" -> spawn timestamp (refresh race guard)
+	winBorn      map[string]time.Duration // windowKey -> spawn timestamp
+	sessBorn     map[string]time.Duration // sessionKey -> spawn timestamp
+	customLabels map[string]string        // sessionKey -> persisted custom label
+	wantSessOrd  []string                 // user-requested session ordering (session.move)
+	winOrd       map[string][]string      // sessionKey -> custom window ordering
+	themes       map[string]map[string]any
+	statuses     map[string]statusState
+	sizes        map[string]backend.Size // block id -> size Common last applied
+	machinePaths map[string]string       // remote machine name -> cached $PATH
+	docVer       uint64
+	docGen       uint64
+	docDirty     bool
+	docTimer     *time.Timer
 
 	hubMu     sync.Mutex // taken before mu when both are needed
 	hubClosed bool
@@ -105,36 +100,32 @@ func New(hcClient *hcctl.Client, coreID, scopeMachine string) *Backend {
 	ids := backend.NewIDs(hostKey)
 	home, _ := os.UserHomeDir()
 	b := &Backend{
-		HC:            hcClient,
-		IDs:           ids,
-		ScopeMachine:  scopeMachine,
-		Notify:        true,
-		PersistDoc:    true,
-		home:          home,
-		git:           backend.NewGitCache(),
-		creator:       backend.TerminalCreator(ids.HostID),
-		kick:          make(chan struct{}, 1),
-		epoch:         time.Now(),
-		sigs:          map[string]string{},
-		revs:          map[string]int64{},
-		wins:          map[string]*windowState{},
-		active:        map[string]string{},
-		emittedActive: map[string]string{},
-		creatingSess:  map[string]int{},
-		addrBorn:      map[string]time.Duration{},
-		winBorn:       map[string]time.Duration{},
-		sessBorn:      map[string]time.Duration{},
-		customLabels:  map[string]string{},
-		winOrd:        map[string][]string{},
-		themes:        map[string]map[string]any{},
-		procs:         map[string]procState{},
-		statuses:      map[string]statusState{},
-		sizes:         map[string]backend.Size{},
-		machinePaths:  map[string]string{},
-		nextRev:       max(time.Now().UnixMilli(), 1),
-		hubs:          map[string]*termHub{},
-		hubTurns:      map[string]chan struct{}{},
+		HC:           hcClient,
+		IDs:          ids,
+		ScopeMachine: scopeMachine,
+		Notify:       true,
+		PersistDoc:   true,
+		home:         home,
+		git:          backend.NewGitCache(),
+		creator:      backend.TerminalCreator(ids.HostID),
+		kick:         make(chan struct{}, 1),
+		epoch:        time.Now(),
+		wins:         map[string]*windowState{},
+		active:       map[string]string{},
+		creatingSess: map[string]int{},
+		addrBorn:     map[string]time.Duration{},
+		winBorn:      map[string]time.Duration{},
+		sessBorn:     map[string]time.Duration{},
+		customLabels: map[string]string{},
+		winOrd:       map[string][]string{},
+		themes:       map[string]map[string]any{},
+		statuses:     map[string]statusState{},
+		sizes:        map[string]backend.Size{},
+		machinePaths: map[string]string{},
+		hubs:         map[string]*termHub{},
+		hubTurns:     map[string]chan struct{}{},
 	}
+	b.track = backend.NewTracker(b.Owner)
 	b.Version, b.HostID = Version, ids.HostID
 	return b
 }
@@ -226,20 +217,7 @@ func (b *Backend) Close() {
 
 func (b *Backend) since() time.Duration { return time.Since(b.epoch) }
 
-func (b *Backend) nextRevLocked(sk string) int64 {
-	b.nextRev++
-	if cur := b.revs[sk]; cur >= b.nextRev {
-		b.nextRev = cur + 1
-	}
-	b.revs[sk] = b.nextRev
-	return b.nextRev
-}
-
-func (b *Backend) rev(sk string) int64 {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.revs[sk]
-}
+func (b *Backend) rev(sk string) int64 { return b.track.Rev(b.IDs.Rex("session", sk)) }
 
 func (b *Backend) markBornLocked(sessKey, winKey, addr string) {
 	now := b.since()
@@ -434,10 +412,8 @@ func (b *Backend) refreshAfter(ctx context.Context, t time.Duration) error {
 			machines = ms
 		}
 	}
-	b.mu.Lock()
-	first := b.world == nil
-	b.mu.Unlock()
-	if first {
+	prev := b.snapshot()
+	if prev == nil {
 		b.loadLayoutDoc(ctx)
 	}
 
@@ -448,8 +424,9 @@ func (b *Backend) refreshAfter(ctx context.Context, t time.Duration) error {
 	world := Resolve(list.Terminals, machines, b.ScopeMachine, b.homeDir(), localGit)
 	b.asked = asked
 
+	exits := b.exits(ctx, prev, world)
+
 	b.mu.Lock()
-	prev := b.world
 	for sk, lbl := range b.customLabels {
 		if s := world.BySess[sk]; s != nil && lbl != "" {
 			s.Label = lbl
@@ -458,41 +435,20 @@ func (b *Backend) refreshAfter(ctx context.Context, t time.Duration) error {
 	}
 	b.applyOrderingLocked(world)
 	b.reconcileLayoutsLocked(world, asked)
-	sigs := b.computeSignaturesLocked(world)
-	oldSigs := b.sigs
 	b.world = world
-	b.sigs = sigs
-
-	var created, changed, destroyed []string
-	for sk, sig := range sigs {
-		if _, ok := oldSigs[sk]; !ok {
-			b.nextRevLocked(sk)
-			created = append(created, sk)
-		} else if oldSigs[sk] != sig {
-			b.nextRevLocked(sk)
-			changed = append(changed, sk)
-		}
-	}
-	for sk := range oldSigs {
-		if _, ok := sigs[sk]; !ok {
-			destroyed = append(destroyed, sk)
-		}
-	}
+	events := b.track.Apply(b.modelLocked(), func(block string) (backend.ChildExited, bool) {
+		ce, ok := exits[block]
+		return ce, ok
+	})
 	b.mu.Unlock()
-
-	b.registerIDs(world)
-	if first {
-		b.mu.Lock()
-		b.emittedSessOrd = sessionKeys(world)
-		b.seedInitialBlockStateLocked(world)
-		b.mu.Unlock()
+	if prev == nil {
 		return nil
 	}
-
 	if b.Srv != nil {
-		b.emitDiffs(ctx, prev, world, created, changed, destroyed)
+		events.Send(b.Srv)
+		b.sendStatusChanges(prev, world)
 	}
-	b.forgetClosed(prev, world, destroyed)
+	b.forgetClosed(prev, world)
 	return nil
 }
 
@@ -596,103 +552,32 @@ func (b *Backend) reconcileLayoutsLocked(w *World, asked time.Duration) {
 	}
 }
 
-func (b *Backend) computeSignaturesLocked(w *World) map[string]string {
-	out := make(map[string]string, len(w.Sessions))
-	for _, s := range w.Sessions {
-		v := b.buildViewLocked(w, s)
-		v.Revision = 0
-		raw, _ := json.Marshal(v)
-		out[s.Key] = string(raw)
-	}
-	return out
-}
-
-func (b *Backend) buildViewLocked(w *World, s *ResolvedSession) backend.View {
-	wins := make([]backend.WindowInfo, 0, len(s.Windows))
-	for _, win := range s.Windows {
-		ws := b.wins[win.Key]
-		if ws == nil {
-			ws = &windowState{}
-			ws.reconcile(win)
-			b.wins[win.Key] = ws
-		}
-		wins = append(wins, ws.buildWindow(b.IDs, win, b.Owner))
-	}
-	var activeID *string
-	if ak := b.active[s.Key]; ak != "" && w.ByWin[ak] != nil && w.ByWin[ak].SessionKey == s.Key {
-		activeID = backend.Ptr(b.IDs.Rex("window", ak))
-	} else if len(wins) > 0 {
-		activeID = wins[0].WindowID
-	}
-	return backend.View{
-		Revision:       b.revs[s.Key],
-		SessionID:      backend.Ptr(b.IDs.Rex("session", s.Key)),
-		Label:          backend.Ptr(s.Label),
-		ActiveWindowID: activeID,
-		Windows:        wins,
-	}
-}
-
-func (b *Backend) registerIDs(w *World) {
-	for _, s := range w.Sessions {
-		b.IDs.Rex("session", s.Key)
-		for _, win := range s.Windows {
-			b.IDs.Rex("window", win.Key)
-			b.IDs.Rex("layer", win.Key)
-			for _, blk := range win.Blocks {
-				b.IDs.Rex("block", blk.Addr)
-			}
-		}
-	}
-}
-
+// bump gives the session a new revision after a change that hc does not
+// show, and tells the clients.
 func (b *Backend) bump(sk string) int64 {
 	b.mu.Lock()
-	rev := b.nextRevLocked(sk)
-	if b.world != nil {
-		if s := b.world.BySess[sk]; s != nil {
-			v := b.buildViewLocked(b.world, s)
-			v.Revision = 0
-			raw, _ := json.Marshal(v)
-			b.sigs[sk] = string(raw)
-		}
-	}
+	rev, events := b.track.Bump(b.modelLocked(), b.IDs.Rex("session", sk))
 	b.mu.Unlock()
-	b.viewChanged(sk)
+	events.Send(b.Srv)
 	return rev
 }
 
-func (b *Backend) viewChanged(sk string) {
-	if b.Srv == nil {
-		return
-	}
-	sid := b.IDs.Rex("session", sk)
-	b.mu.Lock()
-	rev := b.revs[sk]
-	b.mu.Unlock()
-	backend.SendSessionEvent(b.Srv, sid, backend.SessionViewChanged{Revision: rev})
-}
-
+// settle refreshes after a change this backend made and returns the revision
+// of the session, bumped when the refresh saw no change in it.
 func (b *Backend) settle(ctx context.Context, sk string) int64 {
 	done := b.since()
-	b.mu.Lock()
-	before := b.revs[sk]
-	floor := max(b.nextRev, 1)
-	b.mu.Unlock()
+	sid := b.IDs.Rex("session", sk)
+	before, floor := b.track.Rev(sid), b.track.NextRev()
 	if err := b.refreshAfter(ctx, done); err != nil {
 		log.Printf("hc refresh: %v", err)
 	}
-	b.mu.Lock()
-	r := b.revs[sk]
-	_, ok := b.sigs[sk]
-	b.mu.Unlock()
-	if !ok {
+	if !b.track.Alive(sid) {
 		return max(before, floor)
 	}
-	if r == before {
-		return b.bump(sk)
+	if r := b.track.Rev(sid); r != before {
+		return r
 	}
-	return r
+	return b.bump(sk)
 }
 
 func (b *Backend) snapshot() *World {
@@ -907,9 +792,7 @@ func (b *Backend) ServerStatus(ctx context.Context, _ *server.Client) (*backend.
 	if _, err := b.current(ctx); err != nil {
 		return nil, hcError(err)
 	}
-	b.mu.Lock()
-	n := len(b.sigs)
-	b.mu.Unlock()
+	n := b.track.Sessions()
 	rev, minRev := int64(rex.APIRevision), int64(rex.APIMinRevision)
 	return &backend.ServerStatusResult{
 		PID:            int64(os.Getpid()),
@@ -946,13 +829,16 @@ func (b *Backend) SessionList(ctx context.Context, _ *server.Client) (*backend.S
 }
 
 func (b *Backend) view(ctx context.Context, sid string) (*backend.View, error) {
-	_, w, s, err := b.session(ctx, sid)
-	if err != nil {
+	if _, _, _, err := b.session(ctx, sid); err != nil {
 		return nil, err
 	}
 	b.mu.Lock()
-	defer b.mu.Unlock()
-	v := b.buildViewLocked(w, s)
+	m := b.modelLocked()
+	b.mu.Unlock()
+	v, ok := b.track.View(m, sid)
+	if !ok {
+		return nil, rex.NewError(rex.CodeSessionNotFound, "unknown session "+sid, 404)
+	}
 	return &v, nil
 }
 

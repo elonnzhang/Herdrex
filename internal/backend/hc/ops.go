@@ -947,9 +947,9 @@ func (b *Backend) SessionFocusWindow(ctx context.Context, _ *server.Client, p *b
 	changed := b.active[sk] != wk
 	b.active[sk] = wk
 	if changed {
-		b.emittedActive[sk] = wk
+		b.track.NoteActive(b.IDs.Rex("session", sk), b.IDs.Rex("window", wk))
 	}
-	rev := b.revs[sk]
+	rev := b.rev(sk)
 	b.mu.Unlock()
 	if changed {
 		if b.Srv != nil {
@@ -983,9 +983,9 @@ func (b *Backend) focusWindowCycle(ctx context.Context, sid string, wrap bool, d
 	changed := nextKey != ak
 	b.active[sk] = nextKey
 	if changed {
-		b.emittedActive[sk] = nextKey
+		b.track.NoteActive(b.IDs.Rex("session", sk), b.IDs.Rex("window", nextKey))
 	}
-	rev := b.revs[sk]
+	rev := b.rev(sk)
 	b.mu.Unlock()
 	if changed {
 		if b.Srv != nil {
@@ -1122,15 +1122,11 @@ func (b *Backend) SessionTransferWindow(ctx context.Context, _ *server.Client, p
 	b.mu.Unlock()
 
 	done := b.since()
-	b.mu.Lock()
-	fromBefore := b.revs[fromSK]
-	toBefore := b.revs[toSK]
-	b.mu.Unlock()
+	fromSID, toSID := b.IDs.Rex("session", fromSK), b.IDs.Rex("session", toSK)
+	fromBefore, toBefore := b.track.Rev(fromSID), b.track.Rev(toSID)
 	_ = b.refreshAfter(ctx, done)
-	b.mu.Lock()
-	fromRev, fromAlive := b.revs[fromSK], b.sigs[fromSK] != ""
-	toRev, toAlive := b.revs[toSK], b.sigs[toSK] != ""
-	b.mu.Unlock()
+	fromRev, fromAlive := b.track.Rev(fromSID), b.track.Alive(fromSID)
+	toRev, toAlive := b.track.Rev(toSID), b.track.Alive(toSID)
 	if fromAlive && fromRev == fromBefore {
 		fromRev = b.bump(fromSK)
 	}
@@ -1441,7 +1437,7 @@ func (b *Backend) SessionZoomBlock(ctx context.Context, _ *server.Client, p *bac
 	winChanged := backend.Val(p.BlockID) != "" && b.active[sk] != wk
 	if winChanged {
 		b.active[sk] = wk
-		b.emittedActive[sk] = wk
+		b.track.NoteActive(b.IDs.Rex("session", sk), b.IDs.Rex("window", wk))
 	}
 	var zoomed, changed bool
 	if ws.isFloating(blk.Addr) {
@@ -1473,7 +1469,7 @@ func (b *Backend) SessionZoomBlock(ctx context.Context, _ *server.Client, p *bac
 		zoomed = ws.ZoomedAddr == blk.Addr
 		changed = winChanged || focusChanged || (wantZoom != wasZoomed)
 	}
-	rev := b.revs[sk]
+	rev := b.rev(sk)
 	b.mu.Unlock()
 	if winChanged && b.Srv != nil {
 		backend.SendSessionEvent(b.Srv, b.IDs.Rex("session", sk), backend.ActiveWindowChanged{WindowID: b.IDs.Rex("window", wk)})
@@ -1788,7 +1784,7 @@ func (b *Backend) SessionNewLayer(ctx context.Context, c *server.Client, p *back
 		ws.focusAddrLocked(addr)
 		if b.active[sk] != wk {
 			b.active[sk] = wk
-			b.emittedActive[sk] = wk
+			b.track.NoteActive(b.IDs.Rex("session", sk), b.IDs.Rex("window", wk))
 			winChanged = true
 		}
 	}
@@ -1914,7 +1910,7 @@ func (b *Backend) restackLayer(sid, id, rel string, raise bool) (*backend.Sessio
 		}
 	}
 	ws.Floats = next
-	rev := b.revs[sk]
+	rev := b.rev(sk)
 	b.mu.Unlock()
 	if same {
 		return revision(rev), nil
@@ -2016,13 +2012,13 @@ func (b *Backend) SessionSetLayerState(ctx context.Context, _ *server.Client, p 
 			}
 			if b.active[sk] != wk {
 				b.active[sk] = wk
-				b.emittedActive[sk] = wk
+				b.track.NoteActive(b.IDs.Rex("session", sk), b.IDs.Rex("window", wk))
 				winChanged = true
 				changed = true
 			}
 		}
 	}
-	rev := b.revs[sk]
+	rev := b.rev(sk)
 	b.mu.Unlock()
 	if winChanged && b.Srv != nil {
 		backend.SendSessionEvent(b.Srv, p.SessionID, backend.ActiveWindowChanged{WindowID: b.IDs.Rex("window", wk)})
@@ -2049,9 +2045,9 @@ func (b *Backend) SessionFocusBlock(ctx context.Context, _ *server.Client, p *ba
 	changed := ws.focusAddrLocked(blk.Addr) || winChanged
 	b.active[sk] = wk
 	if winChanged {
-		b.emittedActive[sk] = wk
+		b.track.NoteActive(b.IDs.Rex("session", sk), b.IDs.Rex("window", wk))
 	}
-	rev := b.revs[sk]
+	rev := b.rev(sk)
 	b.mu.Unlock()
 	if winChanged && b.Srv != nil {
 		backend.SendSessionEvent(b.Srv, b.IDs.Rex("session", sk), backend.ActiveWindowChanged{WindowID: b.IDs.Rex("window", wk)})
@@ -2081,7 +2077,7 @@ func (b *Backend) focusPaneCycle(ctx context.Context, sid string, wrap bool, del
 	if len(order) > 0 && order[next] != ws.Focused {
 		changed = ws.focusAddrLocked(order[next])
 	}
-	rev := b.revs[sk]
+	rev := b.rev(sk)
 	b.mu.Unlock()
 	if changed {
 		rev = b.bump(sk)
@@ -2117,7 +2113,7 @@ func (b *Backend) SessionFocusDirection(ctx context.Context, _ *server.Client, p
 	if target != "" && target != ws.Focused {
 		changed = ws.focusAddrLocked(target)
 	}
-	rev := b.revs[sk]
+	rev := b.rev(sk)
 	b.mu.Unlock()
 	if changed {
 		rev = b.bump(sk)
@@ -2130,9 +2126,7 @@ func (b *Backend) SessionFocusDirection(ctx context.Context, _ *server.Client, p
 
 func (b *Backend) ServerStop(_ context.Context, _ *server.Client, p *backend.ServerStopParams) error {
 	if backend.Val(p.IfIdle) {
-		b.mu.Lock()
-		sessions := len(b.sigs)
-		b.mu.Unlock()
+		sessions := b.track.Sessions()
 		if sessions > 0 || (b.Srv != nil && len(b.Srv.Clients()) > 1) {
 			return rex.NewError(rex.CodeConflict, "server is in use", 409)
 		}

@@ -728,7 +728,7 @@ drained:
 	if err := b.Refresh(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	revBeforeRecreate := b.nextRev
+	revBeforeRecreate := b.track.NextRev()
 	fs.AddTerminal(hcctl.Terminal{Address: "t1b", ID: "t1b", CWD: "/tmp/proj-clear", State: "live"})
 	if err := b.Refresh(t.Context()); err != nil {
 		t.Fatal(err)
