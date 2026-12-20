@@ -211,7 +211,7 @@ func (b *Backend) modelLocked(s *jsonapi.Snapshot, trees map[string]*jsonapi.Lay
 // b.mu must be held.
 func (b *Backend) modelBlockLocked(p jsonapi.Pane) backend.ModelBlock {
 	block := b.IDs.Rex("block", p.ID)
-	mb := backend.ModelBlock{ID: block, Label: paneLabel(p), Title: p.TerminalTitle, Foreground: b.fgs[block]}
+	mb := backend.ModelBlock{ID: block, Label: paneLabel(p), Title: p.TerminalTitle, Foreground: b.fgs[block], Ancestors: b.ancestors[block]}
 	if d := pwdOf(p); d != "" {
 		mb.Pwd = b.pwdURL(d)
 	}

@@ -368,3 +368,66 @@ func TestStatusRecordOwner(t *testing.T) {
 		t.Errorf("owner of a pane with no process reported = %+v, want none", o)
 	}
 }
+
+// process_changed names the foreground's executable and its ancestors up to
+// the pane's shell, as native Rex sent btop's path, invoked_path and
+// ancestors [zsh, login]; Herdr starts the shell itself, so its chain ends
+// at the shell.
+func TestProcessChangedPathAndAncestors(t *testing.T) {
+	f := newFakeHerdr(t)
+	f.edit(func(s *fakeState) {
+		s.addWorkspace("w1", "one")
+		s.addTab("w1", "w1:t1", "w1:p1")
+		s.procs = map[string]map[string]any{"w1:p1": {
+			"shell_pid": 100, "foreground_process_group_id": 100,
+			"foreground_processes": []map[string]any{{"pid": 100, "name": "zsh", "argv": []string{"-zsh"}, "cwd": "/tmp"}},
+		}}
+	})
+	groups := &groupStandIn{groups: map[int]int{100: 100}}
+	b, conn := newRexBridge(t, f)
+	b.Procs.Describe = func(pid int) (util.ProcessInfo, error) {
+		switch pid {
+		case 100:
+			return util.ProcessInfo{PPID: 1, UID: 0, Name: "zsh", Path: "/bin/zsh", InvokedPath: "/bin/zsh"}, nil
+		case 101:
+			return util.ProcessInfo{PPID: 100, UID: 0, Name: "btop", Path: "/opt/homebrew/Cellar/btop/1.4.8/bin/btop", InvokedPath: "/opt/homebrew/bin/btop"}, nil
+		}
+		return util.ProcessInfo{}, util.ErrNoForeground
+	}
+	b.ForegroundGroup = groups.read
+	b.ForegroundEvery = 20 * time.Millisecond
+	go b.WatchForegrounds(t.Context())
+	call(t, conn, "session.attach", backend.P{"session_id": b.IDs.Rex("session", "w1")}, nil)
+	f.edit(func(s *fakeState) {
+		s.procs["w1:p1"] = map[string]any{
+			"shell_pid": 100, "foreground_process_group_id": 101,
+			"foreground_processes": []map[string]any{{"pid": 101, "name": "btop", "argv": []string{"btop"}, "cwd": "/tmp"}},
+		}
+	})
+	groups.set(100, 101)
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		for _, e := range drain(t, conn) {
+			var p struct {
+				Foreground struct {
+					Name        string `json:"name"`
+					Path        string `json:"path"`
+					InvokedPath string `json:"invoked_path"`
+				} `json:"foreground"`
+				Ancestors []struct {
+					PID  int    `json:"pid"`
+					Name string `json:"name"`
+					Path string `json:"path"`
+				} `json:"ancestors"`
+			}
+			if e.Name != "block_event/process_changed" || json.Unmarshal(e.Payload, &p) != nil || p.Foreground.Name != "btop" {
+				continue
+			}
+			if p.Foreground.Path != "/opt/homebrew/Cellar/btop/1.4.8/bin/btop" || p.Foreground.InvokedPath != "/opt/homebrew/bin/btop" ||
+				len(p.Ancestors) != 1 || p.Ancestors[0].PID != 100 || p.Ancestors[0].Name != "zsh" || p.Ancestors[0].Path != "/bin/zsh" {
+				t.Fatalf("process_changed = %s", e.Payload)
+			}
+			return
+		}
+	}
+	t.Fatal("no process_changed for btop")
+}

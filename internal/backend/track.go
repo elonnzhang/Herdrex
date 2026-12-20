@@ -222,7 +222,7 @@ func (t *Tracker) createdLocked(es *Events, sid string, b *ModelBlock) {
 	es.session(sid, BlockCreated{BlockID: b.ID})
 	gen := t.procs[b.ID].gen + 1
 	t.procs[b.ID] = procOf(gen, b.Foreground)
-	es.block(sid, b.ID, ProcessChanged{Generation: gen, Foreground: b.Foreground})
+	es.block(sid, b.ID, ProcessChanged{Generation: gen, Foreground: b.Foreground, Ancestors: b.Ancestors})
 	if b.Title != "" {
 		es.block(sid, b.ID, TitleChanged{Title: b.Title, Owner: ownerOf(b.Foreground)})
 	}
@@ -300,7 +300,7 @@ func (t *Tracker) blockDiffsLocked(es *Events, prev, m *Model) {
 					o = t.procs[cb.ID]
 				}
 				if c := procOf(0, cb.Foreground); o.pid != c.pid || o.name != c.name || o.cwd != c.cwd {
-					t.processLocked(es, s.ID, cb.ID, cb.Foreground)
+					t.processLocked(es, s.ID, cb.ID, cb.Foreground, cb.Ancestors)
 				}
 				if ob.Size.Cols != cb.Size.Cols || ob.Size.Rows != cb.Size.Rows {
 					es.block(s.ID, cb.ID, SizeChangedOf(cb.Size, t.owner(cb.ID) != ""))
@@ -400,23 +400,24 @@ func (t *Tracker) sessionDiffLocked(es *Events, ps, cs *ModelSession, m *Model, 
 
 // processLocked adds a process_changed with the next generation when fg is
 // not the process last reported for the block.
-func (t *Tracker) processLocked(es *Events, sid, block string, fg *Child) {
+func (t *Tracker) processLocked(es *Events, sid, block string, fg *Child, ancestors []Process) {
 	last, seen := t.procs[block]
 	next := procOf(last.gen+1, fg)
 	if seen && last.pid == next.pid && last.name == next.name && last.argv0 == next.argv0 && last.cwd == next.cwd {
 		return
 	}
 	t.procs[block] = next
-	es.block(sid, block, ProcessChanged{Generation: next.gen, Foreground: fg})
+	es.block(sid, block, ProcessChanged{Generation: next.gen, Foreground: fg, Ancestors: ancestors})
 }
 
 // ProcessChanged returns the process_changed for a foreground process found
-// outside a refresh, or nothing when it is the one last reported.
-func (t *Tracker) ProcessChanged(sid, block string, fg *Child) Events {
+// outside a refresh, with its ancestors, or nothing when it is the one last
+// reported.
+func (t *Tracker) ProcessChanged(sid, block string, fg *Child, ancestors []Process) Events {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	var es Events
-	t.processLocked(&es, sid, block, fg)
+	t.processLocked(&es, sid, block, fg, ancestors)
 	return es
 }
 

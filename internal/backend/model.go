@@ -54,6 +54,10 @@ type ModelBlock struct {
 	// Foreground is the foreground process as process_changed carries it, or
 	// nil when it is not known.
 	Foreground *Child
+	// Ancestors are the foreground's ancestors, from its parent up to the
+	// block's root process, as process_changed carries them, or nil when
+	// they are not known. They never make a process count as changed.
+	Ancestors []Process
 	// Status is the root program_status record, or nil when there is none.
 	Status *TerminalProgramStatusResultRecord
 }

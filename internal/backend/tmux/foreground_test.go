@@ -15,6 +15,7 @@ import (
 	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/pkg/rex"
 	tmuxctl "github.com/elonnzhang/herdrex/pkg/tmux"
+	"github.com/elonnzhang/herdrex/pkg/util"
 )
 
 // The foreground of a pane is the process ps finds in the foreground of its
@@ -188,10 +189,10 @@ func TestForegroundWithoutPS(t *testing.T) {
 func TestForegroundUnknownPaneIsNull(t *testing.T) {
 	b := New(tmuxctl.NewFakeServer(), "fake")
 	t.Cleanup(b.Close)
-	if fg := b.foreground(b.foregroundOf("%9", tmuxctl.Pane{CurrentPath: "/tmp"}), "/tmp"); fg != nil {
+	if fg, _ := b.foreground(b.foregroundOf("%9", tmuxctl.Pane{CurrentPath: "/tmp"}), tmuxctl.Pane{CurrentPath: "/tmp"}); fg != nil {
 		t.Fatalf("foreground = %+v; want nil", *fg)
 	}
-	if fg := b.foreground(b.foregroundOf("%9", tmuxctl.Pane{PID: 42, CurrentCommand: "zsh", CurrentPath: "/tmp"}), "/tmp"); fg == nil || fg.PID != 42 || fg.Name != "zsh" {
+	if fg, _ := b.foreground(b.foregroundOf("%9", tmuxctl.Pane{PID: 42, CurrentCommand: "zsh", CurrentPath: "/tmp"}), tmuxctl.Pane{CurrentPath: "/tmp"}); fg == nil || fg.PID != 42 || fg.Name != "zsh" {
 		t.Fatalf("foreground = %+v; want pid 42 zsh", fg)
 	}
 }
@@ -205,12 +206,42 @@ func TestForegroundNamesLocalUser(t *testing.T) {
 	}
 	b := New(tmuxctl.NewFakeServer(), "fake")
 	t.Cleanup(b.Close)
-	fg := b.foreground(tmuxctl.Foreground{PID: 42, Name: "zsh"}, "/tmp")
+	fg, _ := b.foreground(tmuxctl.Foreground{PID: 42, Name: "zsh"}, tmuxctl.Pane{CurrentPath: "/tmp"})
 	if fg == nil || fg.User == nil || *fg.User != u.Username {
 		t.Fatalf("foreground = %+v; want user %s", fg, u.Username)
 	}
 	b.Files = backend.LocalFiles{}
-	if fg := b.foreground(tmuxctl.Foreground{PID: 42, Name: "zsh"}, "/tmp"); fg.User != nil {
+	if fg, _ := b.foreground(tmuxctl.Foreground{PID: 42, Name: "zsh"}, tmuxctl.Pane{CurrentPath: "/tmp"}); fg.User != nil {
 		t.Fatalf("remote foreground user = %s; want none", *fg.User)
+	}
+}
+
+// A local pane's foreground names its executable and its ancestors up to
+// the pane's own process, as native Rex sent btop's path, invoked_path and
+// ancestors; tmux starts the shell itself, so the chain ends at the shell.
+func TestForegroundPathAndAncestors(t *testing.T) {
+	b := New(&tmuxctl.CLIDriver{}, "local")
+	t.Cleanup(b.Close)
+	b.Procs.Describe = func(pid int) (util.ProcessInfo, error) {
+		switch pid {
+		case 100:
+			return util.ProcessInfo{PPID: 1, UID: 501, Name: "zsh", Path: "/bin/zsh", InvokedPath: "/bin/zsh"}, nil
+		case 101:
+			return util.ProcessInfo{PPID: 100, UID: 501, Name: "btop", Path: "/opt/homebrew/Cellar/btop/1.4.8/bin/btop", InvokedPath: "/opt/homebrew/bin/btop"}, nil
+		}
+		return util.ProcessInfo{}, util.ErrNoForeground
+	}
+	pane := tmuxctl.Pane{PID: 100, CurrentCommand: "btop", CurrentPath: "/tmp"}
+	fg, anc := b.foreground(tmuxctl.Foreground{PID: 101, Name: "btop"}, pane)
+	if backend.Val(fg.Path) != "/opt/homebrew/Cellar/btop/1.4.8/bin/btop" || backend.Val(fg.InvokedPath) != "/opt/homebrew/bin/btop" {
+		t.Fatalf("foreground = %+v", fg)
+	}
+	if len(anc) != 1 || anc[0].PID != 100 || anc[0].Name != "zsh" || backend.Val(anc[0].Path) != "/bin/zsh" {
+		t.Fatalf("ancestors = %+v", anc)
+	}
+	// A remote tmux's processes are not this machine's.
+	b.Files = backend.LocalFiles{}
+	if fg, anc := b.foreground(tmuxctl.Foreground{PID: 101, Name: "btop"}, pane); fg.Path != nil || anc != nil {
+		t.Fatalf("remote foreground = %+v, ancestors %+v", fg, anc)
 	}
 }

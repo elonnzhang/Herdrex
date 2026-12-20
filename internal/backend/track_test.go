@@ -166,7 +166,7 @@ func TestTrackerProcessNewDirectory(t *testing.T) {
 			return NewModel([]ModelSession{{ID: "session:1", ActiveWindow: "window:1", Windows: []ModelWindow{window("window:1", b)}}})
 		}
 		r.send(t, tr.Apply(model("/w"), noExit))
-		r.send(t, tr.ProcessChanged("session:1", "block:1", shellAt(10, "/w")))
+		r.send(t, tr.ProcessChanged("session:1", "block:1", shellAt(10, "/w"), nil))
 		evs := r.send(t, tr.Apply(model("/usr"), noExit))
 		var names []string
 		for _, e := range evs {
@@ -256,4 +256,25 @@ func TestTrackerBlockCreatedClosedForm(t *testing.T) {
 		evs = r.send(t, tr.Apply(NewModel(nil), noExit))
 		checkEvents(t, "block_closed", named(evs, "block_closed"), `{"block_id":"block:1"}`)
 	}
+}
+
+// process_changed carries the foreground's ancestors next to it, as native
+// Rex sent btop's [zsh, login] when btop started, and again when the block
+// joined another session.
+func TestTrackerProcessAncestors(t *testing.T) {
+	r := newTrackRig(t)
+	tr := NewTracker(func(string) string { return "" }, TrackerOptions{})
+	anc := []Process{{PID: 2523, UserID: 501, Name: "zsh"}, {PID: 2522, Name: "login"}}
+	btop := &Child{PID: 2614, UserID: 501, Name: "btop"}
+	model := func(fg *Child, ancestors []Process, sid string) *Model {
+		b := ModelBlock{ID: "block:1", Foreground: fg, Ancestors: ancestors}
+		return NewModel([]ModelSession{{ID: sid, ActiveWindow: "window:1", Windows: []ModelWindow{window("window:1", b)}}})
+	}
+	r.send(t, tr.Apply(model(shellAt(2523, "/w"), anc[1:], "session:1"), noExit))
+	want := `{"generation":2,"foreground":{"pid":2614,"user_id":501,"name":"btop"},"ancestors":[{"pid":2523,"user_id":501,"name":"zsh"},{"pid":2522,"user_id":0,"name":"login"}]}`
+	evs := r.send(t, tr.ProcessChanged("session:1", "block:1", btop, anc))
+	checkEvents(t, "process_changed", named(evs, "process_changed"), want)
+	evs = r.send(t, tr.Apply(model(btop, anc, "session:2"), noExit))
+	checkEvents(t, "process_changed", named(evs, "process_changed"),
+		`{"generation":3,"foreground":{"pid":2614,"user_id":501,"name":"btop"},"ancestors":[{"pid":2523,"user_id":501,"name":"zsh"},{"pid":2522,"user_id":0,"name":"login"}]}`)
 }

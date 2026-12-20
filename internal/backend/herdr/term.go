@@ -85,6 +85,9 @@ func processInfo(ctx context.Context, b *Backend, pane string) (*backend.Termina
 			res.Child = proc
 		}
 	}
+	if b.Files == nil {
+		res.Ancestors = b.Procs.Fill(res.Foreground, int64(r.Info.ShellPID))
+	}
 	return res, r.Info.ShellPID, nil
 }
 

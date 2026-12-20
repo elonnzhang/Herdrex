@@ -451,11 +451,13 @@ func (b *Backend) modelLocked() *backend.Model {
 // names the machine the terminal runs on. b.mu must be held.
 func (b *Backend) modelBlockLocked(blk ResolvedBlock) backend.ModelBlock {
 	t := blk.Terminal
+	fg, ancestors := b.foreground(t)
 	mb := backend.ModelBlock{
 		ID:         b.IDs.Rex("block", blk.Addr),
 		Label:      blk.Label,
 		Title:      t.Title,
-		Foreground: b.foreground(t),
+		Foreground: fg,
+		Ancestors:  ancestors,
 		Status:     b.statusRecordLocked(t),
 	}
 	if d := pwdOf(t); d != "" {

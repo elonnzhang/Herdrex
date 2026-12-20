@@ -104,7 +104,7 @@ func (b *Backend) TerminalProcess(ctx context.Context, _ *server.Client, t backe
 	fg := b.foregroundOf(addr, pane)
 	b.mu.Unlock()
 	if fg.PID > 0 {
-		res.Foreground = b.foreground(fg, pane.CurrentPath)
+		res.Foreground, res.Ancestors = b.foreground(fg, pane)
 		res.Foreground.User, res.Foreground.Name = uname, cmp.Or(fg.Name, name)
 	}
 	if pane.DeadStatus != nil {

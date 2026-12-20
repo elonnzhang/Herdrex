@@ -49,6 +49,9 @@ type Backend struct {
 	// pane's shell, by the shell's pid, for a Herdr on this machine; nil is
 	// util.ForegroundGroup.
 	ForegroundGroup func(shellPID int) (int, error)
+	// Procs reads the path and ancestors of a foreground process on this
+	// machine, once per process.
+	Procs backend.Procs
 
 	// Listeners describes the endpoints serving this backend, primary first,
 	// for server.status. Left empty when unknown (such as in httptest).
@@ -73,22 +76,23 @@ type Backend struct {
 
 	mu              sync.Mutex
 	snap            *jsonapi.Snapshot
-	layoutCache     map[string]tree            // Herdr tab -> its split tree, for the snapshot layout it was read for
-	blockWS         map[string]string          // Rex block id -> Herdr workspace id
-	sizes           map[string]term.Size       // Rex block id -> size Common last applied
-	proto           uint32                     // Herdr protocol from ping, for the direct terminal protocol
-	themes          map[string]map[string]any  // Rex block id -> last set_theme arguments
-	fgs             map[string]*backend.Child  // Rex block id -> foreground process last read; nil is none or unknown
-	statuses        map[string]status          // Herdr pane -> agent status and when the backend first saw it
-	exited          map[string]bool            // Herdr panes whose program exited, from pane_exited
-	wheel           map[string]float64         // Herdr pane -> pixel scroll not yet a whole line
-	drags           map[dragKey]*drag          // each client's left-button selection per pane
-	scrolled        map[string]bool            // Herdr panes the wheel left scrolled back
-	floats          map[string][]backend.Float // Herdr tab -> floating layers, back to front (layers.go)
-	floated         map[string]floatMark       // Herdr tab -> last float or dock, to skip Rex.app's rebalance
-	tiledZoom       map[string]string          // Herdr tab -> zoomed tiled pane id
-	floatZoom       map[string]string          // Herdr tab -> zoomed floating pane id
-	zoomedFromFloat map[string]bool            // Herdr tab -> focus is in a floating layer while tiledZoom is active
+	layoutCache     map[string]tree              // Herdr tab -> its split tree, for the snapshot layout it was read for
+	blockWS         map[string]string            // Rex block id -> Herdr workspace id
+	sizes           map[string]term.Size         // Rex block id -> size Common last applied
+	proto           uint32                       // Herdr protocol from ping, for the direct terminal protocol
+	themes          map[string]map[string]any    // Rex block id -> last set_theme arguments
+	fgs             map[string]*backend.Child    // Rex block id -> foreground process last read; nil is none or unknown
+	ancestors       map[string][]backend.Process // Rex block id -> the ancestors of fgs's process, up to the pane's shell
+	statuses        map[string]status            // Herdr pane -> agent status and when the backend first saw it
+	exited          map[string]bool              // Herdr panes whose program exited, from pane_exited
+	wheel           map[string]float64           // Herdr pane -> pixel scroll not yet a whole line
+	drags           map[dragKey]*drag            // each client's left-button selection per pane
+	scrolled        map[string]bool              // Herdr panes the wheel left scrolled back
+	floats          map[string][]backend.Float   // Herdr tab -> floating layers, back to front (layers.go)
+	floated         map[string]floatMark         // Herdr tab -> last float or dock, to skip Rex.app's rebalance
+	tiledZoom       map[string]string            // Herdr tab -> zoomed tiled pane id
+	floatZoom       map[string]string            // Herdr tab -> zoomed floating pane id
+	zoomedFromFloat map[string]bool              // Herdr tab -> focus is in a floating layer while tiledZoom is active
 
 	hubMu sync.Mutex // guards hubs and turns; taken before mu
 	hubs  map[string]*hub
@@ -123,6 +127,7 @@ func New(socket string) *Backend {
 		turns:           map[string]chan struct{}{},
 		themes:          map[string]map[string]any{},
 		fgs:             map[string]*backend.Child{},
+		ancestors:       map[string][]backend.Process{},
 		statuses:        map[string]status{},
 		exited:          map[string]bool{},
 		wheel:           map[string]float64{},
@@ -271,6 +276,7 @@ func (b *Backend) forgetClosed(old, cur *jsonapi.Snapshot) {
 		block := b.IDs.Rex("block", p.ID)
 		closedBlocks = append(closedBlocks, block)
 		delete(b.fgs, block)
+		delete(b.ancestors, block)
 		delete(b.themes, block)
 		delete(b.blockWS, block)
 		delete(b.sizes, block)

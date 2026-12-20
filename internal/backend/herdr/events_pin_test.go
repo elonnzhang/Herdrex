@@ -9,6 +9,7 @@ import (
 	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/internal/backend/eventpin"
 	"github.com/elonnzhang/herdrex/pkg/herdr/jsonapi"
+	"github.com/elonnzhang/herdrex/pkg/util"
 )
 
 // The events Herdr sends to Rex for a fixed run of changes, as JSON, match
@@ -26,6 +27,8 @@ func TestEventsPin(t *testing.T) {
 	b := registered(f.api)
 	b.Notify = true
 	b.Hostname = "pinhost"
+	// The fake's pids are not this machine's processes.
+	b.Procs.Describe = func(int) (util.ProcessInfo, error) { return util.ProcessInfo{}, util.ErrNoForeground }
 	ctx := t.Context()
 	if err := b.Refresh(ctx); err != nil {
 		t.Fatal(err)

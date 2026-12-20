@@ -432,12 +432,12 @@ func (b *Backend) modelBlockLocked(blk ResolvedBlock) backend.ModelBlock {
 	id := b.IDs.Rex("block", blk.Addr)
 	p := blk.Pane
 	mb := backend.ModelBlock{
-		ID:         id,
-		Label:      blk.Label,
-		Title:      p.Title,
-		Size:       b.cellSizeLocked(id),
-		Foreground: b.foreground(b.foregroundOf(blk.Addr, p), p.CurrentPath),
+		ID:    id,
+		Label: blk.Label,
+		Title: p.Title,
+		Size:  b.cellSizeLocked(id),
 	}
+	mb.Foreground, mb.Ancestors = b.foreground(b.foregroundOf(blk.Addr, p), p)
 	mb.Size.Cols, mb.Size.Rows = uint16(p.Width), uint16(p.Height)
 	if p.CurrentPath != "" {
 		mb.Pwd = b.pwdURL(p.CurrentPath)

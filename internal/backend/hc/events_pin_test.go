@@ -8,6 +8,7 @@ import (
 	"github.com/elonnzhang/herdrex/internal/backend/eventpin"
 	hcctl "github.com/elonnzhang/herdrex/pkg/hc"
 	"github.com/elonnzhang/herdrex/pkg/rex/server"
+	"github.com/elonnzhang/herdrex/pkg/util"
 )
 
 // The events hc sends to Rex for a fixed run of changes, as JSON, match
@@ -24,6 +25,8 @@ func TestEventsPin(t *testing.T) {
 	b.PersistDoc = false
 	b.Notify = true
 	b.Hostname = "pinhost"
+	// The fake's pids are not this machine's processes.
+	b.Procs.Describe = func(int) (util.ProcessInfo, error) { return util.ProcessInfo{}, util.ErrNoForeground }
 	t.Cleanup(b.Close)
 	ms := int64(1700000000000)
 	addr := fs.AddTerminal(hcctl.Terminal{

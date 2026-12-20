@@ -10,3 +10,6 @@ func ForegroundGroup(int) (int, error) { return 0, errors.ErrUnsupported }
 
 // GroupLeader reads no process here, as ForegroundGroup.
 func GroupLeader(int) (Process, error) { return Process{}, errors.ErrUnsupported }
+
+// Describe reads no process here, as ForegroundGroup.
+func Describe(int) (ProcessInfo, error) { return ProcessInfo{}, errors.ErrUnsupported }

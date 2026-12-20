@@ -41,6 +41,9 @@ type Backend struct {
 	// all with ps; 0 is once a second and every 5 seconds.
 	ForegroundEvery     time.Duration
 	ForegroundFullEvery time.Duration
+	// Procs reads the path and ancestors of a foreground process on this
+	// machine, once per process.
+	Procs backend.Procs
 
 	home    string
 	git     *backend.GitCache

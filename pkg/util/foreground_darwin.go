@@ -3,6 +3,8 @@ package util
 import (
 	"bytes"
 	"errors"
+	"os"
+	"path/filepath"
 
 	"golang.org/x/sys/unix"
 )
@@ -47,4 +49,36 @@ func GroupLeader(pgid int) (Process, error) {
 	}
 	name, _, _ := bytes.Cut(k.Proc.P_comm[:], []byte{0})
 	return Process{PID: pgid, Name: string(name), Argv0: argv0}, nil
+}
+
+// Describe is what native Rex says of process pid besides its name, read
+// in-process. The exec path that kern.procargs2 gives is the path the
+// process was started through, and Path is the file it leads to.
+func Describe(pid int) (ProcessInfo, error) {
+	k, err := kinfo(pid)
+	if err != nil {
+		return ProcessInfo{}, err
+	}
+	name, _, _ := bytes.Cut(k.Proc.P_comm[:], []byte{0})
+	d := ProcessInfo{PPID: int(k.Eproc.Ppid), UID: int(k.Eproc.Ucred.Uid), Name: string(name)}
+	args, err := unix.SysctlRaw("kern.procargs2", pid)
+	if err != nil {
+		// Another user's process: Rex leaves the path out too.
+		return d, nil
+	}
+	exe, _, err := parseProcArgsPath(args)
+	if err != nil || !filepath.IsAbs(exe) {
+		return d, nil
+	}
+	real, err := filepath.EvalSymlinks(exe)
+	if err != nil {
+		return d, nil
+	}
+	d.Path = real
+	if a, err := os.Stat(exe); err == nil {
+		if b, err := os.Stat(real); err == nil && os.SameFile(a, b) {
+			d.InvokedPath = exe
+		}
+	}
+	return d, nil
 }

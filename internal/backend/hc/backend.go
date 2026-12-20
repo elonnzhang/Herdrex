@@ -40,6 +40,9 @@ type Backend struct {
 	Files        backend.Files      // where the terminals' files are; nil for this machine
 	Hostname     string             // the machine hc runs on, for pwd; "" for this one
 	RemotePATH   string             // remote $PATH for path_prepend under --remote
+	// Procs reads the path and ancestors of a foreground process on this
+	// machine, once per process.
+	Procs backend.Procs
 
 	home    string
 	git     *backend.GitCache
@@ -427,6 +430,13 @@ func (b *Backend) refreshAfter(ctx context.Context, t time.Duration) error {
 	b.asked = asked
 
 	exits := b.exits(ctx, prev, world)
+	// Read each new local process's paths and ancestors before the lock, so
+	// that the model finds them read.
+	for _, blk := range world.ByAddr {
+		if fg := blk.Terminal.Foreground; fg != nil && b.local(blk.Terminal) {
+			b.Procs.Fill(&backend.Child{PID: int64(fg.PID), Name: fg.Name}, int64(blk.Terminal.PID))
+		}
+	}
 
 	b.mu.Lock()
 	b.keepEmptyLocked(world)

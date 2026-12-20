@@ -176,27 +176,28 @@ func paneContext(s *jsonapi.Snapshot, p jsonapi.Pane) string {
 	return ws
 }
 
-// readForeground reads the pane's foreground process into fgs and returns
-// it, with the pid of the pane's shell, or 0 and false when Herdr did not
-// say.
-func (b *Backend) readForeground(ctx context.Context, pane string) (*backend.Child, int, bool) {
+// readForeground reads the pane's foreground process into fgs, and its
+// ancestors into ancestors, and returns both, with the pid of the pane's
+// shell, or false when Herdr did not say.
+func (b *Backend) readForeground(ctx context.Context, pane string) (*backend.Child, []backend.Process, int, bool) {
 	res, shell, err := processInfo(ctx, b, pane)
 	if err != nil {
-		return nil, 0, false
+		return nil, nil, 0, false
 	}
+	block := b.IDs.Rex("block", pane)
 	b.mu.Lock()
-	b.fgs[b.IDs.Rex("block", pane)] = res.Foreground
+	b.fgs[block], b.ancestors[block] = res.Foreground, res.Ancestors
 	b.mu.Unlock()
-	return res.Foreground, shell, true
+	return res.Foreground, res.Ancestors, shell, true
 }
 
 // processChanged reads the pane's foreground process and sends
 // process_changed when it is not the one last reported for the block. It
 // returns the pid of the pane's shell, or 0 when Herdr did not say.
 func (b *Backend) processChanged(ctx context.Context, sid, block, pane string) int {
-	fg, shell, ok := b.readForeground(ctx, pane)
+	fg, ancestors, shell, ok := b.readForeground(ctx, pane)
 	if ok {
-		b.track.ProcessChanged(sid, block, fg).Send(b.Srv)
+		b.track.ProcessChanged(sid, block, fg, ancestors).Send(b.Srv)
 	}
 	return shell
 }

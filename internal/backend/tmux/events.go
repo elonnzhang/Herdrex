@@ -33,9 +33,9 @@ func statusChanged(s statusState) backend.ProgramStatusChanged {
 // process differs from the one last reported for the block.
 func (b *Backend) emitProcessChanged(sid, block, addr string, pane tmuxctl.Pane) {
 	b.mu.Lock()
-	fg := b.foreground(b.foregroundOf(addr, pane), pane.CurrentPath)
+	fg, ancestors := b.foreground(b.foregroundOf(addr, pane), pane)
 	b.mu.Unlock()
-	b.track.ProcessChanged(sid, block, fg).Send(b.Srv)
+	b.track.ProcessChanged(sid, block, fg, ancestors).Send(b.Srv)
 }
 
 // localUID is the user the panes' programs run as, as far as this process

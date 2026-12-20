@@ -65,6 +65,13 @@ func (b *Backend) readForegrounds(ctx context.Context, panes []tmuxctl.Pane) {
 	} else if len(ps) == len(panes) {
 		return
 	}
+	for _, p := range panes {
+		// Read each new process's paths and ancestors here, before the
+		// lock, so that foreground finds them read.
+		if fg, ok := read[p.ID]; ok && b.local() {
+			b.Procs.Fill(&backend.Child{PID: int64(fg.PID), Name: fg.Name}, int64(p.PID))
+		}
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, p := range panes {
@@ -107,19 +114,23 @@ func (b *Backend) foregroundOf(addr string, pane tmuxctl.Pane) tmuxctl.Foregroun
 	return tmuxctl.Foreground{PID: pane.PID, Name: pane.CurrentCommand}
 }
 
-// foreground is a foreground process in dir as process_changed and process
-// report it, with this machine's user for a local tmux, or nil for a pane
-// whose process tmux does not name yet, as native Rex reports a block
-// before its shell runs.
-func (b *Backend) foreground(fg tmuxctl.Foreground, dir string) *backend.Child {
+// foreground is a foreground process of the pane as process_changed and
+// process report it, with its ancestors, or nil for a pane whose process
+// tmux does not name yet, as native Rex reports a block before its shell
+// runs. For a local tmux it names this machine's user, the executable's
+// paths and the ancestors up to the pane's own process.
+func (b *Backend) foreground(fg tmuxctl.Foreground, pane tmuxctl.Pane) (*backend.Child, []backend.Process) {
 	if fg.PID <= 0 {
-		return nil
+		return nil, nil
 	}
-	c := &backend.Child{PID: int64(fg.PID), UserID: int64(b.localUID()), Name: fg.Name, Argv0: backend.Optional(fg.Argv0), Cwd: backend.Optional(dir)}
+	c := &backend.Child{PID: int64(fg.PID), UserID: int64(b.localUID()), Name: fg.Name, Argv0: backend.Optional(fg.Argv0), Cwd: backend.Optional(pane.CurrentPath)}
 	if b.Files == nil {
 		c.User = backend.LocalUser()
 	}
-	return c
+	if !b.local() {
+		return c, nil
+	}
+	return c, b.Procs.Fill(c, int64(pane.PID))
 }
 
 // WatchForegrounds sends process_changed for the panes of attached sessions

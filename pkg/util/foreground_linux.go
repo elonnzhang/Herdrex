@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"strconv"
+	"syscall"
 )
 
 // stat is the comm and tpgid of pid, from /proc/<pid>/stat.
@@ -52,4 +53,32 @@ func GroupLeader(pgid int) (Process, error) {
 		return Process{}, errors.New("cmdline: no argv[0]")
 	}
 	return Process{PID: pgid, Name: comm, Argv0: string(argv0)}, nil
+}
+
+// Describe is what native Rex says of process pid besides its name, read
+// from /proc. Linux keeps only the resolved executable, so InvokedPath is
+// left empty.
+func Describe(pid int) (ProcessInfo, error) {
+	dir := "/proc/" + strconv.Itoa(pid)
+	b, err := os.ReadFile(dir + "/stat")
+	if errors.Is(err, fs.ErrNotExist) {
+		return ProcessInfo{}, ErrNoForeground
+	}
+	if err != nil {
+		return ProcessInfo{}, err
+	}
+	comm, ppid, err := parseStatPPID(b)
+	if err != nil {
+		return ProcessInfo{}, err
+	}
+	d := ProcessInfo{PPID: ppid, Name: comm}
+	if st, err := os.Stat(dir); err == nil {
+		if sys, ok := st.Sys().(*syscall.Stat_t); ok {
+			d.UID = int(sys.Uid)
+		}
+	}
+	if exe, err := os.Readlink(dir + "/exe"); err == nil {
+		d.Path = exe
+	}
+	return d, nil
 }

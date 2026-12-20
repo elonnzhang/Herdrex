@@ -85,19 +85,21 @@ func statusChanged(rec backend.TerminalProgramStatusResultRecord) backend.Progra
 }
 
 // foreground is the terminal's foreground process as process_changed and
-// process report it, or nil when it has none. The user is this process's on
-// a local core, and user ID 0 with no name, which Rex reports for a process
-// whose user it cannot see, elsewhere.
-func (b *Backend) foreground(t hcctl.Terminal) *backend.Child {
+// process report it, with its ancestors, or nil when it has none. The user
+// is this process's on a local core, and user ID 0 with no name, which Rex
+// reports for a process whose user it cannot see, elsewhere. A local one
+// names the executable's paths and the ancestors up to the terminal's own
+// process.
+func (b *Backend) foreground(t hcctl.Terminal) (*backend.Child, []backend.Process) {
 	if t.Foreground == nil {
-		return nil
+		return nil, nil
 	}
 	var uid int64
 	var uname *string
 	if b.local(t) {
 		uid, uname = int64(os.Getuid()), backend.LocalUser()
 	}
-	return &backend.Child{
+	c := &backend.Child{
 		PID:    int64(t.Foreground.PID),
 		UserID: uid,
 		User:   uname,
@@ -105,6 +107,10 @@ func (b *Backend) foreground(t hcctl.Terminal) *backend.Child {
 		Cwd:    backend.Optional(t.Foreground.CWD),
 		Argv0:  backend.Optional(t.Foreground.Argv0()),
 	}
+	if !b.local(t) {
+		return c, nil
+	}
+	return c, b.Procs.Fill(c, int64(t.PID))
 }
 
 // local is whether the terminal runs on this machine.

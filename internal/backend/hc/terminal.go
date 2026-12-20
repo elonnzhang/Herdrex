@@ -107,9 +107,9 @@ func (b *Backend) TerminalProcess(ctx context.Context, _ *server.Client, t backe
 		}
 		res.Child = child
 	}
-	if fg := b.foreground(term); fg != nil {
+	if fg, ancestors := b.foreground(term); fg != nil {
 		fg.User = uname
-		res.Foreground = fg
+		res.Foreground, res.Ancestors = fg, ancestors
 	}
 	if term.ExitCode != nil {
 		res.LastExit = &backend.LastExit{ExitCode: int64(*term.ExitCode)}

@@ -94,6 +94,7 @@ show.
 | `Pwd` | pane_current_path, tmux host | cwd, the terminal's machine | foreground cwd or cwd |
 | `Size` | pane size, cell size Common applied | zero | zero |
 | `Foreground` | ps or pane process | hc foreground | the last pane.process_info read; see below |
+| `Ancestors` | `Procs`, up to pane_pid | `Procs`, up to the terminal's pid | `Procs`, up to shell_pid |
 | `Status` | OSC 7501 reports herdrex keeps | hc status | nil; see below |
 | `Hidden` | "" | "" | the workspace's snapshot, without agent fields and directories |
 
@@ -154,6 +155,20 @@ machine field. Nothing shared reads one.
   each pane whose title or directory changed, before it takes its lock, and
   `Foreground` is the last read; `WatchForegrounds` reads the rest and calls
   `ProcessChanged`.
+- **A process's paths and ancestors.** Native Rex names a foreground's
+  `path` (symlinks resolved), its `invoked_path` and its `ancestors` up to
+  the process the terminal started: btop's were
+  /opt/homebrew/Cellar/btop/1.4.8/bin/btop, /opt/homebrew/bin/btop and
+  [zsh, login]. Rex starts login, and tmux, hc and Herdr start the shell,
+  so their chains end at the shell, and a shell in the foreground has none.
+  `Procs` reads them for a process on this machine, once per pid, name and
+  root, and only a process that descends from the block's root and has the
+  name the backend gave gets them; so a backend's watcher reads them only
+  when it sees a new process. `ModelBlock.Ancestors` carries them; they
+  never make a process count as changed. A remote tmux, hc machine or Herdr
+  leaves all three out. An ancestor's `cwd`, which native Rex names, is left
+  out: macOS gives no other process's directory without libproc. Linux
+  keeps no invoked path, so it is left out there.
 - **Who set a title or directory.** Native Rex names the process that set
   it as the `owner` of title_changed and pwd_changed: after a printf of a
   title and cd /usr in zsh, both named zsh's pid. No backend knows which
