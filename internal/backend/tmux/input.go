@@ -46,8 +46,8 @@ func modeOf(anyMouse, button, all, sgr bool) mouseMode {
 	return m
 }
 
-// encode turns an SGR mouse report, as encodeMouseEvent and
-// encodeWheelEvent write them, into what the mode asks for: nothing when it
+// encode turns an SGR mouse report, as backend.EncodeMouseEvent and
+// EncodeWheelEvent write them, into what the mode asks for: nothing when it
 // reports no such event, as motion without 1002 or 1003, and the X10 form
 // of 1000 without 1006, which cannot hold a cell past 223.
 func (m mouseMode) encode(seq []byte) []byte {

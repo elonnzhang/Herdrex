@@ -10,35 +10,8 @@ import (
 	"strings"
 
 	"github.com/elonnzhang/herdrex/internal/backend"
-	"github.com/elonnzhang/herdrex/pkg/rex"
 	tmuxctl "github.com/elonnzhang/herdrex/pkg/tmux"
 )
-
-func checkLayout(n backend.P) error {
-	if blk := n.Obj("block"); blk != nil {
-		if f := blk.Str("flavor"); f != "" && f != rex.ShellFlavor {
-			return rex.NewError("not_found", "no creator provides flavor "+f, 404)
-		}
-		return nil
-	}
-	sp := n.Obj("split")
-	if sp == nil {
-		return rex.NewError("bad_request", "layout node needs block or split", 400)
-	}
-	if d := sp.Str("direction"); d != "horizontal" && d != "vertical" {
-		return rex.NewError("bad_request", `split direction must be "horizontal" or "vertical"`, 400)
-	}
-	if r, ok := sp["ratio"].(float64); ok && (r <= 0 || r >= 1) {
-		return rex.NewError("bad_request", "ratio must be between 0 and 1", 400)
-	}
-	if sp.Obj("before") == nil || sp.Obj("after") == nil {
-		return rex.NewError("bad_request", "split needs before and after", 400)
-	}
-	if err := checkLayout(sp.Obj("before")); err != nil {
-		return err
-	}
-	return checkLayout(sp.Obj("after"))
-}
 
 type spawnSpec struct {
 	cwd          string
@@ -47,16 +20,6 @@ type spawnSpec struct {
 	env          map[string]string
 	theme        map[string]any
 	initialInput string
-}
-
-func firstBlockNode(n backend.P) backend.P {
-	for n != nil && n.Obj("split") != nil {
-		n = n.Obj("split").Obj("before")
-	}
-	if n == nil {
-		return nil
-	}
-	return n.Obj("block")
 }
 
 const defaultRemotePATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -72,7 +35,7 @@ func cleanOptionVal(s string) string {
 
 func (b *Backend) leafSpawnSpec(n backend.P, fallbackCWD string) spawnSpec {
 	var spec spawnSpec
-	blk := firstBlockNode(n)
+	blk := backend.FirstBlockNode(n)
 	opts := blk.Obj("options")
 	if opts == nil {
 		spec.cwd = fallbackCWD

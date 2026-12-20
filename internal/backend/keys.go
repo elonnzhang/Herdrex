@@ -281,3 +281,11 @@ func EncodeKeyChord(chord string) []byte {
 	}
 	return EncodeRexKey(k)
 }
+
+// KeyParams is k as the payload EncodeRexKey reads.
+func KeyParams(k Key) P {
+	return P{
+		"key": k.Key, "mods": k.Mods, "consumed_mods": k.ConsumedMods, "text": k.Text,
+		"unshifted_codepoint": float64(k.UnshiftedCodepoint), "composing": k.Composing, "action": k.Action,
+	}
+}

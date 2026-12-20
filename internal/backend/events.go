@@ -175,3 +175,15 @@ func SizeChangedOf(s Size, asked bool) SizeChanged {
 	}
 	return p
 }
+
+// StatusAttention is what a desktop notification says of an agent whose
+// program status became s, or "" when s is not worth a notification.
+func StatusAttention(s string) string {
+	switch s {
+	case "blocked":
+		return "needs attention"
+	case "done":
+		return "finished"
+	}
+	return ""
+}

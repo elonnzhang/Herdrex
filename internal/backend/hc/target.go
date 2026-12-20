@@ -58,66 +58,8 @@ func (b *Backend) TargetComplete(ctx context.Context, c *server.Client, p *backe
 
 type found = map[string]any
 
-func hasControlRune(s string) bool {
-	for _, r := range s {
-		if r < 0x20 || r == 0x7f {
-			return true
-		}
-	}
-	return false
-}
-
-func isHexStr(s string) bool {
-	if s == "" {
-		return false
-	}
-	for _, r := range s {
-		if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') || (r >= 'A' && r <= 'F')) {
-			return false
-		}
-	}
-	return true
-}
-
-func shortID6(id string) string {
-	h := strings.ReplaceAll(id, "-", "")
-	if len(h) < 6 {
-		return h
-	}
-	return strings.ToLower(h[len(h)-6:])
-}
-
-func validateTargetScope(p backend.P, kinds []string) (backend.P, error) {
-	rawScope, present := p["scope"]
-	hasScope := present && rawScope != nil
-	var sc backend.P
-	if hasScope {
-		m, ok := rawScope.(map[string]any)
-		if !ok {
-			return nil, rex.NewError("bad_request", "scope must be an object", 400)
-		}
-		sc = backend.P(m)
-	}
-	if hasScope && slices.Contains(kinds, "session") {
-		return nil, rex.NewError("bad_request", "session target requests do not accept a scope", 400)
-	}
-	if sc.Str("window") != "" && (len(kinds) != 1 || kinds[0] != "block") {
-		k := kinds[0]
-		if k == "block" && len(kinds) > 1 {
-			k = kinds[1]
-		}
-		return nil, rex.NewError("bad_request", k+" target requests do not accept a window scope", 400)
-	}
-	for _, key := range []string{"session", "window"} {
-		if hasControlRune(sc.Str(key)) {
-			return nil, rex.NewError("bad_request", fmt.Sprintf("scope.%s: target %q contains a control character", key, sc.Str(key)), 400)
-		}
-	}
-	return sc, nil
-}
-
 func hResolve(ctx context.Context, b *Backend, c *server.Client, p backend.P) (any, error) {
-	kinds, err := parseTargetKinds(p["kinds"])
+	kinds, err := backend.ParseTargetKinds(p["kinds"])
 	if err != nil {
 		return nil, err
 	}
@@ -128,12 +70,12 @@ func hResolve(ctx context.Context, b *Backend, c *server.Client, p backend.P) (a
 	queries := make([]string, len(raw))
 	for i, qv := range raw {
 		q, _ := qv.(string)
-		if hasControlRune(q) {
+		if backend.HasControlRune(q) {
 			return nil, rex.NewError("bad_request", fmt.Sprintf("queries[%d]: target %q contains a control character", i, q), 400)
 		}
 		queries[i] = q
 	}
-	scope, err := validateTargetScope(p, kinds)
+	scope, err := backend.ValidateTargetScope(p, kinds)
 	if err != nil {
 		return nil, err
 	}
@@ -161,15 +103,15 @@ func hResolve(ctx context.Context, b *Backend, c *server.Client, p backend.P) (a
 }
 
 func hComplete(ctx context.Context, b *Backend, c *server.Client, p backend.P) (any, error) {
-	kinds, err := parseTargetKinds(p["kinds"])
+	kinds, err := backend.ParseTargetKinds(p["kinds"])
 	if err != nil {
 		return nil, err
 	}
 	rawPrefix := p.Str("prefix")
-	if hasControlRune(rawPrefix) {
+	if backend.HasControlRune(rawPrefix) {
 		return nil, rex.NewError("bad_request", fmt.Sprintf("target %q contains a control character", rawPrefix), 400)
 	}
-	scope, err := validateTargetScope(p, kinds)
+	scope, err := backend.ValidateTargetScope(p, kinds)
 	if err != nil {
 		return nil, err
 	}
@@ -183,7 +125,7 @@ func hComplete(ctx context.Context, b *Backend, c *server.Client, p backend.P) (
 	if scopeStatus != "" {
 		return map[string]any{"completions": out}, nil
 	}
-	wantIDs := prefix == "" || isHexStr(prefix)
+	wantIDs := prefix == "" || backend.IsHexStr(prefix)
 	for _, k := range kinds {
 		var labels, ords, shorts []found
 		items := b.listTargets(w, k, effScope)
@@ -195,7 +137,7 @@ func hComplete(ctx context.Context, b *Backend, c *server.Client, p backend.P) (
 				ords = append(ords, found{"value": strconv.Itoa(n), "form": "ordinal", "target": it})
 			}
 			if id, _ := it[k+"_id"].(string); wantIDs && id != "" {
-				if sh := shortID6(id); strings.HasPrefix(sh, prefix) {
+				if sh := backend.ShortID6(id); strings.HasPrefix(sh, prefix) {
 					shorts = append(shorts, found{"value": sh, "form": "id", "target": it})
 				}
 			}
@@ -216,53 +158,12 @@ func hComplete(ctx context.Context, b *Backend, c *server.Client, p backend.P) (
 	return map[string]any{"completions": out}, nil
 }
 
-func parseTargetKinds(v any) ([]string, error) {
-	raw, _ := v.([]any)
-	if len(raw) == 0 {
-		return nil, rex.NewError("bad_request", "target requests require at least one kind", 400)
-	}
-	out := make([]string, 0, len(raw))
-	for i, k := range raw {
-		s, _ := k.(string)
-		switch s {
-		case "session", "window", "block", "client":
-		default:
-			return nil, rex.NewError("bad_request", "target requests support sessions, windows, blocks, and clients only", 400)
-		}
-		if slices.Contains(out, s) {
-			return nil, rex.NewError("bad_request", fmt.Sprintf("kinds[%d] duplicates %q", i, s), 400)
-		}
-		out = append(out, s)
-	}
-	if slices.Contains(out, "client") && len(out) > 1 {
-		return nil, rex.NewError("bad_request", "client targets cannot be resolved together with sessions, windows, or blocks", 400)
-	}
-	return out, nil
-}
-
-func canonicalFullID(q string) (kind, canonical string) {
-	prefix, rest, ok := strings.Cut(q, ":")
-	if !ok {
-		return "", ""
-	}
-	switch strings.ToLower(prefix) {
-	case "session", "window", "block", "client":
-		u, err := uuid.Parse(rest)
-		if err != nil {
-			return "", ""
-		}
-		k := strings.ToLower(prefix)
-		return k, k + ":" + u.String()
-	}
-	return "", ""
-}
-
 func (b *Backend) resolveTargetScope(w *World, kinds []string, scope, ctxObj backend.P) (backend.P, string, string, []found) {
 	eff := backend.P{}
 	sessQ := strings.TrimSpace(scope.Str("session"))
 	if sessQ != "" {
 		// Allow block_id (case-insensitive UUID) in scope.session just like rex server.
-		if fk, fid := canonicalFullID(sessQ); fk == "block" {
+		if fk, fid := backend.CanonicalFullID(sessQ); fk == "block" {
 			if addr, ok := b.IDs.Native(fid); ok && w.ByAddr[addr] != nil {
 				sessQ = b.IDs.Rex("session", w.SessOf[addr])
 			} else {
@@ -304,7 +205,7 @@ func (b *Backend) contextSessionID(w *World, ctxObj backend.P) string {
 		return ""
 	}
 	if bid := ctxObj.Str("block_id"); bid != "" {
-		if _, fid := canonicalFullID(bid); fid != "" {
+		if _, fid := backend.CanonicalFullID(bid); fid != "" {
 			bid = fid
 		}
 		if addr, ok := b.IDs.Native(bid); ok && w.ByAddr[addr] != nil {
@@ -312,7 +213,7 @@ func (b *Backend) contextSessionID(w *World, ctxObj backend.P) string {
 		}
 	}
 	if sid := ctxObj.Str("session_id"); sid != "" {
-		if _, fid := canonicalFullID(sid); fid != "" {
+		if _, fid := backend.CanonicalFullID(sid); fid != "" {
 			sid = fid
 		}
 		if sk, ok := b.IDs.Native(sid); ok && w.BySess[sk] != nil {
@@ -400,7 +301,7 @@ func (b *Backend) listTargets(w *World, kind string, scope backend.P) []found {
 func (b *Backend) matchTargets(all []found, q string) []found {
 	// 1. Exact ID match (case-insensitive for canonical <kind>:<uuid> IDs).
 	qCanon := q
-	if _, fid := canonicalFullID(q); fid != "" {
+	if _, fid := backend.CanonicalFullID(q); fid != "" {
 		qCanon = fid
 	}
 	var matches []found
@@ -432,7 +333,7 @@ func (b *Backend) matchTargets(all []found, q string) []found {
 	// 4. UUID suffix match (4..32 hex digits, dashes ignored).
 	if len(matches) == 0 {
 		end := strings.ToLower(strings.ReplaceAll(q, "-", ""))
-		if len(end) >= 4 && len(end) <= 32 && isHexStr(end) {
+		if len(end) >= 4 && len(end) <= 32 && backend.IsHexStr(end) {
 			for _, it := range all {
 				k := it["kind"].(string)
 				id, _ := it[k+"_id"].(string)
@@ -459,7 +360,7 @@ func (b *Backend) sessionItems(ss []*ResolvedSession) []found {
 
 func (b *Backend) emptyWindow(w *World, searched []*ResolvedSession, ctxObj backend.P) (wk string, cands []found, reason string) {
 	if bid := ctxObj.Str("block_id"); bid != "" && len(searched) == 1 {
-		if _, fid := canonicalFullID(bid); fid != "" {
+		if _, fid := backend.CanonicalFullID(bid); fid != "" {
 			bid = fid
 		}
 		if addr, ok := b.IDs.Native(bid); ok && w.ByAddr[addr] != nil && w.SessOf[addr] == searched[0].Key {
@@ -514,7 +415,7 @@ func (b *Backend) resolveEmpty(w *World, kinds []string, scope, ctxObj backend.P
 	if slices.Contains(kinds, "client") {
 		scopedSess := scope.Str("session")
 		ctxCID := ctxObj.Str("client_id")
-		if _, fid := canonicalFullID(ctxCID); fid != "" {
+		if _, fid := backend.CanonicalFullID(ctxCID); fid != "" {
 			ctxCID = fid
 		}
 		var apps []found
@@ -556,7 +457,7 @@ func (b *Backend) resolveEmpty(w *World, kinds []string, scope, ctxObj backend.P
 			return res
 		}
 		if bid := ctxObj.Str("block_id"); bid != "" {
-			if _, fid := canonicalFullID(bid); fid != "" {
+			if _, fid := backend.CanonicalFullID(bid); fid != "" {
 				bid = fid
 			}
 			for _, it := range b.listTargets(w, "block", scope) {
@@ -631,7 +532,7 @@ func (b *Backend) resolveOne(w *World, kinds []string, scope, ctxObj backend.P, 
 		return b.resolveEmpty(w, kinds, scope, ctxObj)
 	}
 	res := found{"query": rawQ}
-	if fk, fid := canonicalFullID(q); fk != "" {
+	if fk, fid := backend.CanonicalFullID(q); fk != "" {
 		if fk == "block" && slices.Contains(kinds, "session") && !slices.Contains(kinds, "block") {
 			if addr, ok := b.IDs.Native(fid); ok && w.ByAddr[addr] != nil {
 				sid := b.IDs.Rex("session", w.SessOf[addr])

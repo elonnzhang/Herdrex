@@ -31,99 +31,6 @@ func shortToken() string {
 
 // Layout & bounds parsing.
 
-func layoutOf(raw json.RawMessage, required bool) (backend.P, error) {
-	if len(raw) == 0 || string(raw) == "null" {
-		if required {
-			return nil, badRequest("layout is required")
-		}
-		return backend.P{"block": map[string]any{"flavor": rex.ShellFlavor}}, nil
-	}
-	var n backend.P
-	if err := json.Unmarshal(raw, &n); err != nil || n == nil {
-		return nil, badRequest("layout must be an object")
-	}
-	if err := checkLayout(n); err != nil {
-		return nil, err
-	}
-	return n, nil
-}
-
-func checkLayout(n backend.P) error {
-	if blk := n.Obj("block"); blk != nil {
-		if f := blk.Str("flavor"); f != "" && f != rex.ShellFlavor {
-			return rex.NewError(rex.CodeNotFound, "no creator provides flavor "+f, 404)
-		}
-		return nil
-	}
-	sp := n.Obj("split")
-	if sp == nil {
-		return badRequest("layout node needs block or split")
-	}
-	if d := sp.Str("direction"); d != "horizontal" && d != "vertical" {
-		return badRequest(`split direction must be "horizontal" or "vertical"`)
-	}
-	if r, ok := sp["ratio"].(float64); ok && (r <= 0 || r >= 1) {
-		return badRequest("ratio must be between 0 and 1")
-	}
-	if sp.Obj("before") == nil || sp.Obj("after") == nil {
-		return badRequest("split needs before and after")
-	}
-	if err := checkLayout(sp.Obj("before")); err != nil {
-		return err
-	}
-	return checkLayout(sp.Obj("after"))
-}
-
-func validBounds(b [4]float64) ([4]float64, bool) {
-	for _, v := range b {
-		if math.IsNaN(v) || math.IsInf(v, 0) {
-			return b, false
-		}
-	}
-	if b[0] < 0 || b[1] < 0 || b[2] <= 0 || b[3] <= 0 {
-		return b, false
-	}
-	if b[0]+b[2] > 1+1e-9 || b[1]+b[3] > 1+1e-9 {
-		return b, false
-	}
-	if b[0]+b[2] > 1 {
-		b[2] = 1 - b[0]
-	}
-	if b[1]+b[3] > 1 {
-		b[3] = 1 - b[1]
-	}
-	return b, true
-}
-
-func parseBounds(v any) ([4]float64, bool) {
-	var b [4]float64
-	switch x := v.(type) {
-	case []any:
-		if len(x) != 4 {
-			return b, false
-		}
-		for i := range 4 {
-			f, ok := x[i].(float64)
-			if !ok {
-				return b, false
-			}
-			b[i] = f
-		}
-		return validBounds(b)
-	case map[string]any:
-		px := backend.P(x)
-		b = [4]float64{px.Num("x"), px.Num("y"), px.Num("w"), px.Num("h")}
-		if b[2] == 0 {
-			b[2] = px.Num("width")
-		}
-		if b[3] == 0 {
-			b[3] = px.Num("height")
-		}
-		return validBounds(b)
-	}
-	return b, false
-}
-
 func boundsOf(raw json.RawMessage, required bool) ([4]float64, error) {
 	bounds := [4]float64{0.15, 0.15, 0.7, 0.7}
 	if len(raw) == 0 || string(raw) == "null" {
@@ -137,7 +44,7 @@ func boundsOf(raw json.RawMessage, required bool) ([4]float64, error) {
 		return bounds, badRequest("invalid bounds")
 	}
 	var ok bool
-	if bounds, ok = parseBounds(v); !ok {
+	if bounds, ok = backend.ParseBounds(v); !ok {
 		return bounds, badRequest("invalid bounds: must be finite within [0, 1]")
 	}
 	return bounds, nil
@@ -155,19 +62,9 @@ type spawnSpec struct {
 	initialInput string
 }
 
-func firstBlockNode(n backend.P) backend.P {
-	for n != nil && n.Obj("split") != nil {
-		n = n.Obj("split").Obj("before")
-	}
-	if n == nil {
-		return nil
-	}
-	return n.Obj("block")
-}
-
 func (b *Backend) leafSpawnSpec(ctx context.Context, n backend.P, fallbackCWD, machine string) spawnSpec {
 	var spec spawnSpec
-	blk := firstBlockNode(n)
+	blk := backend.FirstBlockNode(n)
 	opts := blk.Obj("options")
 	if opts == nil {
 		spec.cwd = fallbackCWD
@@ -657,7 +554,7 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 	}
 	var specs []winSpec
 	for _, iw := range p.InitialWindows {
-		layout, err := layoutOf(iw.Layout, false)
+		layout, err := backend.LayoutOf(iw.Layout, false)
 		if err != nil {
 			return nil, err
 		}
@@ -736,7 +633,7 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 		if b.Files != nil || machine != "" {
 			localGit = nil
 		}
-		proj := projectName(effCWD, machine == "" && b.Files == nil, b.homeDir(), localGit)
+		proj := backend.ProjectName(effCWD, b.homeDir(), localGit)
 		b.mu.Lock()
 		if b.world != nil {
 			w = b.world
@@ -869,7 +766,7 @@ func (b *Backend) SessionMove(ctx context.Context, _ *server.Client, p *backend.
 		}
 	}
 	b.mu.Lock()
-	next, ok := reorderList(sessionKeys(w), sk, before)
+	next, ok := backend.ReorderList(sessionKeys(w), sk, before)
 	if ok {
 		b.wantSessOrd = next
 	}
@@ -933,7 +830,7 @@ func (b *Backend) SessionNewWindow(ctx context.Context, c *server.Client, p *bac
 	if err != nil {
 		return nil, err
 	}
-	layout, err := layoutOf(p.Layout, false)
+	layout, err := backend.LayoutOf(p.Layout, false)
 	if err != nil {
 		return nil, err
 	}
@@ -1081,7 +978,7 @@ func (b *Backend) focusWindowCycle(ctx context.Context, sid string, wrap bool, d
 			break
 		}
 	}
-	next := stepIdx(cur, delta, len(s.Windows), wrap)
+	next := backend.StepIdx(cur, delta, len(s.Windows), wrap)
 	nextKey := s.Windows[next].Key
 	changed := nextKey != ak
 	b.active[sk] = nextKey
@@ -1128,7 +1025,7 @@ func (b *Backend) SessionMoveWindow(ctx context.Context, _ *server.Client, p *ba
 	for i, w0 := range s.Windows {
 		cur[i] = w0.Key
 	}
-	next, ok := reorderList(cur, wk, before)
+	next, ok := backend.ReorderList(cur, wk, before)
 	if !ok {
 		return nil, rex.NewError(rex.CodeNotFound, "window not in session", 404)
 	}
@@ -1213,7 +1110,7 @@ func (b *Backend) SessionTransferWindow(ctx context.Context, _ *server.Client, p
 			cur = append(cur, tw.Key)
 		}
 		cur = append(cur, wk)
-		if next, ok := reorderList(cur, wk, beforeWK); ok {
+		if next, ok := backend.ReorderList(cur, wk, beforeWK); ok {
 			b.winOrd[toSK] = next
 		}
 	} else if ord := b.winOrd[toSK]; len(ord) > 0 && !slices.Contains(ord, wk) {
@@ -1262,7 +1159,7 @@ func (b *Backend) SessionNewSplit(ctx context.Context, c *server.Client, p *back
 	if p.Side != "before" && p.Side != "after" {
 		return nil, badRequest(`side must be "before" or "after"`)
 	}
-	layout, err := layoutOf(p.Layout, true)
+	layout, err := backend.LayoutOf(p.Layout, true)
 	if err != nil {
 		return nil, err
 	}
@@ -1862,7 +1759,7 @@ func (b *Backend) SessionNewLayer(ctx context.Context, c *server.Client, p *back
 	if err != nil {
 		return nil, err
 	}
-	layout, err := layoutOf(p.Layout, false)
+	layout, err := backend.LayoutOf(p.Layout, false)
 	if err != nil {
 		return nil, err
 	}
@@ -2139,20 +2036,6 @@ func (b *Backend) SessionSetLayerState(ctx context.Context, _ *server.Client, p 
 
 // Focus navigation & ordering.
 
-func stepIdx(i, d, n int, wrap bool) int {
-	if n == 0 {
-		return 0
-	}
-	j := i + d
-	if j < 0 || j >= n {
-		if !wrap {
-			return i
-		}
-		j = (j%n + n) % n
-	}
-	return j
-}
-
 func (b *Backend) SessionFocusBlock(ctx context.Context, _ *server.Client, p *backend.SessionFocusBlockParams) (*backend.SessionFocusBlockResult, error) {
 	blk, w, err := b.blockOrFocused(ctx, p.SessionID, p.BlockID, nil)
 	if err != nil {
@@ -2193,7 +2076,7 @@ func (b *Backend) focusPaneCycle(ctx context.Context, sid string, wrap bool, del
 	ws := b.ensureWindowStateLocked(wk)
 	order := ws.visibleOrder(w.ByWin[wk])
 	cur := max(slices.Index(order, ws.Focused), 0)
-	next := stepIdx(cur, delta, len(order), wrap)
+	next := backend.StepIdx(cur, delta, len(order), wrap)
 	changed := false
 	if len(order) > 0 && order[next] != ws.Focused {
 		changed = ws.focusAddrLocked(order[next])
@@ -2241,32 +2124,6 @@ func (b *Backend) SessionFocusDirection(ctx context.Context, _ *server.Client, p
 		b.scheduleDocSave()
 	}
 	return revision(rev), nil
-}
-
-func reorderList(order []string, id, before string) ([]string, bool) {
-	if !slices.Contains(order, id) {
-		return order, false
-	}
-	if before != "" && !slices.Contains(order, before) {
-		return order, false
-	}
-	if id == before {
-		return slices.Clone(order), true
-	}
-	out := make([]string, 0, len(order))
-	for _, x := range order {
-		if x != id {
-			out = append(out, x)
-		}
-	}
-	if before == "" {
-		return append(out, id), true
-	}
-	idx := slices.Index(out, before)
-	if idx < 0 {
-		return append(out, id), true
-	}
-	return slices.Insert(out, idx, id), true
 }
 
 // Server stop.

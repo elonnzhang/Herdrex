@@ -341,7 +341,7 @@ func (b *Backend) emitSessionMoves(cur *World) {
 			seq = append(seq, sk)
 		}
 	}
-	keep := longestRising(seq, pos)
+	keep := backend.LongestRising(seq, pos)
 	for i, sk := range slices.Backward(seq) {
 		if keep[sk] {
 			continue
@@ -352,28 +352,6 @@ func (b *Backend) emitSessionMoves(cur *World) {
 		}
 		backend.EmitSessionMoved(b.Srv, b.IDs.Rex("session", sk), before)
 	}
-}
-
-func longestRising(seq []string, pos map[string]int) map[string]bool {
-	n := len(seq)
-	length, prev := make([]int, n), make([]int, n)
-	best := -1
-	for i := range seq {
-		length[i], prev[i] = 1, -1
-		for j := range i {
-			if pos[seq[j]] < pos[seq[i]] && length[j]+1 > length[i] {
-				length[i], prev[i] = length[j]+1, j
-			}
-		}
-		if best < 0 || length[i] > length[best] {
-			best = i
-		}
-	}
-	keep := map[string]bool{}
-	for i := best; i >= 0; i = prev[i] {
-		keep[seq[i]] = true
-	}
-	return keep
 }
 
 func (b *Backend) emitBlockDiffs(prev, cur *World) {
@@ -399,7 +377,7 @@ func (b *Backend) emitBlockDiffs(prev, cur *World) {
 			} else if isKnownStatus(ot.Status.State) {
 				backend.SendBlockEvent(b.Srv, sid, block, backend.ProgramStatusRemoved{IDs: []string{""}, Reason: "foreground"})
 			}
-			if what := statusAttention(ct.Status.State); b.Notify && what != "" && ot.Status.State != ct.Status.State {
+			if what := backend.StatusAttention(ct.Status.State); b.Notify && what != "" && ot.Status.State != ct.Status.State {
 				backend.SendBlockEvent(b.Srv, sid, block, backend.DesktopNotification{
 					Title: cmp.Or(ct.Name, foregroundOrCmd(ct), "agent") + " " + what,
 					Body:  sessionContext(cur, addr),
@@ -495,16 +473,6 @@ func isKnownStatus(s string) bool {
 		return true
 	}
 	return false
-}
-
-func statusAttention(s string) string {
-	switch s {
-	case "blocked":
-		return "needs attention"
-	case "done":
-		return "finished"
-	}
-	return ""
 }
 
 // statusRecord is the program_status root record of the terminal's

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/elonnzhang/herdrex/internal/backend"
 	hcctl "github.com/elonnzhang/herdrex/pkg/hc"
 )
 
@@ -32,7 +33,7 @@ func TestResolveTopologyFourLevels(t *testing.T) {
 		{ID: "t9", Address: "sandbox/t9", Host: "sandbox", CWD: "/tmp/s", State: "live"},
 	}
 
-	gc := newGitCache()
+	gc := backend.NewGitCache()
 	w := Resolve(terms, machines, "", tmp, gc)
 
 	if len(w.Sessions) != 2 {

@@ -7,12 +7,9 @@ package tmux
 
 import (
 	"cmp"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/elonnzhang/herdrex/internal/backend"
 	tmuxctl "github.com/elonnzhang/herdrex/pkg/tmux"
@@ -67,62 +64,6 @@ type World struct {
 	TmuxSessionNames map[string]bool   // every tmux session name, including dead-only sessions
 	// ByTmuxWin maps a tmux window id to the Rex window it belongs to.
 	ByTmuxWin map[string]*ResolvedWindow
-}
-
-type gitCache struct {
-	mu    sync.RWMutex
-	roots map[string]string // dir -> repo basename ("" if none)
-}
-
-func newGitCache() *gitCache { return &gitCache{roots: map[string]string{}} }
-
-func (g *gitCache) repoName(dir string) string {
-	if dir == "" {
-		return ""
-	}
-	dir = filepath.Clean(dir)
-	g.mu.RLock()
-	if name, ok := g.roots[dir]; ok {
-		g.mu.RUnlock()
-		return name
-	}
-	g.mu.RUnlock()
-	cur, found := dir, ""
-	for {
-		if _, err := os.Stat(filepath.Join(cur, ".git")); err == nil {
-			found = filepath.Base(cur)
-			break
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			break
-		}
-		cur = parent
-	}
-	g.mu.Lock()
-	g.roots[dir] = found
-	g.mu.Unlock()
-	return found
-}
-
-func projectName(cwd string, home string, gc *gitCache) string {
-	if cwd == "" {
-		return "shell"
-	}
-	cleaned := filepath.Clean(cwd)
-	if home != "" && cleaned == filepath.Clean(home) {
-		return "~"
-	}
-	if gc != nil {
-		if repo := gc.repoName(cleaned); repo != "" {
-			return repo
-		}
-	}
-	base := filepath.Base(cleaned)
-	if base == "" || base == "/" || base == "." {
-		return "shell"
-	}
-	return base
 }
 
 func numericID(id string) int {

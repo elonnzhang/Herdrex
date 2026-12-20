@@ -6,13 +6,12 @@ package hc
 
 import (
 	"cmp"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 
+	"github.com/elonnzhang/herdrex/internal/backend"
 	hcctl "github.com/elonnzhang/herdrex/pkg/hc"
 )
 
@@ -60,46 +59,6 @@ type World struct {
 	SessOf   map[string]string // addr -> sessionKey
 }
 
-type gitCache struct {
-	mu    sync.RWMutex
-	roots map[string]string // dir -> repo basename ("" if none)
-}
-
-func newGitCache() *gitCache {
-	return &gitCache{roots: map[string]string{}}
-}
-
-func (g *gitCache) repoName(dir string) string {
-	if dir == "" {
-		return ""
-	}
-	dir = filepath.Clean(dir)
-	g.mu.RLock()
-	if name, ok := g.roots[dir]; ok {
-		g.mu.RUnlock()
-		return name
-	}
-	g.mu.RUnlock()
-
-	cur := dir
-	found := ""
-	for {
-		if _, err := os.Stat(filepath.Join(cur, ".git")); err == nil {
-			found = filepath.Base(cur)
-			break
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			break
-		}
-		cur = parent
-	}
-	g.mu.Lock()
-	g.roots[dir] = found
-	g.mu.Unlock()
-	return found
-}
-
 // Resolve builds the four-level Rex topology from hc terminals and machines.
 //
 // Scope controls machine filtering:
@@ -107,7 +66,7 @@ func (g *gitCache) repoName(dir string) string {
 //     remote session labels are prefixed with "@<machine>/".
 //   - "local": local core terminals only (MachineName() == "").
 //   - "<name>": terminals belonging to remote machine "<name>" only.
-func Resolve(terminals []hcctl.Terminal, machines []hcctl.Machine, scope string, home string, gc *gitCache) *World {
+func Resolve(terminals []hcctl.Terminal, machines []hcctl.Machine, scope string, home string, gc *backend.GitCache) *World {
 	tempMachines := map[string]bool{}
 	for _, m := range machines {
 		if m.Temporary {
@@ -252,6 +211,10 @@ func Resolve(terminals []hcctl.Terminal, machines []hcctl.Machine, scope string,
 		w := winByKey[key]
 		primary := live[w.Primary]
 		m := w.Machine
+		mgc := gc // only a local terminal's directory can be looked up here
+		if m != "" {
+			mgc = nil
+		}
 
 		var sessKey, baseName string
 		customLabel := firstLabel(w.Blocks, "rex.session_label")
@@ -259,9 +222,9 @@ func Resolve(terminals []hcctl.Terminal, machines []hcctl.Machine, scope string,
 			sessKey, baseName = sessionKeyFromLabel(m, s)
 		} else if hs := firstLabel(w.Blocks, "herdr.space"); hs != "" {
 			sessKey = m + "\x00hspace:" + hs
-			baseName = cmp.Or(projectName(primary.CWD, m == "", home, gc), hs)
+			baseName = cmp.Or(backend.ProjectName(primary.CWD, home, mgc), hs)
 		} else {
-			proj := projectName(primary.CWD, m == "", home, gc)
+			proj := backend.ProjectName(primary.CWD, home, mgc)
 			sessKey = m + "\x00dir:" + proj
 			baseName = proj
 		}
@@ -422,26 +385,6 @@ func foregroundOrCmd(t hcctl.Terminal) string {
 		return filepath.Base(t.Argv[0])
 	}
 	return ""
-}
-
-func projectName(cwd string, local bool, home string, gc *gitCache) string {
-	if cwd == "" {
-		return "shell"
-	}
-	cleaned := filepath.Clean(cwd)
-	if home != "" && cleaned == filepath.Clean(home) {
-		return "~"
-	}
-	if local && gc != nil {
-		if repo := gc.repoName(cleaned); repo != "" {
-			return repo
-		}
-	}
-	base := filepath.Base(cleaned)
-	if base == "" || base == "/" || base == "." {
-		return "shell"
-	}
-	return base
 }
 
 func compareBlocks(a, b ResolvedBlock) int {

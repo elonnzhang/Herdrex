@@ -18,25 +18,6 @@ import (
 	tmuxctl "github.com/elonnzhang/herdrex/pkg/tmux"
 )
 
-// layoutOf reads a layout argument as a node, or the default one-shell node
-// when the caller sent none.
-func layoutOf(raw json.RawMessage, required bool) (backend.P, error) {
-	if len(raw) == 0 || string(raw) == "null" {
-		if required {
-			return nil, badRequest("layout is required")
-		}
-		return backend.P{"block": map[string]any{"flavor": rex.ShellFlavor}}, nil
-	}
-	var n backend.P
-	if err := json.Unmarshal(raw, &n); err != nil || n == nil {
-		return nil, badRequest("layout must be an object")
-	}
-	if err := checkLayout(n); err != nil {
-		return nil, err
-	}
-	return n, nil
-}
-
 func boundsOf(raw json.RawMessage) ([4]float64, error) {
 	bounds := [4]float64{0.15, 0.15, 0.7, 0.7}
 	if len(raw) > 0 && string(raw) != "null" {
@@ -45,61 +26,11 @@ func boundsOf(raw json.RawMessage) ([4]float64, error) {
 			return bounds, badRequest("invalid bounds")
 		}
 		var ok bool
-		if bounds, ok = parseBounds(v); !ok {
+		if bounds, ok = backend.ParseBounds(v); !ok {
 			return bounds, badRequest("invalid bounds: must be finite within [0, 1]")
 		}
 	}
 	return bounds, nil
-}
-
-func validBounds(b [4]float64) ([4]float64, bool) {
-	for _, v := range b {
-		if math.IsNaN(v) || math.IsInf(v, 0) {
-			return b, false
-		}
-	}
-	if b[0] < 0 || b[1] < 0 || b[2] <= 0 || b[3] <= 0 {
-		return b, false
-	}
-	if b[0]+b[2] > 1+1e-9 || b[1]+b[3] > 1+1e-9 {
-		return b, false
-	}
-	if b[0]+b[2] > 1 {
-		b[2] = 1 - b[0]
-	}
-	if b[1]+b[3] > 1 {
-		b[3] = 1 - b[1]
-	}
-	return b, true
-}
-
-func parseBounds(v any) ([4]float64, bool) {
-	var b [4]float64
-	switch x := v.(type) {
-	case []any:
-		if len(x) != 4 {
-			return b, false
-		}
-		for i := range 4 {
-			f, ok := x[i].(float64)
-			if !ok {
-				return b, false
-			}
-			b[i] = f
-		}
-		return validBounds(b)
-	case map[string]any:
-		px := backend.P(x)
-		b = [4]float64{px.Num("x"), px.Num("y"), px.Num("w"), px.Num("h")}
-		if b[2] == 0 {
-			b[2] = px.Num("width")
-		}
-		if b[3] == 0 {
-			b[3] = px.Num("height")
-		}
-		return validBounds(b)
-	}
-	return b, false
 }
 
 func (b *Backend) rexID(id *string, kind string) (string, error) {
@@ -333,7 +264,7 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 	}
 	var specs []winSpec
 	for _, iw := range p.InitialWindows {
-		layout, err := layoutOf(iw.Layout, false)
+		layout, err := backend.LayoutOf(iw.Layout, false)
 		if err != nil {
 			return nil, err
 		}
@@ -393,7 +324,7 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 		if b.Files != nil {
 			gc = nil
 		}
-		displayLabel = pick(projectName(sp0.cwd, b.home, gc), labelTaken)
+		displayLabel = pick(backend.ProjectName(sp0.cwd, b.home, gc), labelTaken)
 		tmuxName = pick(sanitizeTmuxSessionName(displayLabel), nameTaken)
 	}
 	nameKey, labelKey := "name:"+strings.ToLower(tmuxName), "label:"+strings.ToLower(displayLabel)
@@ -530,32 +461,6 @@ func (b *Backend) SessionSetLabel(ctx context.Context, _ *server.Client, p *back
 	return revision(b.settle(ctx, sk)), nil
 }
 
-func reorderList(order []string, id, before string) ([]string, bool) {
-	if !slices.Contains(order, id) {
-		return order, false
-	}
-	if before != "" && !slices.Contains(order, before) {
-		return order, false
-	}
-	if id == before {
-		return slices.Clone(order), true
-	}
-	out := make([]string, 0, len(order))
-	for _, x := range order {
-		if x != id {
-			out = append(out, x)
-		}
-	}
-	if before == "" {
-		return append(out, id), true
-	}
-	idx := slices.Index(out, before)
-	if idx < 0 {
-		return append(out, id), true
-	}
-	return slices.Insert(out, idx, id), true
-}
-
 func (b *Backend) SessionMove(ctx context.Context, _ *server.Client, p *backend.SessionMoveParams) error {
 	sk, w, _, err := b.session(ctx, p.SessionID)
 	if err != nil {
@@ -566,7 +471,7 @@ func (b *Backend) SessionMove(ctx context.Context, _ *server.Client, p *backend.
 		return err
 	}
 	b.mu.Lock()
-	next, ok := reorderList(sessionKeys(w), sk, before)
+	next, ok := backend.ReorderList(sessionKeys(w), sk, before)
 	if ok {
 		b.wantSessOrd = next
 	}
@@ -603,7 +508,7 @@ func (b *Backend) SessionNewWindow(ctx context.Context, c *server.Client, p *bac
 	if err != nil {
 		return nil, err
 	}
-	layout, err := layoutOf(p.Layout, false)
+	layout, err := backend.LayoutOf(p.Layout, false)
 	if err != nil {
 		return nil, err
 	}
@@ -700,20 +605,6 @@ func (b *Backend) SessionFocusWindow(ctx context.Context, _ *server.Client, p *b
 	return revision(rev), nil
 }
 
-func stepIdx(i, d, n int, wrap bool) int {
-	if n == 0 {
-		return 0
-	}
-	j := i + d
-	if j < 0 || j >= n {
-		if !wrap {
-			return i
-		}
-		j = (j%n + n) % n
-	}
-	return j
-}
-
 func (b *Backend) focusWindowCycle(ctx context.Context, sid string, delta int, wrapP *bool) (*backend.SessionCloseLayerResult, error) {
 	sk, w, s, err := b.session(ctx, sid)
 	if err != nil {
@@ -724,7 +615,7 @@ func (b *Backend) focusWindowCycle(ctx context.Context, sid string, delta int, w
 	}
 	cur := b.activeWindow(w, sk)
 	idx := slices.IndexFunc(s.Windows, func(x *ResolvedWindow) bool { return x.Key == cur.Key })
-	next := s.Windows[stepIdx(max(idx, 0), delta, len(s.Windows), wrapP != nil && *wrapP)]
+	next := s.Windows[backend.StepIdx(max(idx, 0), delta, len(s.Windows), wrapP != nil && *wrapP)]
 	if next.Key == cur.Key {
 		return revision(b.rev(sk)), nil
 	}
@@ -770,7 +661,7 @@ func (b *Backend) SessionMoveWindow(ctx context.Context, _ *server.Client, p *ba
 	if beforeWin != nil {
 		beforeKey, beforeID = beforeWin.Key, beforeWin.TmuxID
 	}
-	next, ok := reorderList(cur, win.Key, beforeKey)
+	next, ok := backend.ReorderList(cur, win.Key, beforeKey)
 	if !ok {
 		return nil, rex.NewError(rex.CodeNotFound, "window not in session", 404)
 	}
@@ -905,7 +796,7 @@ func (b *Backend) SessionNewSplit(ctx context.Context, c *server.Client, p *back
 	if p.Side != "before" && p.Side != "after" {
 		return nil, badRequest(`side must be "before" or "after"`)
 	}
-	layout, err := layoutOf(p.Layout, true)
+	layout, err := backend.LayoutOf(p.Layout, true)
 	if err != nil {
 		return nil, err
 	}
@@ -1455,7 +1346,7 @@ func (b *Backend) SessionNewLayer(ctx context.Context, c *server.Client, p *back
 	if err != nil {
 		return nil, err
 	}
-	layout, err := layoutOf(p.Layout, false)
+	layout, err := backend.LayoutOf(p.Layout, false)
 	if err != nil {
 		return nil, err
 	}
@@ -1538,7 +1429,7 @@ func (b *Backend) SessionResizeLayer(ctx context.Context, _ *server.Client, p *b
 	if err := json.Unmarshal(p.Bounds, &raw); err != nil {
 		return nil, badRequest("invalid bounds")
 	}
-	bounds, ok := parseBounds(raw)
+	bounds, ok := backend.ParseBounds(raw)
 	if !ok {
 		return nil, badRequest("invalid bounds")
 	}
@@ -1747,7 +1638,7 @@ func (b *Backend) focusPaneCycle(ctx context.Context, sid string, delta int, wra
 	cur := max(slices.Index(order, ws.Focused), 0)
 	next := ""
 	if len(order) > 0 {
-		next = order[stepIdx(cur, delta, len(order), wrap)]
+		next = order[backend.StepIdx(cur, delta, len(order), wrap)]
 	}
 	floating := ws.isFloating(win, next)
 	keepZoom := ws.ZoomedAddr == next

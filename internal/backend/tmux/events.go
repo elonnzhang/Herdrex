@@ -261,7 +261,7 @@ func (b *Backend) emitSessionMoves(cur *World) {
 			seq = append(seq, sk)
 		}
 	}
-	keep := longestRising(seq, pos)
+	keep := backend.LongestRising(seq, pos)
 	for i, sk := range slices.Backward(seq) {
 		if keep[sk] {
 			continue
@@ -274,28 +274,6 @@ func (b *Backend) emitSessionMoves(cur *World) {
 			backend.EmitSessionMoved(b.Srv, b.IDs.Rex("session", sk), before)
 		}
 	}
-}
-
-func longestRising(seq []string, pos map[string]int) map[string]bool {
-	n := len(seq)
-	length, prev := make([]int, n), make([]int, n)
-	best := -1
-	for i := range seq {
-		length[i], prev[i] = 1, -1
-		for j := range i {
-			if pos[seq[j]] < pos[seq[i]] && length[j]+1 > length[i] {
-				length[i], prev[i] = length[j]+1, j
-			}
-		}
-		if best < 0 || length[i] > length[best] {
-			best = i
-		}
-	}
-	keep := map[string]bool{}
-	for i := best; i >= 0; i = prev[i] {
-		keep[seq[i]] = true
-	}
-	return keep
 }
 
 func (b *Backend) emitBlockDiffs(prev, cur *World) {
@@ -392,16 +370,6 @@ func (b *Backend) forgetClosed(prev, cur *World, destroyed []string) {
 	}
 }
 
-func statusAttention(s string) string {
-	switch s {
-	case "blocked":
-		return "needs attention"
-	case "done":
-		return "finished"
-	}
-	return ""
-}
-
 // statusRecordOf is the program_status root record of a report, with the
 // fields native Rex sets: effective_app is app, as a root record has no
 // parent to take one from.
@@ -462,7 +430,7 @@ func (b *Backend) paneStatus(addr, payload string) {
 		return
 	}
 	b.blockEvent(sid, block, statusChanged(cur))
-	if what := statusAttention(string(r.State)); notify && what != "" {
+	if what := backend.StatusAttention(string(r.State)); notify && what != "" {
 		blk := w.ByAddr[addr]
 		b.blockEvent(sid, block, backend.DesktopNotification{
 			Title: cmp.Or(r.App, blk.Pane.CurrentCommand, "agent") + " " + what,

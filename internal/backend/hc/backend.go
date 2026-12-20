@@ -42,7 +42,7 @@ type Backend struct {
 	RemotePATH   string             // remote $PATH for path_prepend under --remote
 
 	home    string
-	git     *gitCache
+	git     *backend.GitCache
 	creator backend.Creator
 
 	refreshMu sync.Mutex
@@ -111,7 +111,7 @@ func New(hcClient *hcctl.Client, coreID, scopeMachine string) *Backend {
 		Notify:        true,
 		PersistDoc:    true,
 		home:          home,
-		git:           newGitCache(),
+		git:           backend.NewGitCache(),
 		creator:       backend.TerminalCreator(ids.HostID),
 		kick:          make(chan struct{}, 1),
 		epoch:         time.Now(),
@@ -1101,13 +1101,6 @@ func (b *Backend) BlockEvent(ctx context.Context, _ *server.Client, p *backend.B
 	return badRequest("unsupported block event type " + p.Event.Type)
 }
 
-func keyParams(k backend.Key) backend.P {
-	return backend.P{
-		"key": k.Key, "mods": k.Mods, "consumed_mods": k.ConsumedMods, "text": k.Text,
-		"unshifted_codepoint": float64(k.UnshiftedCodepoint), "composing": k.Composing, "action": k.Action,
-	}
-}
-
 func (b *Backend) ClientKey(ctx context.Context, _ *server.Client, p *backend.ClientKeyParams) (*backend.ClientKeyResult, error) {
 	var addr, block string
 	if p.BlockID != nil && *p.BlockID != "" {
@@ -1131,7 +1124,7 @@ func (b *Backend) ClientKey(ctx context.Context, _ *server.Client, p *backend.Cl
 			return &backend.ClientKeyResult{}, err
 		}
 	}
-	if err := b.writeTerminalInput(ctx, addr, block, backend.EncodeRexKey(keyParams(p.Key))); err != nil {
+	if err := b.writeTerminalInput(ctx, addr, block, backend.EncodeRexKey(backend.KeyParams(p.Key))); err != nil {
 		return &backend.ClientKeyResult{}, err
 	}
 	return &backend.ClientKeyResult{}, nil

@@ -1,6 +1,9 @@
 package backend
 
-import "testing"
+import (
+	"maps"
+	"testing"
+)
 
 func TestEncodeRexKey(t *testing.T) {
 	for _, tc := range []struct {
@@ -79,5 +82,13 @@ func TestEncodeKeyChord(t *testing.T) {
 		if got := string(EncodeKeyChord(chord)); got != want {
 			t.Errorf("EncodeKeyChord(%q) = %q, want %q", chord, got, want)
 		}
+	}
+}
+
+func TestKeyParams(t *testing.T) {
+	got := KeyParams(Key{Key: "key_a", Mods: "ctrl", ConsumedMods: "alt", Text: "a", UnshiftedCodepoint: 97, Composing: true, Action: "press"})
+	want := P{"key": "key_a", "mods": "ctrl", "consumed_mods": "alt", "text": "a", "unshifted_codepoint": 97.0, "composing": true, "action": "press"}
+	if !maps.Equal(got, want) {
+		t.Errorf("KeyParams = %v, want %v", got, want)
 	}
 }
