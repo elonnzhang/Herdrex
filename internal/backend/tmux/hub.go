@@ -111,7 +111,7 @@ type paneMonitor struct {
 	refs    int
 	seeded  bool
 	preSeed [][]byte
-	mouse   mouseModeTracker
+	mouse   backend.MouseModes
 	osc52   backend.OSC52Parser
 	osc7501 osc7501Parser
 	viewers map[*viewer]struct{}
@@ -131,7 +131,7 @@ func (m *paneMonitor) feed(data []byte) {
 }
 
 func (m *paneMonitor) feedLocked(data []byte) (clips, words []string) {
-	m.mouse.feed(data)
+	m.mouse.Feed(data)
 	clips = m.osc52.Feed(data)
 	words = m.osc7501.feed(data)
 	return clips, words
@@ -153,7 +153,7 @@ func (m *paneMonitor) dispatchParsed(clips, payloads []string) {
 func (m *paneMonitor) initFromCapture(capt tmuxctl.PaneCapture, cancel func()) {
 	m.mu.Lock()
 	m.cancel = cancel
-	m.mouse.seed(capt.MouseAny, capt.MouseButton, capt.MouseAll, capt.MouseSGR, capt.BracketPaste)
+	m.mouse.Seed(capt.MouseAny, capt.MouseButton, capt.MouseAll, capt.MouseSGR, capt.BracketPaste)
 	queued := m.preSeed
 	m.preSeed = nil
 	m.seeded = true
@@ -167,16 +167,16 @@ func (m *paneMonitor) initFromCapture(capt tmuxctl.PaneCapture, cancel func()) {
 	m.dispatchParsed(clips, words)
 }
 
-func (m *paneMonitor) mouseMode() mouseMode {
+func (m *paneMonitor) mouseMode() backend.MouseMode {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.mouse.mode()
+	return m.mouse.Mode()
 }
 
 func (m *paneMonitor) reportsBracketedPaste() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.mouse.pasteEnabled()
+	return m.mouse.PasteEnabled()
 }
 
 func (m *paneMonitor) broadcast(n notice) {
@@ -483,17 +483,17 @@ func (b *Backend) notifyPane(addr string, n notice) {
 }
 
 // paneMouseMode is the mouse reporting the pane's program asked for.
-func (b *Backend) paneMouseMode(addr string) mouseMode {
+func (b *Backend) paneMouseMode(addr string) backend.MouseMode {
 	if m := b.monitor(addr); m != nil {
 		return m.mouseMode()
 	}
 	if w := b.snapshot(); w != nil {
 		if blk := w.ByAddr[addr]; blk != nil {
 			p := blk.Pane
-			return modeOf(p.MouseAny, p.MouseButton, p.MouseAll, p.MouseSGR)
+			return backend.MouseModeOf(p.MouseAny, p.MouseButton, p.MouseAll, p.MouseSGR)
 		}
 	}
-	return mouseMode{}
+	return backend.MouseMode{}
 }
 
 // resizeHubWindow gives the tmux window the size the control connection asks

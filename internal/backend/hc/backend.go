@@ -956,8 +956,8 @@ func (b *Backend) BlockEvent(ctx context.Context, _ *server.Client, p *backend.B
 			return hcError(err)
 		}
 		h.waitPrimed(ctx)
-		if h.reportsMouse() {
-			return b.writeTerminalInput(ctx, addr, p.BlockID, backend.EncodeMouseEvent(payload))
+		if seq := h.mouseMode().Encode(backend.EncodeMouseEvent(payload)); len(seq) > 0 {
+			return b.writeTerminalInput(ctx, addr, p.BlockID, seq)
 		}
 		return nil
 	case "wheel":
@@ -973,7 +973,7 @@ func (b *Backend) BlockEvent(ctx context.Context, _ *server.Client, p *backend.B
 			return hcError(err)
 		}
 		h.waitPrimed(ctx)
-		if h.reportsMouse() {
+		if seq = h.mouseMode().Encode(seq); len(seq) > 0 {
 			return b.writeTerminalInput(ctx, addr, p.BlockID, seq)
 		}
 		return nil

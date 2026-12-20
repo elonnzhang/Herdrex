@@ -1029,7 +1029,7 @@ func (b *Backend) BlockEvent(ctx context.Context, _ *server.Client, p *backend.B
 		}
 		return b.writeTerminalInput(ctx, addr, backend.EncodeRexKey(k))
 	case "mouse":
-		if seq := b.paneMouseMode(addr).encode(backend.EncodeMouseEvent(payload)); len(seq) > 0 {
+		if seq := b.paneMouseMode(addr).Encode(backend.EncodeMouseEvent(payload)); len(seq) > 0 {
 			return b.writeTerminalInput(ctx, addr, seq)
 		}
 		return nil
@@ -1038,7 +1038,7 @@ func (b *Backend) BlockEvent(ctx context.Context, _ *server.Client, p *backend.B
 		if err != nil {
 			return err
 		}
-		if seq = b.paneMouseMode(addr).encode(seq); len(seq) > 0 {
+		if seq = b.paneMouseMode(addr).Encode(seq); len(seq) > 0 {
 			return b.writeTerminalInput(ctx, addr, seq)
 		}
 		return nil

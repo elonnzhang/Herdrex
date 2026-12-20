@@ -94,3 +94,57 @@ func TestEncodeWheelEvent(t *testing.T) {
 		t.Error("unknown delta_mode: no error")
 	}
 }
+
+func TestMouseModeEncoding(t *testing.T) {
+	press := EncodeMouseEvent(P{"action": "down", "button": "left", "x": float64(4), "y": float64(2)})
+	hover := EncodeMouseEvent(P{"action": "move", "x": float64(4), "y": float64(2)})
+	drag := EncodeMouseEvent(P{"action": "drag", "button": "left", "x": float64(4), "y": float64(2)})
+	release := EncodeMouseEvent(P{"action": "up", "button": "left", "x": float64(4), "y": float64(2)})
+	far := EncodeMouseEvent(P{"action": "down", "button": "left", "x": float64(300), "y": float64(2)})
+
+	var m MouseModes
+	m.Feed([]byte("\x1b[?1000h"))
+	md := m.Mode()
+	if got := md.Encode(press); string(got) != "\x1b[M\x20\x25\x23" {
+		t.Errorf("X10 press = %q", got)
+	}
+	if got := md.Encode(release); string(got) != "\x1b[M\x23\x25\x23" {
+		t.Errorf("X10 release = %q", got)
+	}
+	if md.Encode(drag) != nil || md.Encode(hover) != nil || md.Encode(far) != nil {
+		t.Error("1000 without 1006 reported motion, or a cell past 223")
+	}
+	m.Feed([]byte("\x1b[?1002h\x1b[?1006h"))
+	md = m.Mode()
+	if string(md.Encode(drag)) != string(drag) || md.Encode(hover) != nil || string(md.Encode(far)) != string(far) {
+		t.Errorf("1002+1006: drag %q hover %q far %q", md.Encode(drag), md.Encode(hover), md.Encode(far))
+	}
+	m.Feed([]byte("\x1b[?1003h"))
+	if md = m.Mode(); string(md.Encode(hover)) != string(hover) {
+		t.Errorf("1003 hover = %q", md.Encode(hover))
+	}
+	m.Feed([]byte("\x1b[?1003l"))
+	if m.Mode().Encode(press) != nil {
+		t.Error("mouse off still reports")
+	}
+	var seeded MouseModes
+	seeded.Seed(true, false, false, true, false)
+	if got := seeded.Mode().Encode(press); string(got) != string(press) {
+		t.Errorf("seeded 1000+1006 press = %q", got)
+	}
+}
+
+func TestHardenedInputModes(t *testing.T) {
+	var mt MouseModes
+	if mt.PasteEnabled() {
+		t.Fatal("paste mode should start false")
+	}
+	mt.Feed([]byte("\x1b[?2004;1000h"))
+	if !mt.PasteEnabled() || !mt.Enabled() {
+		t.Fatal("expected paste & mouse modes enabled")
+	}
+	mt.Feed([]byte("\x1bc"))
+	if mt.PasteEnabled() || mt.Enabled() {
+		t.Fatal("expected RIS reset to clear paste & mouse modes")
+	}
+}

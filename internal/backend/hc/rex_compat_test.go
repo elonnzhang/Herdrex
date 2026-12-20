@@ -271,21 +271,6 @@ func TestRexMultiWindowCreateOptionsSplitAndKeepLast(t *testing.T) {
 	}
 }
 
-func TestHardenedInputModes(t *testing.T) {
-	var mt mouseModeTracker
-	if mt.pasteEnabled() {
-		t.Fatal("paste mode should start false")
-	}
-	mt.feed([]byte("\x1b[?2004;1000h"))
-	if !mt.pasteEnabled() || !mt.enabled() {
-		t.Fatal("expected paste & mouse modes enabled")
-	}
-	mt.feed([]byte("\x1bc"))
-	if mt.pasteEnabled() || mt.enabled() {
-		t.Fatal("expected RIS reset to clear paste & mouse modes")
-	}
-}
-
 func TestHardenedLayoutOpsHistoryAndTargets(t *testing.T) {
 	fs, err := hcctl.NewFakeServer(t.TempDir())
 	if err != nil {

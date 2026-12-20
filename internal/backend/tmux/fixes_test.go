@@ -41,45 +41,6 @@ func TestEmptyOutputIsNoResize(t *testing.T) {
 	}
 }
 
-func TestMouseModeEncoding(t *testing.T) {
-	press := backend.EncodeMouseEvent(backend.P{"action": "down", "button": "left", "x": float64(4), "y": float64(2)})
-	hover := backend.EncodeMouseEvent(backend.P{"action": "move", "x": float64(4), "y": float64(2)})
-	drag := backend.EncodeMouseEvent(backend.P{"action": "drag", "button": "left", "x": float64(4), "y": float64(2)})
-	release := backend.EncodeMouseEvent(backend.P{"action": "up", "button": "left", "x": float64(4), "y": float64(2)})
-	far := backend.EncodeMouseEvent(backend.P{"action": "down", "button": "left", "x": float64(300), "y": float64(2)})
-
-	var m mouseModeTracker
-	m.feed([]byte("\x1b[?1000h"))
-	md := m.mode()
-	if got := md.encode(press); string(got) != "\x1b[M\x20\x25\x23" {
-		t.Errorf("X10 press = %q", got)
-	}
-	if got := md.encode(release); string(got) != "\x1b[M\x23\x25\x23" {
-		t.Errorf("X10 release = %q", got)
-	}
-	if md.encode(drag) != nil || md.encode(hover) != nil || md.encode(far) != nil {
-		t.Error("1000 without 1006 reported motion, or a cell past 223")
-	}
-	m.feed([]byte("\x1b[?1002h\x1b[?1006h"))
-	md = m.mode()
-	if string(md.encode(drag)) != string(drag) || md.encode(hover) != nil || string(md.encode(far)) != string(far) {
-		t.Errorf("1002+1006: drag %q hover %q far %q", md.encode(drag), md.encode(hover), md.encode(far))
-	}
-	m.feed([]byte("\x1b[?1003h"))
-	if md = m.mode(); string(md.encode(hover)) != string(hover) {
-		t.Errorf("1003 hover = %q", md.encode(hover))
-	}
-	m.feed([]byte("\x1b[?1003l"))
-	if m.mode().encode(press) != nil {
-		t.Error("mouse off still reports")
-	}
-	var seeded mouseModeTracker
-	seeded.seed(true, false, false, true, false)
-	if got := seeded.mode().encode(press); string(got) != string(press) {
-		t.Errorf("seeded 1000+1006 press = %q", got)
-	}
-}
-
 // A stream of the session opened again gets a monitor of its own: the one
 // of the closed stream reads nothing more.
 func TestMonitorFollowsTheReopenedHub(t *testing.T) {
@@ -134,7 +95,7 @@ func TestMonitorFollowsTheReopenedHub(t *testing.T) {
 		t.Fatal("the old monitor's viewer was not told to reconnect")
 	}
 	fake.WriteOutput(res.PaneID, []byte("\x1b[?1000h"))
-	if m2.mouseMode().level != 1000 {
+	if m2.mouseMode().Level != 1000 {
 		t.Fatal("the new monitor does not read the pane")
 	}
 }

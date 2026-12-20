@@ -46,7 +46,7 @@ type termHub struct {
 	mu       sync.Mutex
 	size     termSize
 	refs     int // open Rex data streams
-	mouse    mouseModeTracker
+	mouse    backend.MouseModes
 	osc52    backend.OSC52Parser
 	idle     *time.Timer
 	closed   bool
@@ -229,7 +229,7 @@ func (h *termHub) drain() {
 		switch ev.Kind {
 		case hcctl.KindData:
 			h.mu.Lock()
-			h.mouse.feed(ev.Data)
+			h.mouse.Feed(ev.Data)
 			clips := h.osc52.Feed(ev.Data)
 			h.mu.Unlock()
 			if len(clips) > 0 {
@@ -376,16 +376,16 @@ func (h *termHub) currentSize() termSize {
 	return h.size
 }
 
-func (h *termHub) reportsMouse() bool {
+func (h *termHub) mouseMode() backend.MouseMode {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.mouse.enabled()
+	return h.mouse.Mode()
 }
 
 func (h *termHub) reportsBracketedPaste() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.mouse.pasteEnabled()
+	return h.mouse.PasteEnabled()
 }
 
 func (b *Backend) hub(addr string) *termHub {
