@@ -188,25 +188,16 @@ func (b *Backend) isClosed() bool {
 
 func (b *Backend) since() time.Duration { return time.Since(b.epoch) }
 
-func (b *Backend) emit(typ string, payload map[string]any) {
+// sessionEvent sends ev to the clients of session sid, once the backend is
+// registered on a server.
+func (b *Backend) sessionEvent(sid string, ev backend.SessionEventPayload) {
 	if b.Srv != nil {
-		b.Srv.Emit(typ, payload)
+		backend.SendSessionEvent(b.Srv, sid, ev)
 	}
 }
 
-func (b *Backend) sessionEvent(sid, typ string, payload any) {
-	if b.Srv != nil {
-		b.Srv.SessionEvent(sid, typ, payload)
-	}
-}
-
-func (b *Backend) blockEvent(sid, block, name string, payload any) {
-	b.sessionEvent(sid, "block_event", map[string]any{
-		"block_id":     block,
-		"creator_name": rex.TerminalCreator,
-		"name":         name,
-		"payload":      payload,
-	})
+func (b *Backend) blockEvent(sid, block string, p backend.BlockEventPayload) {
+	b.sessionEvent(sid, backend.BlockEventOf(block, p))
 }
 
 func (b *Backend) nextRevLocked(sk string) int64 {
@@ -471,7 +462,7 @@ func (b *Backend) viewChanged(sk string) {
 	b.mu.Lock()
 	rev := b.revs[sk]
 	b.mu.Unlock()
-	b.sessionEvent(sid, "session_view_changed", map[string]any{"revision": rev})
+	b.sessionEvent(sid, backend.SessionViewChanged{Revision: rev})
 }
 
 // settle refreshes after a change this backend made and returns the revision
@@ -981,17 +972,7 @@ func (b *Backend) OwnersChanged(sessionID string) {
 }
 
 func (b *Backend) sizeChanged(sid, block string, s backend.Size, by string) {
-	var owner any
-	if by != "" {
-		owner = map[string]any{}
-	}
-	b.blockEvent(sid, block, "size_changed", map[string]any{
-		"columns":        s.Cols,
-		"rows":           s.Rows,
-		"cell_width_px":  s.CellWidthPx,
-		"cell_height_px": s.CellHeightPx,
-		"owner":          owner,
-	})
+	b.blockEvent(sid, block, backend.SizeChangedOf(s, by != ""))
 }
 
 // Phase 1 calls.

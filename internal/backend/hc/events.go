@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/elonnzhang/herdrex/internal/backend"
 	hcctl "github.com/elonnzhang/herdrex/pkg/hc"
-	"github.com/elonnzhang/herdrex/pkg/rex"
 )
 
 type procState struct {
@@ -24,11 +24,6 @@ type procState struct {
 type statusState struct {
 	status hcctl.Status
 	at     time.Time
-}
-
-type sessionEvent struct {
-	typ     string
-	payload map[string]any
 }
 
 func sessionKeys(w *World) []string {
@@ -103,16 +98,15 @@ func (b *Backend) fetchExited(ctx context.Context, addrs []string) map[string]hc
 	return out
 }
 
-func childExitedPayload(t hcctl.Terminal) map[string]any {
-	code := -1
+func childExited(t hcctl.Terminal) backend.ChildExited {
+	p := backend.ChildExited{ExitCode: -1}
 	if t.ExitCode != nil {
-		code = *t.ExitCode
+		p.ExitCode = int64(*t.ExitCode)
 	}
-	payload := map[string]any{"exit_code": code}
 	if t.Signal != "" {
-		payload["error"] = "signal " + string(t.Signal)
+		p.Error = new("signal " + string(t.Signal))
 	}
-	return payload
+	return p
 }
 
 func (b *Backend) emitDiffs(ctx context.Context, prev, cur *World, created, changed, destroyed []string) {
@@ -131,13 +125,11 @@ func (b *Backend) emitDiffs(ctx context.Context, prev, cur *World, created, chan
 		}
 		b.mu.Unlock()
 		sid := b.IDs.Rex("session", s.Key)
-		b.Srv.Emit("session_created", map[string]any{
-			"session": map[string]any{"session_id": sid, "label": s.Label},
-		})
+		backend.EmitSessionCreated(b.Srv, sid, s.Label)
 		for _, win := range s.Windows {
 			for _, blk := range win.Blocks {
 				for _, e := range b.createdEvents(cur, blk.Addr) {
-					b.Srv.SessionEvent(sid, e.typ, e.payload)
+					backend.SendSessionEvent(b.Srv, sid, e)
 				}
 			}
 		}
@@ -165,13 +157,13 @@ func (b *Backend) emitDiffs(ctx context.Context, prev, cur *World, created, chan
 				for _, blk := range win.Blocks {
 					block := b.IDs.Rex("block", blk.Addr)
 					if t, ok := exitedDestroyed[blk.Addr]; ok {
-						emitBlockEvent(b.Srv.SessionEvent, sid, block, "child_exited", childExitedPayload(t))
+						backend.SendBlockEvent(b.Srv, sid, block, childExited(t))
 					}
-					b.Srv.SessionEvent(sid, "block_closed", map[string]any{"block_id": block})
+					backend.SendSessionEvent(b.Srv, sid, backend.BlockClosed{BlockID: block})
 				}
 			}
 		}
-		b.Srv.Emit("session_destroyed", map[string]any{"session_id": sid})
+		backend.EmitSessionDestroyed(b.Srv, sid)
 	}
 
 	b.emitSessionMoves(cur)
@@ -188,7 +180,7 @@ func (b *Backend) emitSessionDiff(ctx context.Context, prev, cur *World, sk stri
 		return
 	}
 	sid := b.IDs.Rex("session", sk)
-	var pre, post []sessionEvent
+	var pre, post []backend.SessionEventPayload
 
 	oldBlocks := map[string]string{} // addr -> winKey
 	for _, w := range ps.Windows {
@@ -215,13 +207,13 @@ func (b *Backend) emitSessionDiff(ctx context.Context, prev, cur *World, sk stri
 		curWins[w.Key] = w
 		wid := b.IDs.Rex("window", w.Key)
 		if ow, ok := oldWins[w.Key]; !ok {
-			pre = append(pre, sessionEvent{"window_created", map[string]any{"window_id": wid, "label": w.Label}})
+			pre = append(pre, backend.WindowCreated{WindowID: wid, Label: w.Label})
 		} else if ow.Label != w.Label {
-			pre = append(pre, sessionEvent{"window_label_changed", map[string]any{"window_id": wid, "label": w.Label}})
+			pre = append(pre, backend.WindowLabelChanged{WindowID: wid, Label: w.Label})
 		}
 	}
 	if ps.Label != cs.Label {
-		pre = append(pre, sessionEvent{"session_label_changed", map[string]any{"label": cs.Label}})
+		pre = append(pre, backend.SessionLabelChanged{Label: cs.Label})
 	}
 
 	var vanished []string
@@ -241,14 +233,9 @@ func (b *Backend) emitSessionDiff(ctx context.Context, prev, cur *World, sk stri
 		}
 		blkID := b.IDs.Rex("block", addr)
 		if t, ok := exited[addr]; ok {
-			pre = append(pre, sessionEvent{"block_event", map[string]any{
-				"block_id":     blkID,
-				"creator_name": rex.TerminalCreator,
-				"name":         "child_exited",
-				"payload":      childExitedPayload(t),
-			}})
+			pre = append(pre, backend.BlockEventOf(blkID, childExited(t)))
 		}
-		ev := sessionEvent{"block_closed", map[string]any{"block_id": blkID}}
+		ev := backend.BlockClosed{BlockID: blkID}
 		if _, open := curWins[wk]; open {
 			pre = append(pre, ev)
 		} else {
@@ -258,7 +245,7 @@ func (b *Backend) emitSessionDiff(ctx context.Context, prev, cur *World, sk stri
 
 	for wk := range oldWins {
 		if _, ok := curWins[wk]; !ok {
-			pre = append(pre, sessionEvent{"window_closed", map[string]any{"window_id": b.IDs.Rex("window", wk)}})
+			pre = append(pre, backend.WindowClosed{WindowID: b.IDs.Rex("window", wk)})
 		}
 	}
 
@@ -273,21 +260,21 @@ func (b *Backend) emitSessionDiff(ctx context.Context, prev, cur *World, sk stri
 	}
 	b.mu.Unlock()
 	if activeChanged {
-		pre = append(pre, sessionEvent{"active_window_changed", map[string]any{"window_id": b.IDs.Rex("window", curActive)}})
+		pre = append(pre, backend.ActiveWindowChanged{WindowID: b.IDs.Rex("window", curActive)})
 	}
 
 	for _, e := range pre {
-		b.Srv.SessionEvent(sid, e.typ, e.payload)
+		backend.SendSessionEvent(b.Srv, sid, e)
 	}
 	b.viewChanged(sk)
 	for _, e := range post {
-		b.Srv.SessionEvent(sid, e.typ, e.payload)
+		backend.SendSessionEvent(b.Srv, sid, e)
 	}
 }
 
-func (b *Backend) createdEvents(cur *World, addr string) []sessionEvent {
+func (b *Backend) createdEvents(cur *World, addr string) []backend.SessionEventPayload {
 	block := b.IDs.Rex("block", addr)
-	out := []sessionEvent{{"block_created", map[string]any{"block_id": block}}}
+	out := []backend.SessionEventPayload{backend.BlockCreated{BlockID: block}}
 
 	var t hcctl.Terminal
 	var hasTerm bool
@@ -297,22 +284,9 @@ func (b *Backend) createdEvents(cur *World, addr string) []sessionEvent {
 			hasTerm = true
 		}
 	}
-	var fg any
 	pid, name := 0, ""
 	if hasTerm && t.Foreground != nil {
 		pid, name = t.Foreground.PID, t.Foreground.Name
-		var uid int // Rex reports 0 for a process whose user it cannot see
-		if b.Files == nil && t.MachineName() == "" {
-			uid = os.Getuid()
-		}
-		m := map[string]any{"pid": pid, "name": name, "user_id": uid}
-		if t.Foreground.CWD != "" {
-			m["cwd"] = t.Foreground.CWD
-		}
-		if argv0 := t.Foreground.Argv0(); argv0 != "" {
-			m["argv0"] = argv0
-		}
-		fg = m
 	}
 
 	b.mu.Lock()
@@ -323,44 +297,29 @@ func (b *Backend) createdEvents(cur *World, addr string) []sessionEvent {
 	}
 	b.mu.Unlock()
 	if gen == 1 {
-		out = append(out, sessionEvent{"block_event", map[string]any{
-			"block_id":     block,
-			"creator_name": rex.TerminalCreator,
-			"name":         "process_changed",
-			"payload":      map[string]any{"generation": 1, "foreground": fg},
-		}})
+		var fg *backend.Child
+		if hasTerm {
+			fg = b.foreground(t)
+		}
+		out = append(out, backend.BlockEventOf(block, backend.ProcessChanged{Generation: 1, Foreground: fg}))
 	}
 	if hasTerm {
 		if t.Title != "" {
-			out = append(out, sessionEvent{"block_event", map[string]any{
-				"block_id":     block,
-				"creator_name": rex.TerminalCreator,
-				"name":         "title_changed",
-				"payload":      map[string]any{"title": t.Title},
-			}})
+			out = append(out, backend.BlockEventOf(block, backend.TitleChanged{Title: t.Title}))
 		}
 		if d := pwdOf(t); d != "" {
-			out = append(out, sessionEvent{"block_event", map[string]any{
-				"block_id":     block,
-				"creator_name": rex.TerminalCreator,
-				"name":         "pwd_changed",
-				"payload":      map[string]any{"pwd": b.pwdURL(t.MachineName(), d)},
-			}})
+			out = append(out, backend.BlockEventOf(block, backend.PwdChanged{Pwd: b.pwdURL(t.MachineName(), d)}))
 		}
 		if rec := b.statusRecord(t); rec != nil {
-			out = append(out, sessionEvent{"block_event", map[string]any{
-				"block_id":     block,
-				"creator_name": rex.TerminalCreator,
-				"name":         "program_status_changed",
-				"payload": map[string]any{
-					"id":     "",
-					"record": rec,
-					"reason": "report",
-				},
-			}})
+			out = append(out, backend.BlockEventOf(block, statusChanged(*rec)))
 		}
 	}
 	return out
+}
+
+// statusChanged is the program_status_changed event for the root record rec.
+func statusChanged(rec backend.TerminalProgramStatusResultRecord) backend.ProgramStatusChanged {
+	return backend.ProgramStatusChanged{ID: "", Record: rec, Reason: "report"}
 }
 
 func (b *Backend) emitSessionMoves(cur *World) {
@@ -387,11 +346,11 @@ func (b *Backend) emitSessionMoves(cur *World) {
 		if keep[sk] {
 			continue
 		}
-		p := map[string]any{"session_id": b.IDs.Rex("session", sk)}
+		var before string
 		if i+1 < len(seq) {
-			p["before_session_id"] = b.IDs.Rex("session", seq[i+1])
+			before = b.IDs.Rex("session", seq[i+1])
 		}
-		b.Srv.Emit("session_moved", p)
+		backend.EmitSessionMoved(b.Srv, b.IDs.Rex("session", sk), before)
 	}
 }
 
@@ -429,29 +388,21 @@ func (b *Backend) emitBlockDiffs(prev, cur *World) {
 		ot, ct := ob.Terminal, cb.Terminal
 
 		if ot.Title != ct.Title {
-			emitBlockEvent(b.Srv.SessionEvent, sid, block, "title_changed", map[string]any{"title": ct.Title})
+			backend.SendBlockEvent(b.Srv, sid, block, backend.TitleChanged{Title: ct.Title})
 		}
 		if pwdOf(ot) != pwdOf(ct) && pwdOf(ct) != "" {
-			emitBlockEvent(b.Srv.SessionEvent, sid, block, "pwd_changed", map[string]any{"pwd": b.pwdURL(ct.MachineName(), pwdOf(ct))})
+			backend.SendBlockEvent(b.Srv, sid, block, backend.PwdChanged{Pwd: b.pwdURL(ct.MachineName(), pwdOf(ct))})
 		}
 		if ot.Status != ct.Status {
 			if rec := b.statusRecord(ct); rec != nil {
-				emitBlockEvent(b.Srv.SessionEvent, sid, block, "program_status_changed", map[string]any{
-					"id":     "",
-					"record": rec,
-					"reason": "report",
-				})
+				backend.SendBlockEvent(b.Srv, sid, block, statusChanged(*rec))
 			} else if isKnownStatus(ot.Status.State) {
-				emitBlockEvent(b.Srv.SessionEvent, sid, block, "program_status_removed", map[string]any{
-					"ids":    []string{""},
-					"reason": "foreground",
-				})
+				backend.SendBlockEvent(b.Srv, sid, block, backend.ProgramStatusRemoved{IDs: []string{""}, Reason: "foreground"})
 			}
 			if what := statusAttention(ct.Status.State); b.Notify && what != "" && ot.Status.State != ct.Status.State {
-				body := sessionContext(cur, addr)
-				emitBlockEvent(b.Srv.SessionEvent, sid, block, "desktop_notification", map[string]any{
-					"title": cmp.Or(ct.Name, foregroundOrCmd(ct), "agent") + " " + what,
-					"body":  body,
+				backend.SendBlockEvent(b.Srv, sid, block, backend.DesktopNotification{
+					Title: cmp.Or(ct.Name, foregroundOrCmd(ct), "agent") + " " + what,
+					Body:  sessionContext(cur, addr),
 				})
 			}
 		}
@@ -462,22 +413,9 @@ func (b *Backend) emitBlockDiffs(prev, cur *World) {
 }
 
 func (b *Backend) emitProcessChanged(sid, block string, t hcctl.Terminal) {
-	var fg any
 	pid, name := 0, ""
 	if t.Foreground != nil {
 		pid, name = t.Foreground.PID, t.Foreground.Name
-		var uid int // Rex reports 0 for a process whose user it cannot see
-		if b.Files == nil && t.MachineName() == "" {
-			uid = os.Getuid()
-		}
-		m := map[string]any{"pid": pid, "name": name, "user_id": uid}
-		if t.Foreground.CWD != "" {
-			m["cwd"] = t.Foreground.CWD
-		}
-		if argv0 := t.Foreground.Argv0(); argv0 != "" {
-			m["argv0"] = argv0
-		}
-		fg = m
 	}
 	b.mu.Lock()
 	last, seen := b.procs[block]
@@ -488,11 +426,32 @@ func (b *Backend) emitProcessChanged(sid, block string, t hcctl.Terminal) {
 	gen := last.gen + 1
 	b.procs[block] = procState{gen: gen, pid: pid, name: name}
 	b.mu.Unlock()
-	emitBlockEvent(b.Srv.SessionEvent, sid, block, "process_changed", map[string]any{
-		"generation": gen,
-		"foreground": fg,
-	})
+	backend.SendBlockEvent(b.Srv, sid, block, backend.ProcessChanged{Generation: int64(gen), Foreground: b.foreground(t)})
 }
+
+// foreground is the terminal's foreground process as process_changed and
+// process report it, without the user name, or nil when it has none. The
+// user is this process's on a local core, and 0, which Rex reports for a
+// process whose user it cannot see, elsewhere.
+func (b *Backend) foreground(t hcctl.Terminal) *backend.Child {
+	if t.Foreground == nil {
+		return nil
+	}
+	var uid int64
+	if b.local(t) {
+		uid = int64(os.Getuid())
+	}
+	return &backend.Child{
+		PID:    int64(t.Foreground.PID),
+		UserID: uid,
+		Name:   t.Foreground.Name,
+		Cwd:    optional(t.Foreground.CWD),
+		Argv0:  optional(t.Foreground.Argv0()),
+	}
+}
+
+// local is whether the terminal runs on this machine.
+func (b *Backend) local(t hcctl.Terminal) bool { return b.Files == nil && t.MachineName() == "" }
 
 func (b *Backend) forgetClosed(prev, cur *World, destroyed []string) {
 	if prev == nil {
@@ -548,7 +507,9 @@ func statusAttention(s string) string {
 	return ""
 }
 
-func (b *Backend) statusRecord(t hcctl.Terminal) map[string]any {
+// statusRecord is the program_status root record of the terminal's
+// status, or nil when hc reports none.
+func (b *Backend) statusRecord(t hcctl.Terminal) *backend.TerminalProgramStatusResultRecord {
 	addr := t.CanonicalAddress()
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -565,24 +526,21 @@ func (b *Backend) statusRecord(t hcctl.Terminal) map[string]any {
 		s = statusState{status: t.Status, at: at}
 		b.statuses[addr] = s
 	}
-	rec := map[string]any{
-		"state":      s.status.State,
-		"updated_at": s.at.UTC().Format(time.RFC3339Nano),
+	rec := &backend.TerminalProgramStatusResultRecord{
+		State:     s.status.State,
+		UpdatedAt: s.at.UTC().Format(time.RFC3339Nano),
 	}
 	// The fields of the program's report, as native Rex keeps them: kind
 	// only for blocked, effective_app is app for the root record.
 	if s.status.Kind != "" && s.status.State == "blocked" {
-		rec["kind"] = s.status.Kind
+		rec.Kind = &s.status.Kind
 	}
 	if s.status.App != "" {
-		rec["app"] = s.status.App
-		rec["effective_app"] = s.status.App
+		rec.App, rec.EffectiveApp = &s.status.App, &s.status.App
 	}
-	if s.status.Msg != "" {
-		rec["msg"] = s.status.Msg
-	}
+	rec.Msg = optional(s.status.Msg)
 	if fg := t.Foreground; fg != nil && fg.PID > 0 {
-		rec["owner"] = map[string]any{"pid": fg.PID, "name": fg.Name}
+		rec.Owner = &backend.TerminalProgramStatusResultRecordOwner{PID: int64(fg.PID), Name: fg.Name}
 	}
 	return rec
 }

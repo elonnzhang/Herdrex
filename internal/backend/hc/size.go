@@ -78,24 +78,5 @@ func (b *Backend) OwnersChanged(sessionID string) {
 }
 
 func (b *Backend) sizeChanged(sid, block string, s backend.Size, by string) {
-	var owner any
-	if by != "" {
-		owner = map[string]any{}
-	}
-	emitBlockEvent(b.Srv.SessionEvent, sid, block, "size_changed", map[string]any{
-		"columns":        s.Cols,
-		"rows":           s.Rows,
-		"cell_width_px":  s.CellWidthPx,
-		"cell_height_px": s.CellHeightPx,
-		"owner":          owner,
-	})
-}
-
-func emitBlockEvent(send func(string, string, any), sid, block, name string, payload any) {
-	send(sid, "block_event", map[string]any{
-		"block_id":     block,
-		"creator_name": rex.TerminalCreator,
-		"name":         name,
-		"payload":      payload,
-	})
+	backend.SendBlockEvent(b.Srv, sid, block, backend.SizeChangedOf(s, by != ""))
 }

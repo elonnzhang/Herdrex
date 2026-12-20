@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"sync"
 	"time"
 
@@ -59,7 +60,7 @@ func (o *outbox) event(payload any) uint64 {
 	o.seq++
 	b, err := marshal(map[string]any{"type": "event", "seq": o.seq, "payload": payload})
 	if err == nil && len(b) > rex.MaxMessageBytes {
-		b, err = marshal(map[string]any{"type": "event", "seq": o.seq, "payload": dropped(payload, len(b))})
+		b, err = marshal(map[string]any{"type": "event", "seq": o.seq, "payload": dropped(b, len(b))})
 	}
 	if err != nil {
 		o.closeLocked(websocket.StatusInternalError, "event not encodable")
@@ -69,22 +70,37 @@ func (o *outbox) event(payload any) uint64 {
 	return o.seq
 }
 
-// dropped is the event_dropped event that stands for payload, an event of
-// size bytes. It names the session and, for a block_event, the block.
-func dropped(payload any, size int) map[string]any {
-	d := map[string]any{"size": size}
-	ev, _ := payload.(map[string]any)
-	d["event_type"] = ev["type"]
-	if ev["type"] == "session_event" {
-		body, _ := ev["payload"].(map[string]any)
-		d["session_id"] = body["session_id"]
-		inner, _ := body["event"].(map[string]any)
-		d["event_type"] = inner["type"]
-		if be, ok := inner["payload"].(map[string]any); ok && inner["type"] == "block_event" {
-			d["block_id"], d["creator_name"], d["block_event_name"] = be["block_id"], be["creator_name"], be["name"]
+// dropped is the event_dropped event that stands for b, an event message of
+// size bytes. It names the session and, for a block_event, the block. It
+// reads them from the message, so payloads of any Go type keep them.
+func dropped(b []byte, size int) map[string]any {
+	var m struct {
+		Payload struct {
+			Type    string `json:"type"`
+			Payload struct {
+				SessionID any `json:"session_id"`
+				Event     struct {
+					Type    string `json:"type"`
+					Payload struct {
+						BlockID     any `json:"block_id"`
+						CreatorName any `json:"creator_name"`
+						Name        any `json:"name"`
+					} `json:"payload"`
+				} `json:"event"`
+			} `json:"payload"`
+		} `json:"payload"`
+	}
+	_ = json.Unmarshal(b, &m)
+	ev := m.Payload
+	d := map[string]any{"size": size, "event_type": ev.Type}
+	if ev.Payload.SessionID != nil {
+		d["session_id"] = ev.Payload.SessionID
+	}
+	if ev.Type == "session_event" {
+		d["event_type"] = ev.Payload.Event.Type
+		if be := ev.Payload.Event.Payload; ev.Payload.Event.Type == "block_event" {
+			d["block_id"], d["creator_name"], d["block_event_name"] = be.BlockID, be.CreatorName, be.Name
 		}
-	} else if body, ok := ev["payload"].(map[string]any); ok && body["session_id"] != nil {
-		d["session_id"] = body["session_id"]
 	}
 	return map[string]any{"type": "event_dropped", "payload": d}
 }

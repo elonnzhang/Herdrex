@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/pkg/herdr/jsonapi"
 )
 
@@ -63,11 +64,11 @@ func (b *Backend) sessionMoves(s *jsonapi.Snapshot) {
 		if keep[id] {
 			continue
 		}
-		p := map[string]any{"session_id": b.IDs.Rex("session", id)}
+		var before string
 		if i+1 < len(seq) {
-			p["before_session_id"] = b.IDs.Rex("session", seq[i+1])
+			before = b.IDs.Rex("session", seq[i+1])
 		}
-		b.Srv.Emit("session_moved", p)
+		backend.EmitSessionMoved(b.Srv, b.IDs.Rex("session", id), before)
 	}
 }
 
@@ -122,22 +123,19 @@ func (b *Backend) paneEvents(ctx context.Context, old, cur *jsonapi.Snapshot) {
 		}
 		sid, block := b.IDs.Rex("session", p.WorkspaceID), b.IDs.Rex("block", p.ID)
 		if o.TerminalTitle != p.TerminalTitle {
-			emitBlockEvent(b.Srv.SessionEvent, sid, block, "title_changed", map[string]any{"title": p.TerminalTitle})
+			backend.SendBlockEvent(b.Srv, sid, block, backend.TitleChanged{Title: p.TerminalTitle})
 		}
 		if pwdOf(o) != pwdOf(p) && pwdOf(p) != "" {
-			emitBlockEvent(b.Srv.SessionEvent, sid, block, "pwd_changed", map[string]any{"pwd": b.pwdURL(pwdOf(p))})
+			backend.SendBlockEvent(b.Srv, sid, block, backend.PwdChanged{Pwd: b.pwdURL(pwdOf(p))})
 		}
 		if o.AgentStatus != p.AgentStatus {
 			if rec := b.statusRecord(p); rec != nil {
-				emitBlockEvent(b.Srv.SessionEvent, sid, block, "program_status_changed",
-					map[string]any{"id": "", "record": rec, "reason": "report"})
+				backend.SendBlockEvent(b.Srv, sid, block, backend.ProgramStatusChanged{ID: "", Record: *rec, Reason: "report"})
 			} else if detected(o.AgentStatus) {
-				emitBlockEvent(b.Srv.SessionEvent, sid, block, "program_status_removed",
-					map[string]any{"ids": []string{""}, "reason": "foreground"})
+				backend.SendBlockEvent(b.Srv, sid, block, backend.ProgramStatusRemoved{IDs: []string{""}, Reason: "foreground"})
 			}
 			if what := attention(p.AgentStatus); b.Notify && what != "" {
-				emitBlockEvent(b.Srv.SessionEvent, sid, block, "desktop_notification",
-					map[string]any{"title": agentName(p) + " " + what, "body": paneContext(cur, p)})
+				backend.SendBlockEvent(b.Srv, sid, block, backend.DesktopNotification{Title: agentName(p) + " " + what, Body: paneContext(cur, p)})
 			}
 		}
 		if o.TerminalTitle != p.TerminalTitle || pwdOf(o) != pwdOf(p) {
@@ -181,7 +179,7 @@ func detected(state string) bool {
 // updated_at is when the bridge first saw it, the same in every event and
 // program_status result: the Rex schema requires it, and Rex.app keys what
 // it has shown and notified on it.
-func (b *Backend) statusRecord(p jsonapi.Pane) map[string]any {
+func (b *Backend) statusRecord(p jsonapi.Pane) *backend.TerminalProgramStatusResultRecord {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if !detected(p.AgentStatus) {
@@ -193,13 +191,12 @@ func (b *Backend) statusRecord(p jsonapi.Pane) map[string]any {
 		s = status{state: p.AgentStatus, at: time.Now()}
 		b.statuses[p.ID] = s
 	}
-	rec := map[string]any{"state": s.state, "updated_at": s.at.UTC().Format(time.RFC3339Nano)}
+	rec := &backend.TerminalProgramStatusResultRecord{State: s.state, UpdatedAt: s.at.UTC().Format(time.RFC3339Nano)}
 	if app := agentApps[p.Agent]; app != "" {
-		rec["app"] = app
-		rec["effective_app"] = app
+		rec.App, rec.EffectiveApp = &app, &app
 	}
 	if fg, ok := b.procs[b.IDs.Rex("block", p.ID)]; ok && fg.pid > 0 {
-		rec["owner"] = map[string]any{"pid": fg.pid, "name": fg.name}
+		rec.Owner = &backend.TerminalProgramStatusResultRecordOwner{PID: int64(fg.pid), Name: fg.name}
 	}
 	return rec
 }
@@ -266,12 +263,9 @@ func (b *Backend) processChanged(ctx context.Context, sid, block, pane string) i
 	if err != nil {
 		return 0
 	}
-	fg, _ := res["foreground"].(map[string]any)
 	pid, name, argv0 := 0, "", ""
-	if fg != nil {
-		pid, _ = fg["pid"].(int)
-		name, _ = fg["name"].(string)
-		argv0, _ = fg["argv0"].(string)
+	if fg := res.Foreground; fg != nil {
+		pid, name, argv0 = int(fg.PID), fg.Name, val(fg.Argv0)
 	}
 	b.mu.Lock()
 	last, seen := b.procs[block]
@@ -279,10 +273,10 @@ func (b *Backend) processChanged(ctx context.Context, sid, block, pane string) i
 		b.mu.Unlock()
 		return shell
 	}
-	payload := map[string]any{"generation": last.gen + 1, "foreground": res["foreground"]}
+	payload := backend.ProcessChanged{Generation: int64(last.gen + 1), Foreground: res.Foreground}
 	b.procs[block] = proc{gen: last.gen + 1, pid: pid, name: name, argv0: argv0}
 	b.mu.Unlock()
-	emitBlockEvent(b.Srv.SessionEvent, sid, block, "process_changed", payload)
+	backend.SendBlockEvent(b.Srv, sid, block, payload)
 	return shell
 }
 
@@ -303,7 +297,7 @@ func (b *Backend) paneSession(pane string) (string, bool) {
 // paneBell sends bell for a BEL that Herdr forwarded from the pane.
 func (b *Backend) paneBell(pane string) {
 	if sid, ok := b.paneSession(pane); ok {
-		emitBlockEvent(b.Srv.SessionEvent, sid, b.IDs.Rex("block", pane), "bell", map[string]any{})
+		backend.SendBlockEvent(b.Srv, sid, b.IDs.Rex("block", pane), backend.Bell{})
 	}
 }
 
@@ -344,7 +338,7 @@ func (b *Backend) paneExited(data json.RawMessage) {
 	b.mu.Lock()
 	b.exited[d.PaneID] = true
 	b.mu.Unlock()
-	emitBlockEvent(b.Srv.SessionEvent, sid, b.IDs.Rex("block", d.PaneID), "child_exited", map[string]any{"exit_code": 0})
+	backend.SendBlockEvent(b.Srv, sid, b.IDs.Rex("block", d.PaneID), backend.ChildExited{ExitCode: 0})
 }
 
 // takeExited reports whether the pane's program exited, forgetting it.

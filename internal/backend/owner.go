@@ -59,11 +59,7 @@ func (c *Common) SessionOwnBlock(ctx context.Context, cl *server.Client, p *Sess
 		owner := c.owners[id]
 		c.mu.Unlock()
 		if set {
-			ev := map[string]any{"block_id": id, "owner": cl.ID, "reason": mode}
-			if prev != "" {
-				ev["previous"] = prev
-			}
-			c.Srv.SessionEvent(p.SessionID, "block_owner_changed", ev)
+			SendSessionEvent(c.Srv, p.SessionID, BlockOwnerChanged{BlockID: id, Owner: cl.ID, Previous: prev, Reason: mode})
 			c.applyOwnerSize(ctx, BlockTarget{p.SessionID, id}, nil)
 			changed = true
 		}
@@ -93,7 +89,7 @@ func (c *Common) ClaimCreated(cl *server.Client, sid string, blockIDs ...string)
 	}
 	c.mu.Unlock()
 	for _, id := range claimed {
-		c.Srv.SessionEvent(sid, "block_owner_changed", map[string]any{"block_id": id, "owner": cl.ID, "reason": "create"})
+		SendSessionEvent(c.Srv, sid, BlockOwnerChanged{BlockID: id, Owner: cl.ID, Reason: "create"})
 		c.applyOwnerSize(context.Background(), BlockTarget{sid, id}, nil)
 	}
 	if len(claimed) > 0 {
@@ -316,12 +312,11 @@ func (c *Common) handOnLocked(block string, attached map[string]bool) string {
 }
 
 func (c *Common) handedOn(ctx context.Context, sid, block, prev, next, reason string) {
-	ev := map[string]any{"block_id": block, "previous": prev, "reason": reason}
+	ev := BlockOwnerChanged{BlockID: block, Previous: prev, Reason: reason}
 	if next != "" {
-		ev["owner"] = next
-		ev["reason"] = "request"
+		ev.Owner, ev.Reason = next, "request"
 	}
-	c.Srv.SessionEvent(sid, "block_owner_changed", ev)
+	SendSessionEvent(c.Srv, sid, ev)
 	if next != "" {
 		c.applyOwnerSize(ctx, BlockTarget{sid, block}, nil)
 	}
@@ -450,28 +445,17 @@ func (c *Common) applyOwnerSize(ctx context.Context, t BlockTarget, caller *serv
 	if err != nil || !changed {
 		return err
 	}
-	// As in Rex, a size a client asked for carries an owner object, even
-	// for a block nobody owns.
-	var by any
-	if want.client != "" {
-		by = map[string]any{}
-	}
-	payload := map[string]any{
-		"columns":        want.size.Cols,
-		"rows":           want.size.Rows,
-		"cell_width_px":  want.size.CellWidthPx,
-		"cell_height_px": want.size.CellHeightPx,
-		"owner":          by,
-	}
+	payload := SizeChangedOf(want.size, want.client != "")
 	if caller != nil {
 		if p := caller.Principal(); p != nil {
-			payload["principal"] = p
+			payload.Principal = new(Principal)
+			if err := convert(p, payload.Principal); err != nil {
+				return err
+			}
 		}
 	}
 	if t.SessionID != "" {
-		c.Srv.SessionEvent(t.SessionID, "block_event", map[string]any{
-			"block_id": t.BlockID, "creator_name": rex.TerminalCreator, "name": "size_changed", "payload": payload,
-		})
+		SendBlockEvent(c.Srv, t.SessionID, t.BlockID, payload)
 	}
 	return nil
 }

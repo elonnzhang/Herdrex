@@ -670,7 +670,7 @@ func (b *Backend) viewChanged(sk string) {
 	b.mu.Lock()
 	rev := b.revs[sk]
 	b.mu.Unlock()
-	b.Srv.SessionEvent(sid, "session_view_changed", map[string]any{"revision": rev})
+	backend.SendSessionEvent(b.Srv, sid, backend.SessionViewChanged{Revision: rev})
 }
 
 func (b *Backend) settle(ctx context.Context, sk string) int64 {

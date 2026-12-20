@@ -122,9 +122,3 @@ func (b *Backend) OwnersChanged(sessionID string) {
 		b.bump(ws)
 	}
 }
-
-func emitBlockEvent(send func(string, string, any), sid, block, name string, payload any) {
-	send(sid, "block_event", map[string]any{
-		"block_id": block, "creator_name": rex.TerminalCreator, "name": name, "payload": payload,
-	})
-}

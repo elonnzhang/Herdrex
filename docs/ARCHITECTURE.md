@@ -112,6 +112,7 @@ type Backend interface {
 
   没有参数的调用省掉 `p`；没有结果的调用只返回 `error`。返回 `*rex.Error` 时原样发给客户端。
 - **终端 block 方法**多一个 `BlockTarget{SessionID, BlockID}` 参数，比如 `TerminalWrite(ctx, c, t, p)`。它们同时以 `block.method`（`method` 字段带或不带 `terminal.` 前缀）和顶层名字（如 `terminal.write`）两种形式可调。
+- **后端发给 Rex 的事件也是类型**。终端 block 事件的 payload 从 `terminal_creator.json` 的 `api.events` 生成（`events_gen.go`），和方法结果同形的复用同一个类型：`ProgramStatusChanged.Record` 就是 `program_status` 的记录，`ProcessChanged.Foreground` 就是 `process` 的 `Child`。schema 里没有的 session 事件（`block_created`、`block_closed`、`session_view_changed` 等）手写在 `events.go`，照原生 Rex 的字段。后端用 `SendBlockEvent`、`SendSessionEvent`、`EmitSession*` 发送，事件名来自 payload 的类型，所以发不出 creator 没列出的事件。
 - **有 7 个调用不经过 Backend**，由 `pkg/rex/server` 自己回答：`server.whoami`、`help.all`、`client.list`、`client.set_label`、`session.detach`，以及 `data.connect` 的 ticket 校验部分（之后交给 `DataSource`）。`block.method` 由 Register 分发给 Terminal 方法。
 
 ## 5. 分发：Methods 表和 Register
@@ -273,7 +274,7 @@ SchemaSHA256   = "..."
 
 升级到新的 Rex：
 
-1. `tools/apidoc/update-rex.sh REX_BIN`：用新的 rex 起一个使用独立 HOME 的临时 server，导出它的 API schema 到 `rex-help.json`，再运行 `tools/apidoc/gogen.py` 重新生成四个 `*_gen.go`。正在运行的 Rex 不受影响。
+1. `tools/apidoc/update-rex.sh REX_BIN`：用新的 rex 起一个使用独立 HOME 的临时 server，导出它的 API schema 到 `rex-help.json`，再运行 `tools/apidoc/gogen.py` 重新生成五个 `*_gen.go`。正在运行的 Rex 不受影响。
 2. gogen.py 会列出新增和删除的方法。新方法要在 gogen.py 的 `CATEGORIES` 里归类；如果新方法要求更高的 revision，加进 `SINCE`。revision 升高时手动修改 `pkg/rex/rex.go` 的 `rex.APIRevision`。
 3. 编译。签名变了的方法、缺失的方法，编译器会逐个指出到具体后端。
 4. schema 里没有 `output_schema` 的调用会被生成成只返回 error。实际有结果的要登记进 gogen.py 的 `UNTYPED_RESULT`（目前只有 `session.help`），生成为 `json.RawMessage`。Rex 哪天给它补上了 schema，gogen.py 会报错，提示删掉这条登记。

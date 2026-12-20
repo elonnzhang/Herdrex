@@ -178,6 +178,37 @@ func TestOversizeEventDropped(t *testing.T) {
 	}
 }
 
+// event_dropped names the block of a block_event it stands for, whatever
+// Go type the event was built from.
+func TestOversizeBlockEventDropped(t *testing.T) {
+	s, url := newServer(t)
+	c := dial(t, url, "")
+	if err := c.Call(ctx(t), "session.attach", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	next(t, c)
+	type payload struct {
+		Text string `json:"text"`
+	}
+	type blockEvent struct {
+		BlockID     string  `json:"block_id"`
+		CreatorName string  `json:"creator_name"`
+		Name        string  `json:"name"`
+		Payload     payload `json:"payload"`
+	}
+	s.SessionEvent(sid, "block_event", blockEvent{"block:b", "com.superlogical.terminal", "clipboard_written", payload{strings.Repeat("a", rex.MaxMessageBytes)}})
+	e := next(t, c)
+	var d map[string]any
+	json.Unmarshal(e.Payload, &d)
+	want := map[string]any{"event_type": "block_event", "session_id": sid, "block_id": "block:b",
+		"creator_name": "com.superlogical.terminal", "block_event_name": "clipboard_written"}
+	for k, v := range want {
+		if d[k] != v {
+			t.Errorf("event_dropped %s = %v, want %v", k, d[k], v)
+		}
+	}
+}
+
 // Emit sends a top-level event it has no rule for, such as session_created,
 // to clients attached to every session, whatever their event scope, and to
 // no other.
@@ -193,7 +224,7 @@ func TestEmitToAttachAll(t *testing.T) {
 	if err := one.Call(ctx(t), "session.attach", nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	s.Emit("session_created", map[string]any{"session_id": "session:new"})
+	s.Emit("session_created", "session:new", map[string]any{"session_id": "session:new"})
 	for _, c := range []*client.Conn{sess, all} {
 		if e := next(t, c, "session_event"); e.Type != "session_created" {
 			t.Fatalf("%s got %s", c.Welcome.Client.ID, e.Type)

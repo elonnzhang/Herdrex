@@ -80,7 +80,7 @@ func (b *Backend) TerminalProcess(ctx context.Context, _ *server.Client, t backe
 	if err != nil {
 		return nil, err
 	}
-	local := b.Files == nil && term.MachineName() == ""
+	local := b.local(term)
 	var uid int64
 	var uname *string
 	if local {
@@ -107,15 +107,9 @@ func (b *Backend) TerminalProcess(ctx context.Context, _ *server.Client, t backe
 		}
 		res.Child = child
 	}
-	if term.Foreground != nil {
-		res.Foreground = &backend.Child{
-			PID:    int64(term.Foreground.PID),
-			UserID: uid,
-			User:   uname,
-			Name:   term.Foreground.Name,
-			Cwd:    optional(term.Foreground.CWD),
-			Argv0:  optional(term.Foreground.Argv0()),
-		}
+	if fg := b.foreground(term); fg != nil {
+		fg.User = uname
+		res.Foreground = fg
 	}
 	if term.ExitCode != nil {
 		res.LastExit = &backend.LastExit{ExitCode: int64(*term.ExitCode)}
@@ -131,11 +125,7 @@ func (b *Backend) TerminalProgramStatus(ctx context.Context, _ *server.Client, t
 	res := &backend.TerminalProgramStatusResult{Records: []backend.TerminalProgramStatusResultRecord{}}
 	if blk := w.ByAddr[addr]; blk != nil {
 		if rec := b.statusRecord(blk.Terminal); rec != nil {
-			var r backend.TerminalProgramStatusResultRecord
-			if err := convert(rec, &r); err != nil {
-				return nil, err
-			}
-			res.Records = append(res.Records, r)
+			res.Records = append(res.Records, *rec)
 		}
 	}
 	return res, nil

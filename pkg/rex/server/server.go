@@ -390,14 +390,13 @@ func (c *Client) SessionEvent(sid, typ string, payload any) {
 	}
 }
 
-// Emit sends a top-level event to its subscribers.
-// It sends session_destroyed to those attached to the session or to every
+// Emit sends a top-level event to its subscribers. sid is the session the
+// event is about, or empty. It sends session_destroyed to those attached to the session or to every
 // session; keymap_changed and hosts_changed to everyone; client_joined,
 // client_changed and client_left to event_scope "all"; anything else, such as session_created
 // and session_moved, to clients attached to every session.
-func (s *Server) Emit(typ string, payload map[string]any) {
+func (s *Server) Emit(typ, sid string, payload any) {
 	msg := map[string]any{"type": typ, "payload": payload}
-	sid, _ := payload["session_id"].(string)
 	for _, c := range s.Clients() {
 		var ok bool
 		switch typ {

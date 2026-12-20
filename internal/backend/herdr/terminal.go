@@ -138,7 +138,8 @@ func (b *Backend) TerminalProcess(ctx context.Context, _ *rexsvr.Client, t backe
 	if err != nil {
 		return nil, err
 	}
-	return typed[backend.TerminalProcessResult](termProcess(ctx, b, pane))
+	res, _, err := processInfo(ctx, b, pane)
+	return res, err
 }
 
 func (b *Backend) TerminalProgramStatus(ctx context.Context, _ *rexsvr.Client, t backend.BlockTarget) (*backend.TerminalProgramStatusResult, error) {
@@ -150,11 +151,11 @@ func (b *Backend) TerminalProgramStatus(ctx context.Context, _ *rexsvr.Client, t
 	if err != nil {
 		return nil, err
 	}
-	records := []any{}
+	res := &backend.TerminalProgramStatusResult{Records: []backend.TerminalProgramStatusResultRecord{}}
 	if rec := b.statusRecord(x); rec != nil {
-		records = append(records, rec)
+		res.Records = append(res.Records, *rec)
 	}
-	return typed[backend.TerminalProgramStatusResult](map[string]any{"records": records}, nil)
+	return res, nil
 }
 
 func (b *Backend) TerminalModes(ctx context.Context, _ *rexsvr.Client, t backend.BlockTarget) (*backend.TerminalModesResult, error) {

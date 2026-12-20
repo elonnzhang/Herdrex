@@ -161,7 +161,7 @@ func (c *Common) ServerConfigReload(context.Context, *server.Client) (*ServerCon
 	gen := c.configGen
 	c.mu.Unlock()
 	if c.Srv != nil {
-		c.Srv.Emit("keymap_changed", map[string]any{"generation": gen, "hash": ""})
+		c.Srv.Emit("keymap_changed", "", map[string]any{"generation": gen, "hash": ""})
 	}
 	return &ServerConfigReloadResult{Generation: gen, Diagnostics: []Diagnostic{}}, nil
 }

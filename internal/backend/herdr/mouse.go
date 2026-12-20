@@ -6,6 +6,7 @@ import (
 	"math"
 	"strings"
 
+	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/pkg/herdr/term"
 	"github.com/elonnzhang/herdrex/pkg/rex"
 	rexsvr "github.com/elonnzhang/herdrex/pkg/rex/server"
@@ -208,13 +209,13 @@ func (b *Backend) selectDrag(ctx context.Context, c *rexsvr.Client, pane string,
 	}
 	blockID := b.IDs.Rex("block", pane)
 	text := strings.ToValidUTF8(r.Text, "\uFFFD")
-	ev := map[string]any{"bytes": len(text)}
+	ev := backend.SelectionCopied{Bytes: new(int64(len(text)))}
 	if len(text) <= maxClipboardText {
-		ev["text"] = text
+		ev.Text = &text
 	} else if id, ok := b.PutBlob(blockID, text); ok {
-		ev["id"] = id
+		ev.ID = new(int64(id))
 	}
-	emitBlockEvent(c.SessionEvent, sid, blockID, "selection_copied", ev)
+	backend.SendBlockEvent(c, sid, blockID, ev)
 	return nil
 }
 

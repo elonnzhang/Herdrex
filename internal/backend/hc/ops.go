@@ -1064,7 +1064,7 @@ func (b *Backend) SessionFocusWindow(ctx context.Context, _ *server.Client, p *b
 	b.mu.Unlock()
 	if changed {
 		if b.Srv != nil {
-			b.Srv.SessionEvent(p.SessionID, "active_window_changed", map[string]any{"window_id": wid})
+			backend.SendSessionEvent(b.Srv, p.SessionID, backend.ActiveWindowChanged{WindowID: wid})
 		}
 		rev = b.bump(sk)
 		b.scheduleDocSave()
@@ -1100,7 +1100,7 @@ func (b *Backend) focusWindowCycle(ctx context.Context, sid string, wrap bool, d
 	b.mu.Unlock()
 	if changed {
 		if b.Srv != nil {
-			b.Srv.SessionEvent(sid, "active_window_changed", map[string]any{"window_id": b.IDs.Rex("window", nextKey)})
+			backend.SendSessionEvent(b.Srv, sid, backend.ActiveWindowChanged{WindowID: b.IDs.Rex("window", nextKey)})
 		}
 		rev = b.bump(sk)
 		b.scheduleDocSave()
@@ -1587,7 +1587,7 @@ func (b *Backend) SessionZoomBlock(ctx context.Context, _ *server.Client, p *bac
 	rev := b.revs[sk]
 	b.mu.Unlock()
 	if winChanged && b.Srv != nil {
-		b.Srv.SessionEvent(b.IDs.Rex("session", sk), "active_window_changed", map[string]any{"window_id": b.IDs.Rex("window", wk)})
+		backend.SendSessionEvent(b.Srv, b.IDs.Rex("session", sk), backend.ActiveWindowChanged{WindowID: b.IDs.Rex("window", wk)})
 	}
 	if changed {
 		b.scheduleDocSave()
@@ -1906,7 +1906,7 @@ func (b *Backend) SessionNewLayer(ctx context.Context, c *server.Client, p *back
 	b.markBornLocked(sk, wk, addr)
 	b.mu.Unlock()
 	if winChanged && b.Srv != nil {
-		b.Srv.SessionEvent(p.SessionID, "active_window_changed", map[string]any{"window_id": b.IDs.Rex("window", wk)})
+		backend.SendSessionEvent(b.Srv, p.SessionID, backend.ActiveWindowChanged{WindowID: b.IDs.Rex("window", wk)})
 	}
 	blocks, _, err := b.fillLayout(ctx, c, s.Machine, wk, labels, addr, layout, sp0.cwd)
 	if err != nil {
@@ -2136,7 +2136,7 @@ func (b *Backend) SessionSetLayerState(ctx context.Context, _ *server.Client, p 
 	rev := b.revs[sk]
 	b.mu.Unlock()
 	if winChanged && b.Srv != nil {
-		b.Srv.SessionEvent(p.SessionID, "active_window_changed", map[string]any{"window_id": b.IDs.Rex("window", wk)})
+		backend.SendSessionEvent(b.Srv, p.SessionID, backend.ActiveWindowChanged{WindowID: b.IDs.Rex("window", wk)})
 	}
 	if changed {
 		b.scheduleDocSave()
@@ -2179,7 +2179,7 @@ func (b *Backend) SessionFocusBlock(ctx context.Context, _ *server.Client, p *ba
 	rev := b.revs[sk]
 	b.mu.Unlock()
 	if winChanged && b.Srv != nil {
-		b.Srv.SessionEvent(b.IDs.Rex("session", sk), "active_window_changed", map[string]any{"window_id": b.IDs.Rex("window", wk)})
+		backend.SendSessionEvent(b.Srv, b.IDs.Rex("session", sk), backend.ActiveWindowChanged{WindowID: b.IDs.Rex("window", wk)})
 	}
 	if changed {
 		rev = b.bump(sk)

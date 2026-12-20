@@ -272,9 +272,7 @@ func (b *Backend) refreshAfter(ctx context.Context, t time.Duration) error {
 		if !slices.Contains(created, w.ID) {
 			continue
 		}
-		b.Srv.Emit("session_created", map[string]any{
-			"session": map[string]any{"session_id": b.IDs.Rex("session", w.ID), "label": w.Label},
-		})
+		backend.EmitSessionCreated(b.Srv, b.IDs.Rex("session", w.ID), w.Label)
 		for _, p := range snap.Panes { // a new session's blocks are new blocks too
 			if p.WorkspaceID == w.ID {
 				for _, e := range b.created(p) {
@@ -291,7 +289,7 @@ func (b *Backend) refreshAfter(ctx context.Context, t time.Duration) error {
 				b.sessionEvent(id, b.closedEvent(p, "session"))
 			}
 		}
-		b.Srv.Emit("session_destroyed", map[string]any{"session_id": b.IDs.Rex("session", id)})
+		backend.EmitSessionDestroyed(b.Srv, b.IDs.Rex("session", id))
 	}
 	b.sessionMoves(snap)
 	b.paneEvents(ctx, prev, snap)
@@ -359,7 +357,7 @@ func (b *Backend) viewChanged(wid string) {
 	b.mu.Lock()
 	rev := b.revs[wid]
 	b.mu.Unlock()
-	b.Srv.SessionEvent(sid, "session_view_changed", map[string]any{"revision": rev})
+	backend.SendSessionEvent(b.Srv, sid, backend.SessionViewChanged{Revision: int64(rev)})
 }
 
 // Poll refreshes on an interval until ctx ends.

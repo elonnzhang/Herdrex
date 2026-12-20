@@ -182,7 +182,7 @@ func (c *Common) ClientPerform(ctx context.Context, caller *server.Client, p *Cl
 		if e != nil {
 			ev["error"] = map[string]any{"code": e.Code, "message": e.Message}
 		}
-		c.Srv.Emit("client_performed", ev)
+		c.Srv.Emit("client_performed", "", ev)
 	}
 
 	timer := time.NewTimer(timeout)

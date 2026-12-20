@@ -18,10 +18,10 @@ func TestStatusRecordTime(t *testing.T) {
 		if rec == nil {
 			return ""
 		}
-		if rec["state"] != state {
-			t.Fatalf("record %v, want state %s", rec, state)
+		if rec.State != state {
+			t.Fatalf("record %+v, want state %s", rec, state)
 		}
-		s, _ := rec["updated_at"].(string)
+		s := rec.UpdatedAt
 		if _, err := time.Parse(time.RFC3339Nano, s); err != nil {
 			t.Fatalf("updated_at %q: %v", s, err)
 		}

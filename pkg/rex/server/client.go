@@ -282,7 +282,7 @@ func (s *Server) left(c *Client) {
 	for _, sid := range sids {
 		s.detach(c, sid, false)
 	}
-	s.Emit("client_left", map[string]any{"client_id": c.ID})
+	s.Emit("client_left", "", map[string]any{"client_id": c.ID})
 }
 
 func whoami(ctx context.Context, c *Client, payload json.RawMessage) (any, error) {
@@ -311,7 +311,7 @@ func setLabel(ctx context.Context, c *Client, payload json.RawMessage) (any, err
 	}
 	c.info = info
 	c.mu.Unlock()
-	c.s.Emit("client_changed", map[string]any{"client": c.Describe("")})
+	c.s.Emit("client_changed", "", map[string]any{"client": c.Describe("")})
 	return map[string]any{}, nil
 }
 

@@ -116,19 +116,17 @@ func (c *Common) ClipboardWritten(sid, block, b64 string) {
 		return
 	}
 	text := strings.ToValidUTF8(string(raw), "\uFFFD")
-	p := map[string]any{}
+	var p ClipboardWritten
 	if id, ok := c.clipboards.put(block, text); ok {
-		p["id"] = id
+		p.ID = new(int64(id))
 	}
 	if len(text) > 0 {
-		p["bytes"] = len(text)
+		p.Bytes = new(int64(len(text)))
 		if len(text) <= maxClipboardText {
-			p["text"] = text
+			p.Text = &text
 		}
 	}
-	c.Srv.SessionEvent(sid, "block_event", map[string]any{
-		"block_id": block, "creator_name": rex.TerminalCreator, "name": "clipboard_written", "payload": p,
-	})
+	SendBlockEvent(c.Srv, sid, block, p)
 }
 
 // ForgetBlock drops what Common keeps for a block that closed: its stored

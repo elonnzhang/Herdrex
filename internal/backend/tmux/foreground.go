@@ -6,6 +6,7 @@ import (
 	"log"
 	"time"
 
+	"github.com/elonnzhang/herdrex/internal/backend"
 	tmuxctl "github.com/elonnzhang/herdrex/pkg/tmux"
 	"github.com/elonnzhang/herdrex/pkg/util"
 )
@@ -106,16 +107,10 @@ func (b *Backend) foregroundOf(addr string, pane tmuxctl.Pane) tmuxctl.Foregroun
 	return tmuxctl.Foreground{PID: pane.PID, Name: pane.CurrentCommand}
 }
 
-// foregroundMap is a foreground as process_changed and process report it.
-func (b *Backend) foregroundMap(fg tmuxctl.Foreground, dir string) map[string]any {
-	m := map[string]any{"pid": fg.PID, "name": fg.Name, "user_id": b.localUID()}
-	if fg.Argv0 != "" {
-		m["argv0"] = fg.Argv0
-	}
-	if dir != "" {
-		m["cwd"] = dir
-	}
-	return m
+// foreground is a foreground process in dir as process_changed and process
+// report it, without the user name.
+func (b *Backend) foreground(fg tmuxctl.Foreground, dir string) *backend.Child {
+	return &backend.Child{PID: int64(fg.PID), UserID: int64(b.localUID()), Name: fg.Name, Argv0: optional(fg.Argv0), Cwd: optional(dir)}
 }
 
 // WatchForegrounds sends process_changed for the panes of attached sessions

@@ -263,7 +263,7 @@ func TestDragAcrossScroll(t *testing.T) {
 }
 
 // selections returns the payloads of the selection_copied events that arrive
-// within a short wait.
+// within a short wait, with their keys sorted.
 func selections(t *testing.T, conn *client.Conn) []string {
 	t.Helper()
 	var out []string
@@ -280,7 +280,12 @@ func selections(t *testing.T, conn *client.Conn) []string {
 				se.Event.Type != "block_event" || json.Unmarshal(se.Event.Payload, &be) != nil || be.Name != "selection_copied" {
 				continue
 			}
-			out = append(out, string(be.Payload))
+			var v any // key order is the encoder's, so compare keys sorted
+			if json.Unmarshal(be.Payload, &v) != nil {
+				continue
+			}
+			canon, _ := json.Marshal(v)
+			out = append(out, string(canon))
 		case <-deadline:
 			return out
 		}

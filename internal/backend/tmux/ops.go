@@ -190,7 +190,7 @@ func (b *Backend) activate(sk string, win *ResolvedWindow) {
 	}
 	b.mu.Unlock()
 	if changed {
-		b.sessionEvent(b.IDs.Rex("session", sk), "active_window_changed", map[string]any{"window_id": b.IDs.Rex("window", win.Key)})
+		b.sessionEvent(b.IDs.Rex("session", sk), backend.ActiveWindowChanged{WindowID: b.IDs.Rex("window", win.Key)})
 	}
 }
 

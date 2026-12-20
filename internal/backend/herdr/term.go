@@ -6,6 +6,7 @@ import (
 	"os/user"
 	"strings"
 
+	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/pkg/herdr/jsonapi"
 	"github.com/elonnzhang/herdrex/pkg/rex"
 	rexsvr "github.com/elonnzhang/herdrex/pkg/rex/server"
@@ -34,19 +35,11 @@ func (b *Backend) paneSize(ctx context.Context, id string) (cols, rows int) {
 	return 80, 24
 }
 
-// termProcess maps pane.process_info. Herdr reports neither user IDs nor
-// exit status, so the bridge assumes it runs as the same user as Herdr and
-// leaves last_exit null. Like Rex, it returns argv0 but no other arguments.
-func termProcess(ctx context.Context, b *Backend, pane string) (any, error) {
-	r, _, err := processInfo(ctx, b, pane)
-	if err != nil {
-		return nil, err
-	}
-	return r, nil
-}
-
-// processInfo is termProcess's result, and the pid of the pane's shell.
-func processInfo(ctx context.Context, b *Backend, pane string) (map[string]any, int, error) {
+// processInfo maps pane.process_info to the result of process, and gives
+// the pid of the pane's shell. Herdr reports neither user IDs nor exit
+// status, so the bridge assumes it runs as the same user as Herdr and leaves
+// last_exit null. Like Rex, it returns argv0 but no other arguments.
+func processInfo(ctx context.Context, b *Backend, pane string) (*backend.TerminalProcessResult, int, error) {
 	var r struct {
 		Info struct {
 			ShellPID int `json:"shell_pid"`
@@ -63,42 +56,43 @@ func processInfo(ctx context.Context, b *Backend, pane string) (map[string]any, 
 	if err := b.call(ctx, "pane.process_info", map[string]any{"pane_id": pane}, &r); err != nil {
 		return nil, 0, err
 	}
-	var uid int
-	name := ""
+	var uid int64
+	var name *string
 	home := ""
 	if b.Files == nil {
-		uid = os.Getuid()
-		if u, err := user.Current(); err == nil {
-			name = u.Username
+		uid = int64(os.Getuid())
+		if u, err := user.Current(); err == nil && u.Username != "" {
+			name = &u.Username
 		}
 		home, _ = os.UserHomeDir()
 	} else {
 		home, _ = b.Files.HomeDir(ctx)
 	}
-	var fg, child any
+	res := &backend.TerminalProcessResult{Home: &home}
 	for _, p := range r.Info.Procs {
-		proc := map[string]any{"pid": p.PID, "user_id": uid, "name": p.Name}
-		if name != "" {
-			proc["user"] = name
-		}
+		proc := &backend.Child{PID: int64(p.PID), UserID: uid, User: name, Name: p.Name, Cwd: optional(p.CWD)}
 		// Herdr's argv0 field drops a login shell's dash, which argv[0]
 		// keeps; it is all there is when Herdr sends no argv, as for pi.
 		if len(p.Argv) > 0 {
-			proc["argv0"] = p.Argv[0]
-		} else if p.Argv0 != "" {
-			proc["argv0"] = p.Argv0
+			proc.Argv0 = &p.Argv[0]
+		} else {
+			proc.Argv0 = optional(p.Argv0)
 		}
-		if p.CWD != "" {
-			proc["cwd"] = p.CWD
-		}
-		if p.PID == r.Info.FgPGID || fg == nil {
-			fg = proc
+		if p.PID == r.Info.FgPGID || res.Foreground == nil {
+			res.Foreground = proc
 		}
 		if p.PID == r.Info.ShellPID {
-			child = proc
+			res.Child = proc
 		}
 	}
-	return map[string]any{"last_exit": nil, "child": child, "foreground": fg, "ancestors": nil, "home": home}, r.Info.ShellPID, nil
+	return res, r.Info.ShellPID, nil
+}
+
+func optional(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }
 
 // hBlockEvent forwards keys, pastes, mouse and wheel events. Focus has no

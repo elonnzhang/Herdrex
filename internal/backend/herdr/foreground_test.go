@@ -290,8 +290,7 @@ func TestStatusRecordApp(t *testing.T) {
 		if rec == nil {
 			t.Fatalf("agent %q: no record", c.agent)
 		}
-		app, _ := rec["app"].(string)
-		eff, _ := rec["effective_app"].(string)
+		app, eff := val(rec.App), val(rec.EffectiveApp)
 		if app != c.app || eff != c.app {
 			t.Errorf("agent %q: app %q effective_app %q, want %q", c.agent, app, eff, c.app)
 		}
@@ -332,11 +331,10 @@ func TestStatusRecordOwner(t *testing.T) {
 	b.procs[block] = proc{gen: 2, pid: 41, name: "2.1.353", argv0: "claude"}
 	b.mu.Unlock()
 	rec := b.statusRecord(jsonapi.Pane{ID: "w1:p1", AgentStatus: "blocked", Agent: "claude"})
-	owner, _ := rec["owner"].(map[string]any)
-	if owner["pid"] != 41 || owner["name"] != "2.1.353" {
-		t.Fatalf("owner = %v, want pid 41 name 2.1.353", rec["owner"])
+	if o := rec.Owner; o == nil || o.PID != 41 || o.Name != "2.1.353" {
+		t.Fatalf("owner = %+v, want pid 41 name 2.1.353", rec.Owner)
 	}
-	if rec := b.statusRecord(jsonapi.Pane{ID: "w2:p9", AgentStatus: "idle", Agent: "pi"}); rec["owner"] != nil {
-		t.Errorf("owner of a pane with no process reported = %v, want none", rec["owner"])
+	if rec := b.statusRecord(jsonapi.Pane{ID: "w2:p9", AgentStatus: "idle", Agent: "pi"}); rec.Owner != nil {
+		t.Errorf("owner of a pane with no process reported = %+v, want none", rec.Owner)
 	}
 }
