@@ -2,23 +2,14 @@ package tmux
 
 import (
 	"cmp"
-	"context"
 	"net/url"
 	"os"
-	"slices"
 	"time"
 
 	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/internal/programstatus"
 	tmuxctl "github.com/elonnzhang/herdrex/pkg/tmux"
 )
-
-type procState struct {
-	gen   int
-	pid   int
-	name  string
-	argv0 string
-}
 
 // statusState is the last OSC 7501 report of a pane's program, when it
 // came, and the foreground process then, as native Rex records them.
@@ -33,291 +24,18 @@ type statusOwner struct {
 	name string
 }
 
-func sessionKeys(w *World) []string {
-	if w == nil {
-		return nil
-	}
-	out := make([]string, len(w.Sessions))
-	for i, s := range w.Sessions {
-		out[i] = s.Key
-	}
-	return out
-}
-
-func (b *Backend) seedInitialBlockStateLocked(w *World) {
-	for _, s := range w.Sessions {
-		if ak := b.active[s.Key]; ak != "" {
-			b.emittedActive[s.Key] = ak
-		} else if len(s.Windows) > 0 {
-			b.emittedActive[s.Key] = s.Windows[0].Key
-		}
-	}
-	for addr, blk := range w.ByAddr {
-		block := b.IDs.Rex("block", addr)
-		b.procs[block] = procState{gen: 1, pid: blk.Pane.PID, name: blk.Pane.CurrentCommand}
-	}
-}
-
-func (b *Backend) emitDiffs(ctx context.Context, prev, cur *World, created, changed, destroyed []string) {
-	if prev == nil {
-		return
-	}
-	for _, s := range cur.Sessions {
-		if !slices.Contains(created, s.Key) {
-			continue
-		}
-		b.mu.Lock()
-		if ak := b.active[s.Key]; ak != "" {
-			b.emittedActive[s.Key] = ak
-		} else if len(s.Windows) > 0 {
-			b.emittedActive[s.Key] = s.Windows[0].Key
-		}
-		b.mu.Unlock()
-		sid := b.IDs.Rex("session", s.Key)
-		if b.Srv != nil {
-			backend.EmitSessionCreated(b.Srv, sid, s.Label)
-		}
-		for _, win := range s.Windows {
-			for _, blk := range win.Blocks {
-				for _, e := range b.createdEvents(cur, blk.Addr) {
-					b.sessionEvent(sid, e)
-				}
-			}
-		}
-		b.viewChanged(s.Key)
-	}
-
-	for _, sk := range destroyed {
-		sid := b.IDs.Rex("session", sk)
-		if ps := prev.BySess[sk]; ps != nil {
-			for _, win := range ps.Windows {
-				for _, blk := range win.Blocks {
-					block := b.IDs.Rex("block", blk.Addr)
-					if cur.ByAddr[blk.Addr] == nil {
-						b.blockEvent(sid, block, backend.ChildExited{ExitCode: 0})
-					}
-					b.sessionEvent(sid, backend.BlockClosed{BlockID: block})
-				}
-			}
-		}
-		if b.Srv != nil {
-			backend.EmitSessionDestroyed(b.Srv, sid)
-		}
-	}
-
-	b.emitSessionMoves(cur)
-	b.emitBlockDiffs(prev, cur)
-
-	for _, sk := range changed {
-		b.emitSessionDiff(ctx, prev, cur, sk)
-	}
-}
-
-func (b *Backend) emitSessionDiff(_ context.Context, prev, cur *World, sk string) {
-	ps, cs := prev.BySess[sk], cur.BySess[sk]
-	if ps == nil || cs == nil {
-		return
-	}
-	sid := b.IDs.Rex("session", sk)
-	var pre, post []backend.SessionEventPayload
-
-	oldBlocks := map[string]string{} // addr -> winKey
-	for _, w := range ps.Windows {
-		for _, blk := range w.Blocks {
-			oldBlocks[blk.Addr] = w.Key
-		}
-	}
-	curBlocks := map[string]string{}
-	for _, w := range cs.Windows {
-		for _, blk := range w.Blocks {
-			curBlocks[blk.Addr] = w.Key
-			if _, ok := oldBlocks[blk.Addr]; !ok {
-				pre = append(pre, b.createdEvents(cur, blk.Addr)...)
-			}
-		}
-	}
-
-	oldWins := map[string]*ResolvedWindow{}
-	for _, w := range ps.Windows {
-		oldWins[w.Key] = w
-	}
-	curWins := map[string]*ResolvedWindow{}
-	for _, w := range cs.Windows {
-		curWins[w.Key] = w
-		wid := b.IDs.Rex("window", w.Key)
-		if ow, ok := oldWins[w.Key]; !ok {
-			pre = append(pre, backend.WindowCreated{WindowID: wid, Label: w.Label})
-		} else if ow.Label != w.Label {
-			pre = append(pre, backend.WindowLabelChanged{WindowID: wid, Label: w.Label})
-		}
-	}
-	if ps.Label != cs.Label {
-		pre = append(pre, backend.SessionLabelChanged{Label: cs.Label})
-	}
-
-	for addr, wk := range oldBlocks {
-		if _, ok := curBlocks[addr]; ok {
-			continue
-		}
-		blkID := b.IDs.Rex("block", addr)
-		if cur.ByAddr[addr] == nil {
-			pre = append(pre, backend.BlockEventOf(blkID, backend.ChildExited{ExitCode: 0}))
-		}
-		ev := backend.BlockClosed{BlockID: blkID}
-		if _, open := curWins[wk]; open {
-			pre = append(pre, ev)
-		} else {
-			post = append(post, ev)
-		}
-	}
-
-	for wk := range oldWins {
-		if _, ok := curWins[wk]; !ok {
-			pre = append(pre, backend.WindowClosed{WindowID: b.IDs.Rex("window", wk)})
-		}
-	}
-
-	b.mu.Lock()
-	curActive := b.active[sk]
-	if curActive == "" && len(cs.Windows) > 0 {
-		curActive = cs.Windows[0].Key
-	}
-	activeChanged := curActive != "" && curWins[curActive] != nil && b.emittedActive[sk] != curActive
-	if activeChanged {
-		b.emittedActive[sk] = curActive
-	}
-	b.mu.Unlock()
-	if activeChanged {
-		pre = append(pre, backend.ActiveWindowChanged{WindowID: b.IDs.Rex("window", curActive)})
-	}
-
-	for _, e := range pre {
-		b.sessionEvent(sid, e)
-	}
-	b.viewChanged(sk)
-	for _, e := range post {
-		b.sessionEvent(sid, e)
-	}
-}
-
-func (b *Backend) createdEvents(cur *World, addr string) []backend.SessionEventPayload {
-	block := b.IDs.Rex("block", addr)
-	out := []backend.SessionEventPayload{backend.BlockCreated{BlockID: block}}
-
-	var fg *backend.Child
-	var proc tmuxctl.Foreground
-	var title, dir string
-	b.mu.Lock()
-	if cur != nil {
-		if blk := cur.ByAddr[addr]; blk != nil {
-			proc = b.foregroundOf(addr, blk.Pane)
-			title, dir = blk.Pane.Title, blk.Pane.CurrentPath
-			fg = b.foreground(proc, dir)
-		}
-	}
-	gen := b.procs[block].gen
-	if gen == 0 {
-		gen = 1
-		b.procs[block] = procState{gen: gen, pid: proc.PID, name: proc.Name, argv0: proc.Argv0}
-	}
-	st, hasStatus := b.statuses[addr]
-	b.mu.Unlock()
-	// A block that comes from another session has its generation already;
-	// the session it comes to hears of its process all the same.
-	out = append(out, backend.BlockEventOf(block, backend.ProcessChanged{Generation: int64(gen), Foreground: fg}))
-	if title != "" {
-		out = append(out, backend.BlockEventOf(block, backend.TitleChanged{Title: title}))
-	}
-	if dir != "" {
-		out = append(out, backend.BlockEventOf(block, backend.PwdChanged{Pwd: b.pwdURL(dir)}))
-	}
-	if hasStatus {
-		out = append(out, backend.BlockEventOf(block, statusChanged(st)))
-	}
-	return out
-}
-
 // statusChanged is the program_status_changed event for a report.
 func statusChanged(s statusState) backend.ProgramStatusChanged {
 	return backend.ProgramStatusChanged{ID: "", Record: statusRecordOf(s), Reason: "report"}
-}
-
-func (b *Backend) emitSessionMoves(cur *World) {
-	keys := sessionKeys(cur)
-	b.mu.Lock()
-	old := b.emitted
-	b.emitted = keys
-	b.mu.Unlock()
-	if len(old) == 0 {
-		return
-	}
-	pos := make(map[string]int, len(old))
-	for i, sk := range old {
-		pos[sk] = i
-	}
-	var seq []string
-	for _, sk := range keys {
-		if _, ok := pos[sk]; ok {
-			seq = append(seq, sk)
-		}
-	}
-	keep := backend.LongestRising(seq, pos)
-	for i, sk := range slices.Backward(seq) {
-		if keep[sk] {
-			continue
-		}
-		var before string
-		if i+1 < len(seq) {
-			before = b.IDs.Rex("session", seq[i+1])
-		}
-		if b.Srv != nil {
-			backend.EmitSessionMoved(b.Srv, b.IDs.Rex("session", sk), before)
-		}
-	}
-}
-
-func (b *Backend) emitBlockDiffs(prev, cur *World) {
-	for addr, cb := range cur.ByAddr {
-		ob, ok := prev.ByAddr[addr]
-		if !ok {
-			continue
-		}
-		sk := cur.SessOf[addr]
-		sid := b.IDs.Rex("session", sk)
-		block := b.IDs.Rex("block", addr)
-		op, cp := ob.Pane, cb.Pane
-
-		if op.Title != cp.Title {
-			b.blockEvent(sid, block, backend.TitleChanged{Title: cp.Title})
-		}
-		if op.CurrentPath != cp.CurrentPath && cp.CurrentPath != "" {
-			b.blockEvent(sid, block, backend.PwdChanged{Pwd: b.pwdURL(cp.CurrentPath)})
-		}
-		if op.CurrentCommand != cp.CurrentCommand || op.PID != cp.PID {
-			b.emitProcessChanged(sid, block, addr, cp)
-		}
-		if op.Width != cp.Width || op.Height != cp.Height {
-			size := b.cellSize(block)
-			size.Cols, size.Rows = uint16(cp.Width), uint16(cp.Height)
-			b.sizeChanged(sid, block, size, b.Owner(block))
-		}
-	}
 }
 
 // emitProcessChanged sends process_changed when the pane's foreground
 // process differs from the one last reported for the block.
 func (b *Backend) emitProcessChanged(sid, block, addr string, pane tmuxctl.Pane) {
 	b.mu.Lock()
-	fg := b.foregroundOf(addr, pane)
-	last, seen := b.procs[block]
-	if seen && last.pid == fg.PID && last.name == fg.Name && last.argv0 == fg.Argv0 {
-		b.mu.Unlock()
-		return
-	}
-	gen := last.gen + 1
-	b.procs[block] = procState{gen: gen, pid: fg.PID, name: fg.Name, argv0: fg.Argv0}
+	fg := b.foreground(b.foregroundOf(addr, pane), pane.CurrentPath)
 	b.mu.Unlock()
-	b.blockEvent(sid, block, backend.ProcessChanged{Generation: int64(gen), Foreground: b.foreground(fg, pane.CurrentPath)})
+	b.track.ProcessChanged(sid, block, fg).Send(b.Srv)
 }
 
 // localUID is the user the panes' programs run as, as far as this process
@@ -330,7 +48,7 @@ func (b *Backend) localUID() int {
 	return 0
 }
 
-func (b *Backend) forgetClosed(prev, cur *World, destroyed []string) {
+func (b *Backend) forgetClosed(prev, cur *World) {
 	if prev == nil {
 		return
 	}
@@ -348,15 +66,10 @@ func (b *Backend) forgetClosed(prev, cur *World, destroyed []string) {
 		block := b.IDs.Rex("block", addr)
 		deadBlocks = append(deadBlocks, block)
 		deadAddrs = append(deadAddrs, addr)
-		delete(b.procs, block)
 		delete(b.themes, block)
 		delete(b.sizes, block)
 		delete(b.statuses, addr)
 		delete(b.foregrounds, addr)
-	}
-	for _, sk := range destroyed {
-		delete(b.revs, sk)
-		delete(b.emittedActive, sk)
 	}
 	b.mu.Unlock()
 	for _, addr := range movedAddrs {
@@ -438,8 +151,6 @@ func (b *Backend) paneStatus(addr, payload string) {
 		})
 	}
 }
-
-func pwdOf(blk *ResolvedBlock) string { return blk.Pane.CurrentPath }
 
 var localHostname, _ = os.Hostname()
 

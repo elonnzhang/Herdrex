@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/elonnzhang/herdrex/internal/backend"
+	"github.com/elonnzhang/herdrex/pkg/rex"
 	tmuxctl "github.com/elonnzhang/herdrex/pkg/tmux"
 )
 
@@ -388,3 +389,74 @@ func (rw *ResolvedWindow) floatOf(addr string) (backend.Float, bool) {
 	}
 	return backend.Float{}, false
 }
+
+// modelLocked converts the world, with what herdrex keeps of each window, to
+// the Rex model. b.mu must be held.
+func (b *Backend) modelLocked() *backend.Model {
+	w := b.world
+	if w == nil {
+		return backend.NewModel(nil)
+	}
+	creator, flavor, host := backend.Ptr(rex.TerminalCreator), backend.Ptr(rex.ShellFlavor), backend.Ptr(b.IDs.HostID)
+	sessions := make([]backend.ModelSession, 0, len(w.Sessions))
+	for _, s := range w.Sessions {
+		ms := backend.ModelSession{ID: b.IDs.Rex("session", s.Key), Label: s.Label}
+		for _, win := range s.Windows {
+			ws := b.stateLocked(win.Key)
+			mw := backend.ModelWindow{View: ws.buildWindow(b.IDs, win, creator, flavor, host)}
+			focus := ws.Focused
+			if w.ByAddr[focus] == nil || w.WinOf[focus] != win.Key {
+				focus = win.Primary
+			}
+			if focus != "" {
+				mw.Focus = b.IDs.Rex("block", focus)
+			}
+			for _, blk := range win.Blocks {
+				mw.Blocks = append(mw.Blocks, b.modelBlockLocked(blk))
+			}
+			ms.Windows = append(ms.Windows, mw)
+		}
+		if ak := b.active[s.Key]; ak != "" && w.ByWin[ak] != nil && w.ByWin[ak].SessionKey == s.Key {
+			ms.ActiveWindow = b.IDs.Rex("window", ak)
+		} else if len(ms.Windows) > 0 {
+			ms.ActiveWindow = ms.Windows[0].ID()
+		}
+		sessions = append(sessions, ms)
+	}
+	return backend.NewModel(sessions)
+}
+
+// modelBlockLocked is a pane's terminal state as Rex reports it. b.mu must
+// be held.
+func (b *Backend) modelBlockLocked(blk ResolvedBlock) backend.ModelBlock {
+	id := b.IDs.Rex("block", blk.Addr)
+	p := blk.Pane
+	mb := backend.ModelBlock{
+		ID:         id,
+		Label:      blk.Label,
+		Title:      p.Title,
+		Size:       b.cellSizeLocked(id),
+		Foreground: b.foreground(b.foregroundOf(blk.Addr, p), p.CurrentPath),
+	}
+	mb.Size.Cols, mb.Size.Rows = uint16(p.Width), uint16(p.Height)
+	if p.CurrentPath != "" {
+		mb.Pwd = b.pwdURL(p.CurrentPath)
+	}
+	if st, ok := b.statuses[blk.Addr]; ok {
+		mb.Status = new(statusRecordOf(st))
+	}
+	return mb
+}
+
+func sessionKeys(w *World) []string {
+	if w == nil {
+		return nil
+	}
+	out := make([]string, len(w.Sessions))
+	for i, s := range w.Sessions {
+		out[i] = s.Key
+	}
+	return out
+}
+
+func pwdOf(blk *ResolvedBlock) string { return blk.Pane.CurrentPath }

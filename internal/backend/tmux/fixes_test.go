@@ -349,7 +349,7 @@ func TestBumpOfAGoneSession(t *testing.T) {
 	if rev := b.bump("$99"); rev != 0 {
 		t.Fatalf("bump of a gone session = %d", rev)
 	}
-	if _, ok := b.revs["$99"]; ok {
+	if rev := b.rev("$99"); rev != 0 {
 		t.Fatal("bump kept a revision for a gone session")
 	}
 }

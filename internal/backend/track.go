@@ -1,0 +1,461 @@
+package backend
+
+import (
+	"encoding/json"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/elonnzhang/herdrex/pkg/rex/server"
+)
+
+// A Tracker keeps what Rex was last told of a backend's sessions: the last
+// model, each session's view signature and revision, the active windows and
+// session order last announced, and the process last reported for each
+// block. From each new model it works out the events native Rex would send.
+type Tracker struct {
+	owner func(block string) string // Common.Owner
+
+	mu      sync.Mutex
+	model   *Model
+	sigs    map[string]string // session id -> its view, as JSON with revision 0
+	revs    map[string]int64  // session id -> its view's revision
+	nextRev int64
+	active  map[string]string // session id -> the window last announced active
+	order   []string          // the session order last announced
+	procs   map[string]proc   // block id -> the process last reported
+}
+
+// proc is what process_changed last reported for a block.
+type proc struct {
+	gen         int64
+	pid         int64
+	name, argv0 string
+}
+
+func procOf(gen int64, fg *Child) proc {
+	if fg == nil {
+		return proc{gen: gen}
+	}
+	return proc{gen: gen, pid: fg.PID, name: fg.Name, argv0: Val(fg.Argv0)}
+}
+
+// NewTracker returns a Tracker whose views give each block the owner that
+// owner names, or none for "".
+func NewTracker(owner func(block string) string) *Tracker {
+	return &Tracker{
+		owner:   owner,
+		sigs:    map[string]string{},
+		revs:    map[string]int64{},
+		nextRev: max(time.Now().UnixMilli(), 1),
+		active:  map[string]string{},
+		procs:   map[string]proc{},
+	}
+}
+
+// Events are session events and top-level events to send, in order.
+type Events []func(*server.Server)
+
+// Send sends the events, once a server is there to send them.
+func (es Events) Send(srv *server.Server) {
+	if srv == nil {
+		return
+	}
+	for _, e := range es {
+		e(srv)
+	}
+}
+
+func (es *Events) session(sid string, ev SessionEventPayload) {
+	*es = append(*es, func(s *server.Server) { SendSessionEvent(s, sid, ev) })
+}
+
+func (es *Events) block(sid, block string, p BlockEventPayload) {
+	es.session(sid, BlockEventOf(block, p))
+}
+
+func (es *Events) top(e func(*server.Server)) { *es = append(*es, e) }
+
+func (t *Tracker) nextRevLocked(sid string) int64 {
+	t.nextRev++
+	if cur := t.revs[sid]; cur >= t.nextRev {
+		t.nextRev = cur + 1
+	}
+	t.revs[sid] = t.nextRev
+	return t.nextRev
+}
+
+func (t *Tracker) sigLocked(s *ModelSession) string {
+	v := t.viewLocked(s)
+	v.Revision = 0
+	raw, _ := json.Marshal(v)
+	return string(raw)
+}
+
+// Apply takes the next model and returns the events that tell Rex what
+// changed since the last: sessions created, destroyed and moved, then each
+// block's title, directory, process and size, then each changed session's
+// blocks and windows around its session_view_changed. The first model only
+// sets where later ones start from. exited gives the child_exited of a block
+// that is in no session any more, or false to send none.
+func (t *Tracker) Apply(m *Model, exited func(block string) (ChildExited, bool)) Events {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	prev := t.model
+	sigs := make(map[string]string, len(m.Sessions))
+	var created, changed, destroyed []*ModelSession
+	for i := range m.Sessions {
+		s := &m.Sessions[i]
+		sigs[s.ID] = t.sigLocked(s)
+		if old, ok := t.sigs[s.ID]; !ok {
+			t.nextRevLocked(s.ID)
+			created = append(created, s)
+		} else if old != sigs[s.ID] {
+			t.nextRevLocked(s.ID)
+			changed = append(changed, s)
+		}
+	}
+	if prev != nil {
+		for i := range prev.Sessions {
+			if _, ok := sigs[prev.Sessions[i].ID]; !ok {
+				destroyed = append(destroyed, &prev.Sessions[i])
+			}
+		}
+	}
+	t.sigs, t.model = sigs, m
+	if prev == nil {
+		t.order = sessionIDs(m)
+		for _, s := range m.Sessions {
+			t.active[s.ID] = s.ActiveWindow
+			for _, w := range s.Windows {
+				for _, b := range w.Blocks {
+					t.procs[b.ID] = procOf(1, b.Foreground)
+				}
+			}
+		}
+		return nil
+	}
+
+	var es Events
+	for _, s := range created {
+		t.active[s.ID] = s.ActiveWindow
+		sid, label := s.ID, s.Label
+		es.top(func(srv *server.Server) { EmitSessionCreated(srv, sid, label) })
+		for _, w := range s.Windows {
+			for i := range w.Blocks {
+				t.createdLocked(&es, sid, &w.Blocks[i])
+			}
+		}
+		es.session(sid, SessionViewChanged{Revision: t.revs[sid]})
+	}
+	for _, s := range destroyed {
+		sid := s.ID
+		for _, w := range s.Windows {
+			for _, b := range w.Blocks {
+				if _, _, cur := m.Block(b.ID); cur == nil {
+					if ce, ok := exited(b.ID); ok {
+						es.block(sid, b.ID, ce)
+					}
+				}
+				es.session(sid, BlockClosed{BlockID: b.ID})
+			}
+		}
+		es.top(func(srv *server.Server) { EmitSessionDestroyed(srv, sid) })
+	}
+	t.movesLocked(&es, m)
+	t.blockDiffsLocked(&es, prev, m)
+	for _, s := range changed {
+		t.sessionDiffLocked(&es, prev.Session(s.ID), s, m, exited)
+	}
+
+	for _, s := range prev.Sessions {
+		for _, w := range s.Windows {
+			for _, b := range w.Blocks {
+				if _, _, cur := m.Block(b.ID); cur == nil {
+					delete(t.procs, b.ID)
+				}
+			}
+		}
+	}
+	for _, s := range destroyed {
+		delete(t.revs, s.ID)
+		delete(t.active, s.ID)
+	}
+	return es
+}
+
+func sessionIDs(m *Model) []string {
+	out := make([]string, len(m.Sessions))
+	for i, s := range m.Sessions {
+		out[i] = s.ID
+	}
+	return out
+}
+
+// createdLocked adds the events that introduce a block to a session: its
+// block_created, its process and, when known, its title, directory and
+// program status. A block that comes from another session keeps its
+// generation; the session it comes to hears of its process all the same.
+func (t *Tracker) createdLocked(es *Events, sid string, b *ModelBlock) {
+	es.session(sid, BlockCreated{BlockID: b.ID})
+	gen := t.procs[b.ID].gen
+	if gen == 0 {
+		gen = 1
+		t.procs[b.ID] = procOf(gen, b.Foreground)
+	}
+	es.block(sid, b.ID, ProcessChanged{Generation: gen, Foreground: b.Foreground})
+	if b.Title != "" {
+		es.block(sid, b.ID, TitleChanged{Title: b.Title})
+	}
+	if b.Pwd != "" {
+		es.block(sid, b.ID, PwdChanged{Pwd: b.Pwd})
+	}
+	if b.Status != nil {
+		es.block(sid, b.ID, ProgramStatusChanged{ID: "", Record: *b.Status, Reason: "report"})
+	}
+}
+
+// movesLocked adds a session_moved for each session that left the longest
+// run of sessions that kept their order, each just before its successor.
+func (t *Tracker) movesLocked(es *Events, m *Model) {
+	ids := sessionIDs(m)
+	old := t.order
+	t.order = ids
+	if len(old) == 0 {
+		return
+	}
+	pos := make(map[string]int, len(old))
+	for i, sid := range old {
+		pos[sid] = i
+	}
+	var seq []string
+	for _, sid := range ids {
+		if _, ok := pos[sid]; ok {
+			seq = append(seq, sid)
+		}
+	}
+	keep := LongestRising(seq, pos)
+	for i, sid := range slices.Backward(seq) {
+		if keep[sid] {
+			continue
+		}
+		var before string
+		if i+1 < len(seq) {
+			before = seq[i+1]
+		}
+		es.top(func(srv *server.Server) { EmitSessionMoved(srv, sid, before) })
+	}
+}
+
+// blockDiffsLocked adds the block events of the blocks in both models: a new
+// title, directory, process or size. A process counts as new when its pid
+// or name is; processLocked drops one already reported.
+func (t *Tracker) blockDiffsLocked(es *Events, prev, m *Model) {
+	for _, s := range m.Sessions {
+		for _, w := range s.Windows {
+			for i := range w.Blocks {
+				cb := &w.Blocks[i]
+				_, _, ob := prev.Block(cb.ID)
+				if ob == nil {
+					continue
+				}
+				if ob.Title != cb.Title {
+					es.block(s.ID, cb.ID, TitleChanged{Title: cb.Title})
+				}
+				if ob.Pwd != cb.Pwd && cb.Pwd != "" {
+					es.block(s.ID, cb.ID, PwdChanged{Pwd: cb.Pwd})
+				}
+				if o, c := procOf(0, ob.Foreground), procOf(0, cb.Foreground); o.pid != c.pid || o.name != c.name {
+					t.processLocked(es, s.ID, cb.ID, cb.Foreground)
+				}
+				if ob.Size.Cols != cb.Size.Cols || ob.Size.Rows != cb.Size.Rows {
+					es.block(s.ID, cb.ID, SizeChangedOf(cb.Size, t.owner(cb.ID) != ""))
+				}
+			}
+		}
+	}
+}
+
+// sessionDiffLocked adds the events of a session whose view changed, in the
+// order native Rex sends them: new blocks, new and renamed windows, the
+// session's label, closed blocks and windows, the active window, then
+// session_view_changed, and last the block_closed of blocks whose window
+// closed.
+func (t *Tracker) sessionDiffLocked(es *Events, ps, cs *ModelSession, m *Model, exited func(string) (ChildExited, bool)) {
+	sid := cs.ID
+	var pre, post Events
+	oldWindow := map[string]string{} // block id -> its window id in ps
+	for _, w := range ps.Windows {
+		for _, b := range w.Blocks {
+			oldWindow[b.ID] = w.ID()
+		}
+	}
+	inCur := func(window string) bool { s, _ := m.Window(window); return s != nil && s.ID == sid }
+	for _, w := range cs.Windows {
+		for i := range w.Blocks {
+			if _, ok := oldWindow[w.Blocks[i].ID]; !ok {
+				t.createdLocked(&pre, sid, &w.Blocks[i])
+			}
+		}
+	}
+	oldLabel := map[string]string{}
+	for _, w := range ps.Windows {
+		oldLabel[w.ID()] = w.Label()
+	}
+	for _, w := range cs.Windows {
+		if label, ok := oldLabel[w.ID()]; !ok {
+			pre.session(sid, WindowCreated{WindowID: w.ID(), Label: w.Label()})
+		} else if label != w.Label() {
+			pre.session(sid, WindowLabelChanged{WindowID: w.ID(), Label: w.Label()})
+		}
+	}
+	if ps.Label != cs.Label {
+		pre.session(sid, SessionLabelChanged{Label: cs.Label})
+	}
+	for _, w := range ps.Windows {
+		for _, b := range w.Blocks {
+			if bs, _, _ := m.Block(b.ID); bs != nil && bs.ID == sid {
+				continue
+			}
+			if _, _, cur := m.Block(b.ID); cur == nil {
+				if ce, ok := exited(b.ID); ok {
+					pre.block(sid, b.ID, ce)
+				}
+			}
+			if inCur(w.ID()) {
+				pre.session(sid, BlockClosed{BlockID: b.ID})
+			} else {
+				post.session(sid, BlockClosed{BlockID: b.ID})
+			}
+		}
+	}
+	for _, w := range ps.Windows {
+		if !inCur(w.ID()) {
+			pre.session(sid, WindowClosed{WindowID: w.ID()})
+		}
+	}
+	if a := cs.ActiveWindow; a != "" && inCur(a) && t.active[sid] != a {
+		t.active[sid] = a
+		pre.session(sid, ActiveWindowChanged{WindowID: a})
+	}
+	*es = append(*es, pre...)
+	es.session(sid, SessionViewChanged{Revision: t.revs[sid]})
+	*es = append(*es, post...)
+}
+
+// processLocked adds a process_changed with the next generation when fg is
+// not the process last reported for the block.
+func (t *Tracker) processLocked(es *Events, sid, block string, fg *Child) {
+	last, seen := t.procs[block]
+	next := procOf(last.gen+1, fg)
+	if seen && last.pid == next.pid && last.name == next.name && last.argv0 == next.argv0 {
+		return
+	}
+	t.procs[block] = next
+	es.block(sid, block, ProcessChanged{Generation: next.gen, Foreground: fg})
+}
+
+// ProcessChanged returns the process_changed for a foreground process found
+// outside a refresh, or nothing when it is the one last reported.
+func (t *Tracker) ProcessChanged(sid, block string, fg *Child) Events {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var es Events
+	t.processLocked(&es, sid, block, fg)
+	return es
+}
+
+// Bump gives session sid of m, the backend's state now, a new revision after
+// a change the native side does not show, and returns it with its
+// session_view_changed. A session m does not have keeps no revision: Bump
+// returns 0.
+func (t *Tracker) Bump(m *Model, sid string) (int64, Events) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	s := m.Session(sid)
+	if s == nil {
+		return 0, nil
+	}
+	rev := t.nextRevLocked(sid)
+	t.sigs[sid] = t.sigLocked(s)
+	var es Events
+	es.session(sid, SessionViewChanged{Revision: rev})
+	return rev, es
+}
+
+// View is session.view for session sid of m, or false when m has no such
+// session.
+func (t *Tracker) View(m *Model, sid string) (View, bool) {
+	s := m.Session(sid)
+	if s == nil {
+		return View{}, false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.viewLocked(s), true
+}
+
+func (t *Tracker) viewLocked(s *ModelSession) View {
+	wins := make([]WindowInfo, 0, len(s.Windows))
+	for _, w := range s.Windows {
+		wins = append(wins, withOwners(w.View, t.owner))
+	}
+	v := View{Revision: t.revs[s.ID], SessionID: Ptr(s.ID), Label: Ptr(s.Label), Windows: wins}
+	if s.ActiveWindow != "" {
+		v.ActiveWindowID = Ptr(s.ActiveWindow)
+	}
+	return v
+}
+
+// withOwners is a copy of w whose blocks name their owners.
+func withOwners(w WindowInfo, owner func(string) string) WindowInfo {
+	layers := make([]LayerInfo, len(w.Layers))
+	for i, l := range w.Layers {
+		blocks := make([]BlockInfo, len(l.Blocks))
+		for j, b := range l.Blocks {
+			b.Owner = Optional(owner(Val(b.BlockID)))
+			blocks[j] = b
+		}
+		l.Blocks = blocks
+		layers[i] = l
+	}
+	w.Layers = layers
+	return w
+}
+
+// NoteActive records that the backend announced window wid as session sid's
+// active window itself, so that no refresh announces it again.
+func (t *Tracker) NoteActive(sid, wid string) {
+	t.mu.Lock()
+	t.active[sid] = wid
+	t.mu.Unlock()
+}
+
+// Rev is session sid's revision, or 0 for a session Rex was never told of.
+func (t *Tracker) Rev(sid string) int64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.revs[sid]
+}
+
+// Alive reports whether the last model has session sid.
+func (t *Tracker) Alive(sid string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	_, ok := t.sigs[sid]
+	return ok
+}
+
+// NextRev is the latest revision given to any session, at least 1.
+func (t *Tracker) NextRev() int64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return max(t.nextRev, 1)
+}
+
+// Sessions is how many sessions the last model has.
+func (t *Tracker) Sessions() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return len(t.sigs)
+}

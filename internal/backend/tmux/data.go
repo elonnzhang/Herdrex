@@ -150,6 +150,11 @@ func (b *Backend) closeStreamForErr(st *server.DataStream, err error) {
 func (b *Backend) cellSize(block string) backend.Size {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	return b.cellSizeLocked(block)
+}
+
+// cellSizeLocked is cellSize with b.mu held.
+func (b *Backend) cellSizeLocked(block string) backend.Size {
 	if d, ok := b.sizes[block]; ok && d.CellWidthPx > 0 && d.CellHeightPx > 0 {
 		return d
 	}

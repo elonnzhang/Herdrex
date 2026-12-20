@@ -125,9 +125,9 @@ func (ws *windowState) reconcile(win *ResolvedWindow) {
 	}
 }
 
-// buildWindow converts a resolved window into a backend.WindowInfo. owner
-// gives the client that owns a block, or "".
-func (ws *windowState) buildWindow(ids *backend.IDs, win *ResolvedWindow, owner func(string) string, creator, flavor, hostID *string) backend.WindowInfo {
+// buildWindow converts a resolved window into the view's window, without
+// the blocks' owners.
+func (ws *windowState) buildWindow(ids *backend.IDs, win *ResolvedWindow, creator, flavor, hostID *string) backend.WindowInfo {
 	block := func(b ResolvedBlock) backend.BlockInfo {
 		bid := ids.Rex("block", b.Addr)
 		return backend.BlockInfo{
@@ -136,7 +136,6 @@ func (ws *windowState) buildWindow(ids *backend.IDs, win *ResolvedWindow, owner 
 			CreatorName: creator,
 			Flavor:      flavor,
 			HostID:      hostID,
-			Owner:       backend.Optional(owner(bid)),
 		}
 	}
 	tiledBlocks := []backend.BlockInfo{}

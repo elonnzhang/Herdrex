@@ -202,6 +202,7 @@ Go 没有虚方法，`Common` 里调用 `c.SessionView(...)` 只会调到自己�
 ### 6.4 `internal/backend` 的其他共用组件
 
 - **`IDs` 与 `Float`（`ids.go`）**：`NewIDs(host)` 以固定 UUID 命名空间对 `"host/" + host` 做 SHA-1 生成 `HostID`（Rex.app 按 `host_id` 合并同一 host），再以 `HostID` 为命名空间对 `kind + "/" + native` 做 SHA-1 生成 `session:<uuid>`、`window:<uuid>`、`block:<uuid>`，并维护内存反向表 `Native(rexID)`。`Float`（`LayerID`、`PaneID`、`Bounds`、`Minimized`）是各后端共用的浮动层记录。
+- **Rex 模型与 `Tracker`（`model.go`、`track.go`）**：后端把原生状态转换成 `Model`，即 Rex 形状的快照：会话、窗口（视图里的窗口、图层、布局、焦点、缩放，不含 owner）和每个 block 的标题、目录、尺寸、前台进程、程序状态。`Tracker` 保存上次告诉 Rex 的状态，从新模型算出签名、revision 和会话、block 事件，并提供 `session.view`（叠加 owner）和 `Bump`。设计见 [rex-model.md](rex-model.md)。目前 tmux 用它，hc 和 herdr 仍用各自的代码。
 - **`Files`（`files.go`）**：抽象终端所在机器的文件系统（`Store`、`OpenDownload`、`ListDir`、`HomeDir`），默认实现为本机 `LocalFiles`；经 `--remote` SSH 时由 `cmd/herdrex/sshupload.go` 提供远端实现，`hc` 后端另按本机/远端机器分流。
 - **文本与转义工具**：`OSC52Parser`（`osc52.go`）从终端字节流提取 OSC 52 剪贴板写入；`TrimTrailingSpaces`、`StripANSI`、`ANSIToHTML`（`text.go`）用于 `terminal.format` 和历史输出；`TerminalCreator(hostID)` 解析内嵌的 `terminal_creator.json`。
 

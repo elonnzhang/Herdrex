@@ -3,7 +3,6 @@ package tmux
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"log"
 	"os"
@@ -57,30 +56,25 @@ type Backend struct {
 	stale      atomic.Int64
 	watching   atomic.Bool
 
-	mu            sync.Mutex
-	closed        bool
-	world         *World
-	sigs          map[string]string // tmux session id -> view signature
-	revs          map[string]int64  // tmux session id -> Rex view revision
-	wins          map[string]*windowState
-	active        map[string]string // tmux session id -> active window key
-	emittedActive map[string]string
-	creatingSess  map[string]int // in-flight session.create reservations
-	wantSessOrd   []string       // user-requested session order (session.move)
-	emitted       []string       // last emitted session order
-	themes        map[string]map[string]any
-	procs         map[string]procState
-	statuses      map[string]statusState
-	foregrounds   map[string]tmuxctl.Foreground // pane id -> its foreground process, as ps last read it
-	psFailed      bool                          // the last ps failed, and said so in the log
-	sizes         map[string]backend.Size       // block id -> size Common last applied
-	pending       map[string]*pendingResize     // tmux window id -> a size it is about to get
-	rexWant       map[string][2]int             // tmux window id -> the size Rex wants for it
-	rexUsed       map[string]time.Time          // tmux window id -> when Rex last used it
-	natives       map[string]nativeUse          // tmux window id -> how native clients use it, while one is on it
-	nativeSess    map[string]bool               // tmux session id -> a native client is attached to it
-	holds         map[string]sizeHold           // tmux window id -> Rex holds it at its size over native clients
-	nextRev       int64
+	mu           sync.Mutex
+	closed       bool
+	world        *World
+	track        *backend.Tracker
+	wins         map[string]*windowState
+	active       map[string]string // tmux session id -> active window key
+	creatingSess map[string]int    // in-flight session.create reservations
+	wantSessOrd  []string          // user-requested session order (session.move)
+	themes       map[string]map[string]any
+	statuses     map[string]statusState
+	foregrounds  map[string]tmuxctl.Foreground // pane id -> its foreground process, as ps last read it
+	psFailed     bool                          // the last ps failed, and said so in the log
+	sizes        map[string]backend.Size       // block id -> size Common last applied
+	pending      map[string]*pendingResize     // tmux window id -> a size it is about to get
+	rexWant      map[string][2]int             // tmux window id -> the size Rex wants for it
+	rexUsed      map[string]time.Time          // tmux window id -> when Rex last used it
+	natives      map[string]nativeUse          // tmux window id -> how native clients use it, while one is on it
+	nativeSess   map[string]bool               // tmux session id -> a native client is attached to it
+	holds        map[string]sizeHold           // tmux window id -> Rex holds it at its size over native clients
 
 	resizeMu sync.Mutex // one window resize for Rex at a time; taken before arbMu
 	arbMu    sync.Mutex // one arbitrate at a time; taken before mu
@@ -104,36 +98,32 @@ func New(d tmuxctl.Driver, serverID string) *Backend {
 	home, _ := os.UserHomeDir()
 	ids := backend.NewIDs("tmux/" + cmp.Or(serverID, "default"))
 	b := &Backend{
-		D:             d,
-		IDs:           ids,
-		Notify:        true,
-		home:          home,
-		git:           backend.NewGitCache(),
-		creator:       backend.TerminalCreator(ids.HostID),
-		kick:          make(chan struct{}, 1),
-		epoch:         time.Now(),
-		sigs:          map[string]string{},
-		revs:          map[string]int64{},
-		wins:          map[string]*windowState{},
-		active:        map[string]string{},
-		emittedActive: map[string]string{},
-		creatingSess:  map[string]int{},
-		themes:        map[string]map[string]any{},
-		procs:         map[string]procState{},
-		statuses:      map[string]statusState{},
-		foregrounds:   map[string]tmuxctl.Foreground{},
-		sizes:         map[string]backend.Size{},
-		pending:       map[string]*pendingResize{},
-		rexWant:       map[string][2]int{},
-		rexUsed:       map[string]time.Time{},
-		natives:       map[string]nativeUse{},
-		nativeSess:    map[string]bool{},
-		holds:         map[string]sizeHold{},
-		hubs:          map[string]*sessionHub{},
-		hubTurns:      map[string]chan struct{}{},
-		monitors:      map[string]*paneMonitor{},
-		nextRev:       max(time.Now().UnixMilli(), 1),
+		D:            d,
+		IDs:          ids,
+		Notify:       true,
+		home:         home,
+		git:          backend.NewGitCache(),
+		creator:      backend.TerminalCreator(ids.HostID),
+		kick:         make(chan struct{}, 1),
+		epoch:        time.Now(),
+		wins:         map[string]*windowState{},
+		active:       map[string]string{},
+		creatingSess: map[string]int{},
+		themes:       map[string]map[string]any{},
+		statuses:     map[string]statusState{},
+		foregrounds:  map[string]tmuxctl.Foreground{},
+		sizes:        map[string]backend.Size{},
+		pending:      map[string]*pendingResize{},
+		rexWant:      map[string][2]int{},
+		rexUsed:      map[string]time.Time{},
+		natives:      map[string]nativeUse{},
+		nativeSess:   map[string]bool{},
+		holds:        map[string]sizeHold{},
+		hubs:         map[string]*sessionHub{},
+		hubTurns:     map[string]chan struct{}{},
+		monitors:     map[string]*paneMonitor{},
 	}
+	b.track = backend.NewTracker(b.Owner)
 	b.Version, b.HostID = Version, ids.HostID
 	return b
 }
@@ -200,15 +190,6 @@ func (b *Backend) blockEvent(sid, block string, p backend.BlockEventPayload) {
 	b.sessionEvent(sid, backend.BlockEventOf(block, p))
 }
 
-func (b *Backend) nextRevLocked(sk string) int64 {
-	b.nextRev++
-	if cur := b.revs[sk]; cur >= b.nextRev {
-		b.nextRev = cur + 1
-	}
-	b.revs[sk] = b.nextRev
-	return b.nextRev
-}
-
 func (b *Backend) sessionIDForAddr(addr string) string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -222,7 +203,7 @@ func (b *Backend) sessionIDForAddr(addr string) string {
 	return b.IDs.Rex("session", sk)
 }
 
-// Refresh reads the tmux server, resolves the topology, and emits the Rex
+// Refresh reads the tmux server, converts it to the Rex model, and sends the
 // events that its changes make.
 func (b *Backend) Refresh(ctx context.Context) error { return b.refreshAfter(ctx, -1) }
 
@@ -265,39 +246,12 @@ func (b *Backend) refreshAfter(ctx context.Context, t time.Duration) error {
 	prev := b.world
 	b.reconcileLocked(world)
 	b.applyOrderingLocked(world)
-	sigs := b.computeSignaturesLocked(world)
-	oldSigs := b.sigs
 	b.world = world
-	b.sigs = sigs
-
-	var created, changed, destroyed []string
-	for sk, sig := range sigs {
-		if _, ok := oldSigs[sk]; !ok {
-			b.nextRevLocked(sk)
-			created = append(created, sk)
-		} else if oldSigs[sk] != sig {
-			b.nextRevLocked(sk)
-			changed = append(changed, sk)
-		}
-	}
-	for sk := range oldSigs {
-		if _, ok := sigs[sk]; !ok {
-			destroyed = append(destroyed, sk)
-		}
-	}
-	first := prev == nil
-	if first {
-		b.emitted = sessionKeys(world)
-		b.seedInitialBlockStateLocked(world)
-	}
+	// tmux keeps no exit status for a pane it has closed.
+	events := b.track.Apply(b.modelLocked(), func(string) (backend.ChildExited, bool) { return backend.ChildExited{}, true })
 	b.mu.Unlock()
-
-	b.registerIDs(world)
-	if first {
-		return nil
-	}
-	b.emitDiffs(ctx, prev, world, created, changed, destroyed)
-	b.forgetClosed(prev, world, destroyed)
+	events.Send(b.Srv)
+	b.forgetClosed(prev, world)
 	return nil
 }
 
@@ -385,17 +339,6 @@ func (b *Backend) applyOrderingLocked(w *World) {
 	})
 }
 
-func (b *Backend) computeSignaturesLocked(w *World) map[string]string {
-	out := make(map[string]string, len(w.Sessions))
-	for _, s := range w.Sessions {
-		v := b.buildViewLocked(w, s)
-		v.Revision = 0
-		raw, _ := json.Marshal(v)
-		out[s.Key] = string(raw)
-	}
-	return out
-}
-
 func (b *Backend) stateLocked(key string) *windowState {
 	ws := b.wins[key]
 	if ws == nil {
@@ -403,40 +346,6 @@ func (b *Backend) stateLocked(key string) *windowState {
 		b.wins[key] = ws
 	}
 	return ws
-}
-
-func (b *Backend) buildViewLocked(w *World, s *ResolvedSession) backend.View {
-	wins := make([]backend.WindowInfo, 0, len(s.Windows))
-	creator, flavor, host := backend.Ptr(rex.TerminalCreator), backend.Ptr(rex.ShellFlavor), backend.Ptr(b.IDs.HostID)
-	for _, win := range s.Windows {
-		wins = append(wins, b.stateLocked(win.Key).buildWindow(b.IDs, win, b.Owner, creator, flavor, host))
-	}
-	var activeID *string
-	if ak := b.active[s.Key]; ak != "" && w.ByWin[ak] != nil && w.ByWin[ak].SessionKey == s.Key {
-		activeID = backend.Ptr(b.IDs.Rex("window", ak))
-	} else if len(wins) > 0 {
-		activeID = wins[0].WindowID
-	}
-	return backend.View{
-		Revision:       b.revs[s.Key],
-		SessionID:      backend.Ptr(b.IDs.Rex("session", s.Key)),
-		Label:          backend.Ptr(s.Label),
-		ActiveWindowID: activeID,
-		Windows:        wins,
-	}
-}
-
-func (b *Backend) registerIDs(w *World) {
-	for _, s := range w.Sessions {
-		b.IDs.Rex("session", s.Key)
-		for _, win := range s.Windows {
-			b.IDs.Rex("window", win.Key)
-			b.IDs.Rex("layer", win.Key)
-			for _, blk := range win.Blocks {
-				b.IDs.Rex("block", blk.Addr)
-			}
-		}
-	}
 }
 
 // bump gives the session a new revision after a change that tmux does not
@@ -447,53 +356,31 @@ func (b *Backend) bump(sk string) int64 {
 		b.mu.Unlock()
 		return 0 // a session that is gone keeps no revision
 	}
-	rev := b.nextRevLocked(sk)
-	v := b.buildViewLocked(b.world, b.world.BySess[sk])
-	v.Revision = 0
-	raw, _ := json.Marshal(v)
-	b.sigs[sk] = string(raw)
+	rev, events := b.track.Bump(b.modelLocked(), b.IDs.Rex("session", sk))
 	b.mu.Unlock()
-	b.viewChanged(sk)
+	events.Send(b.Srv)
 	return rev
-}
-
-func (b *Backend) viewChanged(sk string) {
-	sid := b.IDs.Rex("session", sk)
-	b.mu.Lock()
-	rev := b.revs[sk]
-	b.mu.Unlock()
-	b.sessionEvent(sid, backend.SessionViewChanged{Revision: rev})
 }
 
 // settle refreshes after a change this backend made and returns the revision
 // of the session, bumped when the refresh saw no change in it.
 func (b *Backend) settle(ctx context.Context, sk string) int64 {
 	done := b.since()
-	b.mu.Lock()
-	before := b.revs[sk]
-	floor := max(b.nextRev, 1)
-	b.mu.Unlock()
+	sid := b.IDs.Rex("session", sk)
+	before, floor := b.track.Rev(sid), b.track.NextRev()
 	if err := b.refreshAfter(ctx, done); err != nil {
 		log.Printf("tmux refresh: %v", err)
 	}
-	b.mu.Lock()
-	r := b.revs[sk]
-	_, ok := b.sigs[sk]
-	b.mu.Unlock()
-	if !ok {
+	if !b.track.Alive(sid) {
 		return max(before, floor)
 	}
-	if r == before {
-		return b.bump(sk)
+	if r := b.track.Rev(sid); r != before {
+		return r
 	}
-	return r
+	return b.bump(sk)
 }
 
-func (b *Backend) rev(sk string) int64 {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.revs[sk]
-}
+func (b *Backend) rev(sk string) int64 { return b.track.Rev(b.IDs.Rex("session", sk)) }
 
 func (b *Backend) snapshot() *World {
 	b.mu.Lock()
@@ -971,19 +858,13 @@ func (b *Backend) OwnersChanged(sessionID string) {
 	}
 }
 
-func (b *Backend) sizeChanged(sid, block string, s backend.Size, by string) {
-	b.blockEvent(sid, block, backend.SizeChangedOf(s, by != ""))
-}
-
 // Phase 1 calls.
 
 func (b *Backend) ServerStatus(ctx context.Context, _ *server.Client) (*backend.ServerStatusResult, error) {
 	if _, err := b.current(ctx); err != nil {
 		return nil, tmuxError(err)
 	}
-	b.mu.Lock()
-	n := len(b.sigs)
-	b.mu.Unlock()
+	n := b.track.Sessions()
 	rev, minRev := int64(rex.APIRevision), int64(rex.APIMinRevision)
 	return &backend.ServerStatusResult{
 		PID:            int64(os.Getpid()),
@@ -1020,14 +901,16 @@ func (b *Backend) SessionList(ctx context.Context, _ *server.Client) (*backend.S
 }
 
 func (b *Backend) view(ctx context.Context, sid string) (*backend.View, error) {
-	sk, w, s, err := b.session(ctx, sid)
-	if err != nil {
+	if _, _, _, err := b.session(ctx, sid); err != nil {
 		return nil, err
 	}
 	b.mu.Lock()
-	defer b.mu.Unlock()
-	v := b.buildViewLocked(w, s)
-	_ = sk
+	m := b.modelLocked()
+	b.mu.Unlock()
+	v, ok := b.track.View(m, sid)
+	if !ok {
+		return nil, rex.NewError(rex.CodeSessionNotFound, "unknown session "+sid, 404)
+	}
 	return &v, nil
 }
 

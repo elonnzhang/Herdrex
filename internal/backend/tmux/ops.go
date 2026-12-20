@@ -109,7 +109,7 @@ func (b *Backend) activate(sk string, win *ResolvedWindow) {
 	changed := b.active[sk] != win.Key
 	b.active[sk] = win.Key
 	if changed {
-		b.emittedActive[sk] = win.Key
+		b.track.NoteActive(b.IDs.Rex("session", sk), b.IDs.Rex("window", win.Key))
 	}
 	b.mu.Unlock()
 	if changed {
@@ -538,7 +538,7 @@ func (b *Backend) SessionNewWindow(ctx context.Context, c *server.Client, p *bac
 	if focus {
 		b.mu.Lock()
 		b.active[sk] = res.WindowID
-		b.emittedActive[sk] = res.WindowID
+		b.track.NoteActive(b.IDs.Rex("session", sk), b.IDs.Rex("window", res.WindowID))
 		b.mu.Unlock()
 	}
 	b.settle(ctx, sk)
@@ -710,9 +710,8 @@ func (b *Backend) SessionTransferWindow(ctx context.Context, _ *server.Client, p
 		beforeID = bw.TmuxID
 	}
 	focus := p.Focus != nil && *p.Focus
-	b.mu.Lock()
-	fromBefore, toBefore := b.revs[fromSK], b.revs[toSK]
-	b.mu.Unlock()
+	fromSID, toSID := b.IDs.Rex("session", fromSK), b.IDs.Rex("session", toSK)
+	fromBefore, toBefore := b.track.Rev(fromSID), b.track.Rev(toSID)
 	// No refresh reads the server while the window's floats and its tiles
 	// are in two sessions.
 	moved := func() error {
@@ -737,10 +736,8 @@ func (b *Backend) SessionTransferWindow(ctx context.Context, _ *server.Client, p
 		b.mu.Unlock()
 	}
 	_ = b.Refresh(ctx)
-	b.mu.Lock()
-	fromRev, fromAlive := b.revs[fromSK], b.sigs[fromSK] != ""
-	toRev, toAlive := b.revs[toSK], b.sigs[toSK] != ""
-	b.mu.Unlock()
+	fromRev, fromAlive := b.track.Rev(fromSID), b.track.Alive(fromSID)
+	toRev, toAlive := b.track.Rev(toSID), b.track.Alive(toSID)
 	if fromAlive && fromRev == fromBefore {
 		fromRev = b.bump(fromSK)
 	}
@@ -1667,10 +1664,7 @@ func (b *Backend) SessionFocusPreviousPane(ctx context.Context, _ *server.Client
 // command line.
 func (b *Backend) ServerStop(_ context.Context, _ *server.Client, p *backend.ServerStopParams) error {
 	if p.IfIdle != nil && *p.IfIdle {
-		b.mu.Lock()
-		sessions := len(b.sigs)
-		b.mu.Unlock()
-		if sessions > 0 || len(b.Srv.Clients()) > 1 {
+		if b.track.Sessions() > 0 || len(b.Srv.Clients()) > 1 {
 			return rex.NewError(rex.CodeConflict, "server is in use", 409)
 		}
 	}
