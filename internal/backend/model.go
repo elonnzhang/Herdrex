@@ -20,6 +20,9 @@ type ModelSession struct {
 	// session has none.
 	ActiveWindow string
 	Windows      []ModelWindow
+	// Hidden is native state that the view leaves out but whose change still
+	// gives the session a new view revision, or "".
+	Hidden string
 }
 
 // ModelWindow is one Rex window: the view's window, without block owners,

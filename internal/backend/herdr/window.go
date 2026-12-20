@@ -1,6 +1,10 @@
 package herdr
 
 import (
+	"context"
+	"errors"
+	"log"
+	"reflect"
 	"strings"
 
 	"github.com/elonnzhang/herdrex/internal/backend"
@@ -24,13 +28,13 @@ func paneLabel(p jsonapi.Pane) string {
 	return p.ID
 }
 
-func paneBlock(ids *backend.IDs, p jsonapi.Pane) rex.Block {
-	return rex.Block{
-		BlockID:     ids.Rex("block", p.ID),
-		Label:       paneLabel(p),
-		CreatorName: rex.TerminalCreator,
-		Flavor:      rex.ShellFlavor,
-		HostID:      ids.HostID,
+func paneBlock(ids *backend.IDs, p jsonapi.Pane) backend.BlockInfo {
+	return backend.BlockInfo{
+		BlockID:     backend.Ptr(ids.Rex("block", p.ID)),
+		Label:       backend.Ptr(paneLabel(p)),
+		CreatorName: backend.Ptr(rex.TerminalCreator),
+		Flavor:      backend.Ptr(rex.ShellFlavor),
+		HostID:      backend.Ptr(ids.HostID),
 	}
 }
 
@@ -45,12 +49,12 @@ func hidden(n *jsonapi.LayoutNode, floating map[string]bool) bool {
 // layoutNode converts a Herdr layout subtree. A split with a floating side
 // gives its whole rect to the other side. Split IDs come from the Herdr path,
 // so they stay the same while panes float.
-func layoutNode(ids *backend.IDs, n *jsonapi.LayoutNode, r [4]float64, path string, floating map[string]bool) *rex.Node {
+func layoutNode(ids *backend.IDs, n *jsonapi.LayoutNode, r [4]float64, path string, floating map[string]bool) *backend.Layout {
 	if hidden(n, floating) {
 		return nil
 	}
 	if n.Type == "pane" {
-		return &rex.Node{Rect: r, BlockID: ids.Rex("block", n.PaneID)}
+		return &backend.Layout{Rect: r[:], BlockID: backend.Ptr(ids.Rex("block", n.PaneID))}
 	}
 	if hidden(n.First, floating) {
 		return layoutNode(ids, n.Second, r, path+"1", floating)
@@ -65,8 +69,8 @@ func layoutNode(ids *backend.IDs, n *jsonapi.LayoutNode, r [4]float64, path stri
 		dir = "horizontal"
 		r1, r2 = [4]float64{x, y, w * n.Ratio, h}, [4]float64{x + w*n.Ratio, y, w * (1 - n.Ratio), h}
 	}
-	return &rex.Node{Rect: r, Split: &rex.Split{
-		SplitID:   ids.Rex("split", path),
+	return &backend.Layout{Rect: r[:], Split: &backend.Split{
+		SplitID:   backend.Ptr(ids.Rex("split", path)),
 		Direction: dir,
 		Ratio:     n.Ratio,
 		Before:    layoutNode(ids, n.First, r1, path+"0", floating),
@@ -94,14 +98,14 @@ func splitID(ids *backend.IDs, tab string, path []bool) string {
 
 // tabWindow builds a Rex window from a Herdr tab. floats are the tab's
 // floating layers, back to front.
-func tabWindow(ids *backend.IDs, t jsonapi.Tab, panes []jsonapi.Pane, l *jsonapi.LayoutNode, floats []backend.Float) rex.Window {
-	w := rex.Window{WindowID: ids.Rex("window", t.ID), Label: t.Label}
+func tabWindow(ids *backend.IDs, t jsonapi.Tab, panes []jsonapi.Pane, l *jsonapi.LayoutNode, floats []backend.Float) backend.WindowInfo {
+	w := backend.WindowInfo{WindowID: backend.Ptr(ids.Rex("window", t.ID)), Label: backend.Ptr(t.Label)}
 	floating := map[string]bool{}
 	for _, f := range floats {
 		floating[f.PaneID] = true
 	}
-	blocks := []rex.Block{}
-	byPane := map[string]rex.Block{}
+	blocks := []backend.BlockInfo{}
+	byPane := map[string]backend.BlockInfo{}
 	for _, p := range panes {
 		if p.TabID != t.ID {
 			continue
@@ -111,10 +115,10 @@ func tabWindow(ids *backend.IDs, t jsonapi.Tab, panes []jsonapi.Pane, l *jsonapi
 			blocks = append(blocks, paneBlock(ids, p))
 		}
 	}
-	w.Layers = []rex.Layer{{
-		LayerID: ids.Rex("layer", t.ID),
+	w.Layers = []backend.LayerInfo{{
+		LayerID: backend.Ptr(ids.Rex("layer", t.ID)),
 		Kind:    "tiled",
-		Bounds:  [4]float64{0, 0, 1, 1},
+		Bounds:  []float64{0, 0, 1, 1},
 		Layout:  layoutNode(ids, l, [4]float64{0, 0, 1, 1}, t.ID+"/", floating),
 		Blocks:  blocks,
 	}}
@@ -123,13 +127,13 @@ func tabWindow(ids *backend.IDs, t jsonapi.Tab, panes []jsonapi.Pane, l *jsonapi
 		if !ok {
 			continue
 		}
-		w.Layers = append(w.Layers, rex.Layer{
-			LayerID: f.LayerID,
+		w.Layers = append(w.Layers, backend.LayerInfo{
+			LayerID: backend.Ptr(f.LayerID),
 			Kind:    "floating",
-			Bounds:  f.Bounds,
-			Layout:  &rex.Node{Rect: f.Bounds, BlockID: blk.BlockID},
-			Blocks:  []rex.Block{blk},
-			State:   map[bool]string{true: "minimized"}[f.Minimized],
+			Bounds:  f.Bounds[:],
+			Layout:  &backend.Layout{Rect: f.Bounds[:], BlockID: blk.BlockID},
+			Blocks:  []backend.BlockInfo{blk},
+			State:   backend.Optional(map[bool]string{true: "minimized"}[f.Minimized]),
 		})
 	}
 	if l.Focused != "" {
@@ -143,4 +147,119 @@ func tabWindow(ids *backend.IDs, t jsonapi.Tab, panes []jsonapi.Pane, l *jsonapi
 		}
 	}
 	return w
+}
+
+// modelLocked converts snapshot s, with the split tree of each tab that
+// trees holds and the floats and zooms herdrex keeps, to the Rex model. A
+// tab trees lacks is left out. A window's blocks are its tiled panes in the
+// snapshot's order, then its floating ones back to front; its focus is the
+// pane the snapshot names focused, or none. b.mu must be held.
+func (b *Backend) modelLocked(s *jsonapi.Snapshot, trees map[string]*jsonapi.LayoutNode) *backend.Model {
+	focused := map[string]string{}
+	for _, l := range s.Layouts {
+		focused[l.TabID] = l.FocusedPaneID
+	}
+	hidden := signatures(s)
+	sessions := make([]backend.ModelSession, 0, len(s.Workspaces))
+	for _, ws := range s.Workspaces {
+		ms := backend.ModelSession{ID: b.IDs.Rex("session", ws.ID), Label: ws.Label, Hidden: hidden[ws.ID]}
+		for _, t := range s.Tabs {
+			if t.WorkspaceID != ws.ID || trees[t.ID] == nil {
+				continue
+			}
+			panes, l := agree(t.ID, s.Panes, trees[t.ID])
+			if l == nil {
+				continue
+			}
+			floats := b.floats[t.ID]
+			mw := backend.ModelWindow{View: tabWindow(b.IDs, t, panes, l, floats)}
+			b.applyWindowZoomLocked(&mw.View, t.ID, panes, l, floats)
+			floating := map[string]bool{}
+			for _, f := range floats {
+				floating[f.PaneID] = true
+			}
+			inTab := map[string]jsonapi.Pane{}
+			for _, p := range s.Panes {
+				if p.TabID != t.ID {
+					continue
+				}
+				inTab[p.ID] = p
+				if !floating[p.ID] {
+					mw.Blocks = append(mw.Blocks, b.modelBlockLocked(p))
+				}
+			}
+			for _, f := range floats {
+				if p, ok := inTab[f.PaneID]; ok {
+					mw.Blocks = append(mw.Blocks, b.modelBlockLocked(p))
+				}
+			}
+			if p, ok := inTab[focused[t.ID]]; ok {
+				mw.Focus = b.IDs.Rex("block", p.ID)
+			}
+			if t.ID == ws.ActiveTabID {
+				ms.ActiveWindow = mw.ID()
+			}
+			ms.Windows = append(ms.Windows, mw)
+		}
+		sessions = append(sessions, ms)
+	}
+	return backend.NewModel(sessions)
+}
+
+// modelBlockLocked is a pane's terminal state as Rex reports it. Its
+// foreground is the one herdrex last read, since the snapshot has none.
+// b.mu must be held.
+func (b *Backend) modelBlockLocked(p jsonapi.Pane) backend.ModelBlock {
+	block := b.IDs.Rex("block", p.ID)
+	mb := backend.ModelBlock{ID: block, Label: paneLabel(p), Title: p.TerminalTitle, Foreground: b.fgs[block]}
+	if d := pwdOf(p); d != "" {
+		mb.Pwd = b.pwdURL(d)
+	}
+	return mb
+}
+
+// tree is a tab's split tree and the snapshot layout it was read for.
+type tree struct {
+	snap jsonapi.TabLayout
+	root *jsonapi.LayoutNode
+}
+
+// trees returns the split tree of each tab of s, asking Herdr with
+// layout.export for the tabs whose layout in the snapshot changed since it
+// last asked. A tab Herdr has closed since s is left out. When Herdr cannot
+// say, a tab keeps the tree it last had, or is left out without one.
+func (b *Backend) trees(ctx context.Context, s *jsonapi.Snapshot) map[string]*jsonapi.LayoutNode {
+	layouts := map[string]jsonapi.TabLayout{}
+	for _, l := range s.Layouts {
+		layouts[l.TabID] = l
+	}
+	b.mu.Lock()
+	out := make(map[string]*jsonapi.LayoutNode, len(s.Tabs))
+	var stale []string
+	for _, t := range s.Tabs {
+		if c, ok := b.layoutCache[t.ID]; ok && reflect.DeepEqual(c.snap, layouts[t.ID]) {
+			out[t.ID] = c.root
+		} else {
+			stale = append(stale, t.ID)
+		}
+	}
+	b.mu.Unlock()
+	for _, tab := range stale {
+		root, err := b.H.Layout(ctx, tab)
+		if he := (*jsonapi.Error)(nil); errors.As(err, &he) && he.Code == "layout_not_found" {
+			continue
+		}
+		b.mu.Lock()
+		if err != nil {
+			log.Printf("layout.export %s: %v", tab, err)
+			if c, ok := b.layoutCache[tab]; ok {
+				out[tab] = c.root
+			}
+		} else {
+			out[tab] = root
+			b.layoutCache[tab] = tree{layouts[tab], root}
+		}
+		b.mu.Unlock()
+	}
+	return out
 }

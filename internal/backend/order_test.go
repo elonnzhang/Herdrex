@@ -7,7 +7,7 @@ import (
 )
 
 func TestLongestRising(t *testing.T) {
-	pos := map[string]int{"a": 0, "b": 1, "c": 2, "d": 3}
+	pos := map[string]int{"a": 0, "b": 1, "c": 2, "d": 3, "e": 4}
 	for _, tc := range []struct {
 		seq  []string
 		want []string
@@ -16,6 +16,10 @@ func TestLongestRising(t *testing.T) {
 		{[]string{"d", "a", "b", "c"}, []string{"a", "b", "c"}},
 		{[]string{"b", "a", "d", "c"}, []string{"b", "d"}},
 		{nil, nil},
+		{[]string{"c"}, []string{"c"}},
+		{[]string{"a", "d", "b", "c"}, []string{"a", "b", "c"}},
+		{[]string{"e", "a", "b", "c", "d"}, []string{"a", "b", "c", "d"}},
+		{[]string{"b", "c", "d", "e", "a"}, []string{"b", "c", "d", "e"}},
 	} {
 		got := slices.Sorted(maps.Keys(LongestRising(tc.seq, pos)))
 		if !slices.Equal(got, tc.want) {

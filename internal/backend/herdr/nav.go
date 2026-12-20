@@ -40,9 +40,7 @@ func (b *Backend) revision(ctx context.Context, ws string) int {
 	if err := b.refreshAfter(ctx, b.since()); err != nil {
 		log.Printf("refresh: %v", err)
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.revs[ws]
+	return int(b.track.Rev(b.IDs.Rex("session", ws)))
 }
 
 func leaves(n *jsonapi.LayoutNode, out []string) []string {
@@ -247,7 +245,11 @@ func hMove(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any,
 	if err != nil {
 		return nil, err
 	}
-	i, ok := insertIndex(workspaceOrder(s), ws, before)
+	order := make([]string, len(s.Workspaces))
+	for i, w := range s.Workspaces {
+		order[i] = w.ID
+	}
+	i, ok := insertIndex(order, ws, before)
 	if !ok {
 		return nil, rex.NewError("session_not_found", "unknown session "+p.Str("before_session_id"), 404)
 	}

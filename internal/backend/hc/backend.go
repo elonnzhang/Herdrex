@@ -125,7 +125,7 @@ func New(hcClient *hcctl.Client, coreID, scopeMachine string) *Backend {
 		hubs:         map[string]*termHub{},
 		hubTurns:     map[string]chan struct{}{},
 	}
-	b.track = backend.NewTracker(b.Owner)
+	b.track = backend.NewTracker(b.Owner, backend.TrackerOptions{})
 	b.Version, b.HostID = Version, ids.HostID
 	return b
 }
@@ -436,9 +436,9 @@ func (b *Backend) refreshAfter(ctx context.Context, t time.Duration) error {
 	b.applyOrderingLocked(world)
 	b.reconcileLayoutsLocked(world, asked)
 	b.world = world
-	events := b.track.Apply(b.modelLocked(), func(block string) (backend.ChildExited, bool) {
+	events := b.track.Apply(b.modelLocked(), func(block string) (*backend.ChildExited, bool) {
 		ce, ok := exits[block]
-		return ce, ok
+		return &ce, ok
 	})
 	b.mu.Unlock()
 	if prev == nil {

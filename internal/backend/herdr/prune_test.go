@@ -3,6 +3,7 @@ package herdr
 import (
 	"testing"
 
+	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/pkg/herdr/term"
 )
 
@@ -21,15 +22,16 @@ func TestClosedPaneStateGoes(t *testing.T) {
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		return map[string]int{
-			"procs": len(b.procs), "themes": len(b.themes), "sizes": len(b.sizes),
+			"fgs": len(b.fgs), "themes": len(b.themes), "sizes": len(b.sizes),
 			"statuses": len(b.statuses), "exited": len(b.exited),
-			"wheel": len(b.wheel), "drags": len(b.drags), "scrolled": len(b.scrolled), "revs": len(b.revs),
+			"wheel": len(b.wheel), "drags": len(b.drags), "scrolled": len(b.scrolled), "sessions": b.track.Sessions(),
+			"layouts": len(b.layoutCache),
 		}
 	}
 	b.mu.Lock()
 	for _, pane := range []string{"w1:p1", "w1:p2", "w2:p1"} {
 		block := b.IDs.Rex("block", pane)
-		b.procs[block] = proc{gen: 1}
+		b.fgs[block] = &backend.Child{PID: 1}
 		b.themes[block] = map[string]any{}
 		b.sizes[block] = term.Size{Cols: 80, Rows: 24}
 		b.statuses[pane] = status{state: "idle"}

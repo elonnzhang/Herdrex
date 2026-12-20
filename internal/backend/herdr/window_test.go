@@ -7,7 +7,6 @@ import (
 
 	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/pkg/herdr/jsonapi"
-	"github.com/elonnzhang/herdrex/pkg/rex"
 )
 
 // p1 | (p2 / p3), with p2 floating: the tiled layer keeps the root split
@@ -32,18 +31,18 @@ func TestWindowFloat(t *testing.T) {
 		t.Fatalf("layers = %d, want 2", len(w.Layers))
 	}
 	tiled, fl := w.Layers[0], w.Layers[1]
-	if tiled.Layout.Split == nil || tiled.Layout.Split.SplitID != plain.Layers[0].Layout.Split.SplitID {
+	if tiled.Layout.Split == nil || *tiled.Layout.Split.SplitID != *plain.Layers[0].Layout.Split.SplitID {
 		t.Fatalf("root split changed: %+v", tiled.Layout)
 	}
 	right := tiled.Layout.Split.After
-	if right.BlockID != ids.Rex("block", "p3") || right.Rect != [4]float64{0.5, 0, 0.5, 1} {
+	if backend.Val(right.BlockID) != ids.Rex("block", "p3") || !slices.Equal(right.Rect, []float64{0.5, 0, 0.5, 1}) {
 		t.Errorf("right side = %+v, want p3 filling the right half", right)
 	}
 	if len(tiled.Blocks) != 2 {
 		t.Errorf("tiled blocks = %d, want 2", len(tiled.Blocks))
 	}
-	if fl.Kind != "floating" || fl.LayerID != "layer:f" || fl.Layout.BlockID != ids.Rex("block", "p2") ||
-		fl.Layout.Rect != fl.Bounds || len(fl.Blocks) != 1 {
+	if fl.Kind != "floating" || backend.Val(fl.LayerID) != "layer:f" || backend.Val(fl.Layout.BlockID) != ids.Rex("block", "p2") ||
+		!slices.Equal(fl.Layout.Rect, fl.Bounds) || len(fl.Blocks) != 1 {
 		t.Errorf("floating layer = %+v", fl)
 	}
 }
@@ -60,11 +59,11 @@ func TestWindowFloatAll(t *testing.T) {
 }
 
 // splits returns the split IDs of a layout tree, by path from the root.
-func splits(n *rex.Node, path []bool, out map[string][]bool) {
+func splits(n *backend.Layout, path []bool, out map[string][]bool) {
 	if n == nil || n.Split == nil {
 		return
 	}
-	out[n.Split.SplitID] = path
+	out[*n.Split.SplitID] = path
 	splits(n.Split.Before, append(slices.Clone(path), false), out)
 	splits(n.Split.After, append(slices.Clone(path), true), out)
 }

@@ -326,16 +326,45 @@ func TestProcessArgv0WithoutArgv(t *testing.T) {
 // for the pane as its owner, as native Rex names the foreground when the
 // report came.
 func TestStatusRecordOwner(t *testing.T) {
-	b := registered("/tmp/hx-no-herdr.sock")
-	block := b.IDs.Rex("block", "w1:p1")
-	b.mu.Lock()
-	b.procs[block] = proc{gen: 2, pid: 41, name: "2.1.353", argv0: "claude"}
-	b.mu.Unlock()
-	rec := b.statusRecord(jsonapi.Pane{ID: "w1:p1", AgentStatus: "blocked", Agent: "claude"})
-	if o := rec.Owner; o == nil || o.PID != 41 || o.Name != "2.1.353" {
-		t.Fatalf("owner = %+v, want pid 41 name 2.1.353", rec.Owner)
+	f := newFakeHerdr(t)
+	f.edit(func(s *fakeState) {
+		s.addWorkspace("w1", "one")
+		s.addTab("w1", "w1:t1", "w1:p1", "w1:p2")
+		s.procs = map[string]map[string]any{"w1:p1": {
+			"shell_pid": 40, "foreground_process_group_id": 41,
+			"foreground_processes": []map[string]any{{"pid": 41, "name": "2.1.353", "argv0": "claude", "cwd": "/tmp"}},
+		}}
+	})
+	b, conn := newRexBridge(t, f)
+	sid := b.IDs.Rex("session", "w1")
+	call(t, conn, "session.attach", backend.P{"session_id": sid}, nil)
+	f.edit(func(s *fakeState) { s.snap.Panes[0].TerminalTitle = "claude" }) // the bridge reads w1:p1's process
+	if err := b.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
 	}
-	if rec := b.statusRecord(jsonapi.Pane{ID: "w2:p9", AgentStatus: "idle", Agent: "pi"}); rec.Owner != nil {
-		t.Errorf("owner of a pane with no process reported = %+v, want none", rec.Owner)
+	f.edit(func(s *fakeState) {
+		s.snap.Panes[0].AgentStatus, s.snap.Panes[0].Agent = "blocked", "claude"
+		s.snap.Panes[1].AgentStatus, s.snap.Panes[1].Agent = "idle", "pi"
+	})
+	if err := b.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	owner := func(pane string) map[string]any {
+		var r struct {
+			Records []struct {
+				Owner map[string]any `json:"owner"`
+			} `json:"records"`
+		}
+		call(t, conn, "block.method", backend.P{"session_id": sid, "block_id": b.IDs.Rex("block", pane), "method": "program_status"}, &r)
+		if len(r.Records) != 1 {
+			t.Fatalf("%s: records = %+v, want one", pane, r.Records)
+		}
+		return r.Records[0].Owner
+	}
+	if o := owner("w1:p1"); o["pid"] != float64(41) || o["name"] != "2.1.353" {
+		t.Fatalf("owner = %+v, want pid 41 name 2.1.353", o)
+	}
+	if o := owner("w1:p2"); o != nil {
+		t.Errorf("owner of a pane with no process reported = %+v, want none", o)
 	}
 }

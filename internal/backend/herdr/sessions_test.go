@@ -2,7 +2,6 @@ package herdr
 
 import (
 	"encoding/json"
-	"maps"
 	"slices"
 	"testing"
 )
@@ -56,23 +55,6 @@ func TestSessionMoves(t *testing.T) {
 		}
 		if !slices.Equal(got, tc.want) {
 			t.Errorf("%v -> %v: moves %v, want %v", tc.from, tc.to, got, tc.want)
-		}
-	}
-}
-
-// longestRun keeps a longest run of seq whose old positions rise.
-func TestLongestRun(t *testing.T) {
-	pos := map[string]int{"a": 0, "b": 1, "c": 2, "d": 3, "e": 4}
-	for _, tc := range []struct{ seq, want []string }{
-		{nil, nil},
-		{[]string{"c"}, []string{"c"}},
-		{[]string{"a", "d", "b", "c"}, []string{"a", "b", "c"}},
-		{[]string{"e", "a", "b", "c", "d"}, []string{"a", "b", "c", "d"}},
-		{[]string{"b", "c", "d", "e", "a"}, []string{"b", "c", "d", "e"}},
-	} {
-		got := slices.Sorted(maps.Keys(longestRun(tc.seq, pos)))
-		if !slices.Equal(got, tc.want) {
-			t.Errorf("longestRun(%v) = %v, want %v", tc.seq, got, tc.want)
 		}
 	}
 }

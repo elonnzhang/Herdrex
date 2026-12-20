@@ -44,10 +44,7 @@ func hDetachBlock(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P
 
 func hServerStop(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
 	if ifIdle, _ := p["if_idle"].(bool); ifIdle {
-		b.mu.Lock()
-		sessions := len(b.sigs)
-		b.mu.Unlock()
-		if sessions > 0 || len(b.Srv.Clients()) > 1 {
+		if b.track.Sessions() > 0 || len(b.Srv.Clients()) > 1 {
 			return nil, rex.NewError(rex.CodeConflict, "server is in use", 409)
 		}
 	}
@@ -148,18 +145,6 @@ func (b *Backend) checkBlockInSession(ctx context.Context, sid, blockID, pane st
 	return "", rex.NewError(rex.CodeNotFound, "block is not in the session", 404)
 }
 
-// setOwners fills blocks[].owner in a view.
-func (b *Backend) setOwners(v *rex.View) {
-	for i := range v.Windows {
-		for j := range v.Windows[i].Layers {
-			bl := v.Windows[i].Layers[j].Blocks
-			for k := range bl {
-				bl[k].Owner = b.Owner(bl[k].BlockID)
-			}
-		}
-	}
-}
-
 func hasSnapPane(s *jsonapi.Snapshot, pane string) bool {
 	for _, p := range s.Panes {
 		if p.ID == pane {
@@ -213,4 +198,13 @@ func (b *Backend) liveSession(ctx context.Context, sid string) (string, error) {
 		return "", rex.NewError(rex.CodeSessionNotFound, "unknown session "+sid, 404)
 	}
 	return ws, nil
+}
+
+func workspace(s *jsonapi.Snapshot, wid string) *jsonapi.Workspace {
+	for i := range s.Workspaces {
+		if s.Workspaces[i].ID == wid {
+			return &s.Workspaces[i]
+		}
+	}
+	return nil
 }

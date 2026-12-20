@@ -34,23 +34,18 @@ func (b *Backend) call(ctx context.Context, method string, params, out any) erro
 // bumps the revision.
 func (b *Backend) settle(ctx context.Context, ws string) int {
 	done := b.since()
-	b.mu.Lock()
-	before := b.revs[ws]
-	b.mu.Unlock()
+	sid := b.IDs.Rex("session", ws)
+	before := b.track.Rev(sid)
 	if err := b.refreshAfter(ctx, done); err != nil {
 		log.Printf("refresh: %v", err)
 	}
-	b.mu.Lock()
-	r := b.revs[ws]
-	_, ok := b.sigs[ws]
-	b.mu.Unlock()
-	if !ok { // workspace is gone
-		return before
+	if !b.track.Alive(sid) { // workspace is gone
+		return int(before)
 	}
-	if r == before {
-		return b.bump(ws)
+	if r := b.track.Rev(sid); r != before {
+		return int(r)
 	}
-	return r
+	return b.bump(ws)
 }
 
 // revised runs a Herdr call and answers {revision}.
@@ -978,7 +973,7 @@ func (b *Backend) placement(p jsonapi.Pane) map[string]any {
 		"block_id": blk.BlockID, "label": blk.Label, "creator_name": blk.CreatorName,
 		"flavor": blk.Flavor, "host_id": blk.HostID,
 	}
-	if o := b.Owner(blk.BlockID); o != "" {
+	if o := b.Owner(*blk.BlockID); o != "" {
 		m["owner"] = o
 	}
 	return m

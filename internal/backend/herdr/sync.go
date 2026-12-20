@@ -6,16 +6,15 @@ import (
 	"encoding/json"
 	"net/url"
 	"os"
-	"slices"
 	"time"
 
 	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/pkg/herdr/jsonapi"
 )
 
-// Events that Refresh derives from snapshot changes besides the layout ones
-// in events.go: session order, and the terminal block events the real server
-// sends from its own emulator (title, pwd, program status, process).
+// What Refresh reads and sends besides the Tracker's events: each pane's
+// foreground process, which the snapshot lacks, its agent status, and the
+// terminal events Herdr forwards.
 
 // registerIDs gives every object in the snapshot a Rex id, so ids in events
 // resolve back to Herdr, and records each block's workspace.
@@ -34,81 +33,10 @@ func (b *Backend) registerIDs(s *jsonapi.Snapshot) {
 	b.mu.Unlock()
 }
 
-func workspaceOrder(s *jsonapi.Snapshot) []string {
-	out := make([]string, len(s.Workspaces))
-	for i, w := range s.Workspaces {
-		out[i] = w.ID
-	}
-	return out
-}
-
-// sessionMoves sends session_moved for each move that turns the old order of
-// surviving workspaces into the new one. Workspaces on the longest run that
-// kept its order stay put; the rest move, each just before its successor.
-func (b *Backend) sessionMoves(s *jsonapi.Snapshot) {
-	cur := workspaceOrder(s)
-	old := b.order
-	b.order = cur
-	pos := map[string]int{}
-	for i, id := range old {
-		pos[id] = i
-	}
-	var seq []string // surviving workspaces in new order
-	for _, id := range cur {
-		if _, ok := pos[id]; ok {
-			seq = append(seq, id)
-		}
-	}
-	keep := longestRun(seq, pos)
-	for i, id := range slices.Backward(seq) {
-		if keep[id] {
-			continue
-		}
-		var before string
-		if i+1 < len(seq) {
-			before = b.IDs.Rex("session", seq[i+1])
-		}
-		backend.EmitSessionMoved(b.Srv, b.IDs.Rex("session", id), before)
-	}
-}
-
-// longestRun returns a longest subsequence of seq whose old positions rise.
-func longestRun(seq []string, pos map[string]int) map[string]bool {
-	n := len(seq)
-	length, prev := make([]int, n), make([]int, n)
-	best := -1
-	for i := range seq {
-		length[i], prev[i] = 1, -1
-		for j := range i {
-			if pos[seq[j]] < pos[seq[i]] && length[j]+1 > length[i] {
-				length[i], prev[i] = length[j]+1, j
-			}
-		}
-		if best < 0 || length[i] > length[best] {
-			best = i
-		}
-	}
-	keep := map[string]bool{}
-	for i := best; i >= 0; i = prev[i] {
-		keep[seq[i]] = true
-	}
-	return keep
-}
-
-// proc is what process_changed last reported for a block.
-type proc struct {
-	gen   int
-	pid   int
-	name  string
-	argv0 string
-}
-
-// paneEvents compares each surviving pane with its previous state and sends
-// title_changed, pwd_changed, program_status_changed/_removed and, when the
-// title or directory changed, process_changed if the foreground moved.
-// Herdr does not say which process set a title, so owner is left out, as
-// the Rex schema allows.
-func (b *Backend) paneEvents(ctx context.Context, old, cur *jsonapi.Snapshot) {
+// readForegrounds reads, for each pane of cur whose title or directory
+// changed since old, its foreground process, which the refresh then
+// reports. Herdr's snapshot has no process.
+func (b *Backend) readForegrounds(ctx context.Context, old, cur *jsonapi.Snapshot) {
 	if old == nil {
 		return
 	}
@@ -117,29 +45,35 @@ func (b *Backend) paneEvents(ctx context.Context, old, cur *jsonapi.Snapshot) {
 		before[p.ID] = p
 	}
 	for _, p := range cur.Panes {
+		if o, ok := before[p.ID]; ok && (o.TerminalTitle != p.TerminalTitle || pwdOf(o) != pwdOf(p)) {
+			b.readForeground(ctx, p.ID)
+		}
+	}
+}
+
+// sendStatusChanges sends what the agent status of each pane in both
+// snapshots changed to: its program_status, and a desktop notification when
+// the agent comes to need attention. The Tracker leaves status out, since
+// tmux hears each report as it comes. Herdr does not say which process set
+// a status, so its owner is the pane's foreground process.
+func (b *Backend) sendStatusChanges(old, cur *jsonapi.Snapshot) {
+	before := map[string]jsonapi.Pane{}
+	for _, p := range old.Panes {
+		before[p.ID] = p
+	}
+	for _, p := range cur.Panes {
 		o, ok := before[p.ID]
-		if !ok {
+		if !ok || o.AgentStatus == p.AgentStatus {
 			continue
 		}
 		sid, block := b.IDs.Rex("session", p.WorkspaceID), b.IDs.Rex("block", p.ID)
-		if o.TerminalTitle != p.TerminalTitle {
-			backend.SendBlockEvent(b.Srv, sid, block, backend.TitleChanged{Title: p.TerminalTitle})
+		if rec := b.statusRecord(p); rec != nil {
+			backend.SendBlockEvent(b.Srv, sid, block, backend.ProgramStatusChanged{ID: "", Record: *rec, Reason: "report"})
+		} else if detected(o.AgentStatus) {
+			backend.SendBlockEvent(b.Srv, sid, block, backend.ProgramStatusRemoved{IDs: []string{""}, Reason: "foreground"})
 		}
-		if pwdOf(o) != pwdOf(p) && pwdOf(p) != "" {
-			backend.SendBlockEvent(b.Srv, sid, block, backend.PwdChanged{Pwd: b.pwdURL(pwdOf(p))})
-		}
-		if o.AgentStatus != p.AgentStatus {
-			if rec := b.statusRecord(p); rec != nil {
-				backend.SendBlockEvent(b.Srv, sid, block, backend.ProgramStatusChanged{ID: "", Record: *rec, Reason: "report"})
-			} else if detected(o.AgentStatus) {
-				backend.SendBlockEvent(b.Srv, sid, block, backend.ProgramStatusRemoved{IDs: []string{""}, Reason: "foreground"})
-			}
-			if what := attention(p.AgentStatus); b.Notify && what != "" {
-				backend.SendBlockEvent(b.Srv, sid, block, backend.DesktopNotification{Title: agentName(p) + " " + what, Body: paneContext(cur, p)})
-			}
-		}
-		if o.TerminalTitle != p.TerminalTitle || pwdOf(o) != pwdOf(p) {
-			b.processChanged(ctx, sid, block, p.ID)
+		if what := backend.StatusAttention(p.AgentStatus); b.Notify && what != "" {
+			backend.SendBlockEvent(b.Srv, sid, block, backend.DesktopNotification{Title: agentName(p) + " " + what, Body: paneContext(cur, p)})
 		}
 	}
 }
@@ -195,8 +129,8 @@ func (b *Backend) statusRecord(p jsonapi.Pane) *backend.TerminalProgramStatusRes
 	if app := agentApps[p.Agent]; app != "" {
 		rec.App, rec.EffectiveApp = &app, &app
 	}
-	if fg, ok := b.procs[b.IDs.Rex("block", p.ID)]; ok && fg.pid > 0 {
-		rec.Owner = &backend.TerminalProgramStatusResultRecordOwner{PID: int64(fg.pid), Name: fg.name}
+	if fg := b.fgs[b.IDs.Rex("block", p.ID)]; fg != nil && fg.PID > 0 {
+		rec.Owner = &backend.TerminalProgramStatusResultRecordOwner{PID: fg.PID, Name: fg.Name}
 	}
 	return rec
 }
@@ -207,19 +141,6 @@ func (b *Backend) statusRecord(p jsonapi.Pane) *backend.TerminalProgramStatusRes
 var agentApps = map[string]string{
 	"claude": "claude-code",
 	"pi":     "pi",
-}
-
-// attention is what an agent's new status asks of the user, in the words of
-// Herdr's toasts: blocked needs attention, done (finished, not yet seen) has
-// finished. Other statuses need nothing.
-func attention(status string) string {
-	switch status {
-	case "blocked":
-		return "needs attention"
-	case "done":
-		return "finished"
-	}
-	return ""
 }
 
 func agentName(p jsonapi.Pane) string {
@@ -255,28 +176,28 @@ func paneContext(s *jsonapi.Snapshot, p jsonapi.Pane) string {
 	return ws
 }
 
-// processChanged sends process_changed when the foreground process differs
-// from the last one reported for the block. It returns the pid of the
-// pane's shell, or 0 when Herdr did not say.
-func (b *Backend) processChanged(ctx context.Context, sid, block, pane string) int {
+// readForeground reads the pane's foreground process into fgs and returns
+// it, with the pid of the pane's shell, or 0 and false when Herdr did not
+// say.
+func (b *Backend) readForeground(ctx context.Context, pane string) (*backend.Child, int, bool) {
 	res, shell, err := processInfo(ctx, b, pane)
 	if err != nil {
-		return 0
-	}
-	pid, name, argv0 := 0, "", ""
-	if fg := res.Foreground; fg != nil {
-		pid, name, argv0 = int(fg.PID), fg.Name, backend.Val(fg.Argv0)
+		return nil, 0, false
 	}
 	b.mu.Lock()
-	last, seen := b.procs[block]
-	if seen && last.pid == pid && last.name == name && last.argv0 == argv0 {
-		b.mu.Unlock()
-		return shell
-	}
-	payload := backend.ProcessChanged{Generation: int64(last.gen + 1), Foreground: res.Foreground}
-	b.procs[block] = proc{gen: last.gen + 1, pid: pid, name: name, argv0: argv0}
+	b.fgs[b.IDs.Rex("block", pane)] = res.Foreground
 	b.mu.Unlock()
-	backend.SendBlockEvent(b.Srv, sid, block, payload)
+	return res.Foreground, shell, true
+}
+
+// processChanged reads the pane's foreground process and sends
+// process_changed when it is not the one last reported for the block. It
+// returns the pid of the pane's shell, or 0 when Herdr did not say.
+func (b *Backend) processChanged(ctx context.Context, sid, block, pane string) int {
+	fg, shell, ok := b.readForeground(ctx, pane)
+	if ok {
+		b.track.ProcessChanged(sid, block, fg).Send(b.Srv)
+	}
 	return shell
 }
 
@@ -339,13 +260,4 @@ func (b *Backend) paneExited(data json.RawMessage) {
 	b.exited[d.PaneID] = true
 	b.mu.Unlock()
 	backend.SendBlockEvent(b.Srv, sid, b.IDs.Rex("block", d.PaneID), backend.ChildExited{ExitCode: 0})
-}
-
-// takeExited reports whether the pane's program exited, forgetting it.
-func (b *Backend) takeExited(pane string) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	ok := b.exited[pane]
-	delete(b.exited, pane)
-	return ok
 }

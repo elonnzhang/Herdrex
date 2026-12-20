@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/elonnzhang/herdrex/pkg/rex"
 	"github.com/elonnzhang/herdrex/pkg/rex/server"
 )
 
@@ -15,6 +16,7 @@ import (
 // block. From each new model it works out the events native Rex would send.
 type Tracker struct {
 	owner func(block string) string // Common.Owner
+	opts  TrackerOptions
 
 	mu      sync.Mutex
 	model   *Model
@@ -40,11 +42,29 @@ func procOf(gen int64, fg *Child) proc {
 	return proc{gen: gen, pid: fg.PID, name: fg.Name, argv0: Val(fg.Argv0)}
 }
 
+// TrackerOptions are where a backend's block events differ from those hc
+// and tmux send.
+type TrackerOptions struct {
+	// FullForm names each block's creator, flavor and label in
+	// block_created, and its creator, flavor and reason (exit, request or
+	// session) in block_closed, as native Rex does, and orders the changes
+	// of a session as Herdr's bridge did (sessionDiffLocked).
+	FullForm bool
+	// ChangesOnly reports a block's terminal state only as it changes: the
+	// first model's blocks have no process reported yet, and a block that
+	// joins a session gets its block_created and, while at generation 1, its
+	// process_changed, but not its title, directory or program status. A
+	// refresh compares each block's process with the one last reported, which
+	// ProcessChanged may have reported since the last model.
+	ChangesOnly bool
+}
+
 // NewTracker returns a Tracker whose views give each block the owner that
 // owner names, or none for "".
-func NewTracker(owner func(block string) string) *Tracker {
+func NewTracker(owner func(block string) string, opts TrackerOptions) *Tracker {
 	return &Tracker{
 		owner:   owner,
+		opts:    opts,
 		sigs:    map[string]string{},
 		revs:    map[string]int64{},
 		nextRev: max(time.Now().UnixMilli(), 1),
@@ -89,16 +109,17 @@ func (t *Tracker) sigLocked(s *ModelSession) string {
 	v := t.viewLocked(s)
 	v.Revision = 0
 	raw, _ := json.Marshal(v)
-	return string(raw)
+	return string(raw) + s.Hidden
 }
 
 // Apply takes the next model and returns the events that tell Rex what
 // changed since the last: sessions created, destroyed and moved, then each
 // block's title, directory, process and size, then each changed session's
 // blocks and windows around its session_view_changed. The first model only
-// sets where later ones start from. exited gives the child_exited of a block
-// that is in no session any more, or false to send none.
-func (t *Tracker) Apply(m *Model, exited func(block string) (ChildExited, bool)) Events {
+// sets where later ones start from. exited reports whether the program of a
+// block that is in no session any more exited, with the child_exited to
+// send for it, or nil when the backend sent that itself.
+func (t *Tracker) Apply(m *Model, exited func(block string) (*ChildExited, bool)) Events {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	prev := t.model
@@ -129,7 +150,9 @@ func (t *Tracker) Apply(m *Model, exited func(block string) (ChildExited, bool))
 			t.active[s.ID] = s.ActiveWindow
 			for _, w := range s.Windows {
 				for _, b := range w.Blocks {
-					t.procs[b.ID] = procOf(1, b.Foreground)
+					if !t.opts.ChangesOnly {
+						t.procs[b.ID] = procOf(1, b.Foreground)
+					}
 				}
 			}
 		}
@@ -151,13 +174,14 @@ func (t *Tracker) Apply(m *Model, exited func(block string) (ChildExited, bool))
 	for _, s := range destroyed {
 		sid := s.ID
 		for _, w := range s.Windows {
-			for _, b := range w.Blocks {
+			for i := range w.Blocks {
+				b := &w.Blocks[i]
 				if _, _, cur := m.Block(b.ID); cur == nil {
-					if ce, ok := exited(b.ID); ok {
-						es.block(sid, b.ID, ce)
+					if ce, ok := exited(b.ID); ok && ce != nil {
+						es.block(sid, b.ID, *ce)
 					}
 				}
-				es.session(sid, BlockClosed{BlockID: b.ID})
+				es.session(sid, t.closed(b, "session"))
 			}
 		}
 		es.top(func(srv *server.Server) { EmitSessionDestroyed(srv, sid) })
@@ -197,11 +221,21 @@ func sessionIDs(m *Model) []string {
 // program status. A block that comes from another session keeps its
 // generation; the session it comes to hears of its process all the same.
 func (t *Tracker) createdLocked(es *Events, sid string, b *ModelBlock) {
-	es.session(sid, BlockCreated{BlockID: b.ID})
+	created := BlockCreated{BlockID: b.ID}
+	if t.opts.FullForm {
+		created.CreatorName, created.Flavor, created.Label = rex.TerminalCreator, rex.ShellFlavor, b.Label
+	}
+	es.session(sid, created)
 	gen := t.procs[b.ID].gen
 	if gen == 0 {
 		gen = 1
 		t.procs[b.ID] = procOf(gen, b.Foreground)
+	}
+	if t.opts.ChangesOnly {
+		if gen == 1 {
+			es.block(sid, b.ID, ProcessChanged{Generation: gen, Foreground: b.Foreground})
+		}
+		return
 	}
 	es.block(sid, b.ID, ProcessChanged{Generation: gen, Foreground: b.Foreground})
 	if b.Title != "" {
@@ -213,6 +247,14 @@ func (t *Tracker) createdLocked(es *Events, sid string, b *ModelBlock) {
 	if b.Status != nil {
 		es.block(sid, b.ID, ProgramStatusChanged{ID: "", Record: *b.Status, Reason: "report"})
 	}
+}
+
+// closed is the block_closed of b, which closed for reason.
+func (t *Tracker) closed(b *ModelBlock, reason string) BlockClosed {
+	if !t.opts.FullForm {
+		return BlockClosed{BlockID: b.ID}
+	}
+	return BlockClosed{BlockID: b.ID, CreatorName: rex.TerminalCreator, Flavor: rex.ShellFlavor, Reason: reason}
 }
 
 // movesLocked adds a session_moved for each session that left the longest
@@ -249,7 +291,8 @@ func (t *Tracker) movesLocked(es *Events, m *Model) {
 
 // blockDiffsLocked adds the block events of the blocks in both models: a new
 // title, directory, process or size. A process counts as new when its pid
-// or name is; processLocked drops one already reported.
+// or name is, or with ChangesOnly when they are not the ones last reported;
+// processLocked drops one already reported.
 func (t *Tracker) blockDiffsLocked(es *Events, prev, m *Model) {
 	for _, s := range m.Sessions {
 		for _, w := range s.Windows {
@@ -265,7 +308,11 @@ func (t *Tracker) blockDiffsLocked(es *Events, prev, m *Model) {
 				if ob.Pwd != cb.Pwd && cb.Pwd != "" {
 					es.block(s.ID, cb.ID, PwdChanged{Pwd: cb.Pwd})
 				}
-				if o, c := procOf(0, ob.Foreground), procOf(0, cb.Foreground); o.pid != c.pid || o.name != c.name {
+				o := procOf(0, ob.Foreground)
+				if t.opts.ChangesOnly {
+					o = t.procs[cb.ID]
+				}
+				if c := procOf(0, cb.Foreground); o.pid != c.pid || o.name != c.name {
 					t.processLocked(es, s.ID, cb.ID, cb.Foreground)
 				}
 				if ob.Size.Cols != cb.Size.Cols || ob.Size.Rows != cb.Size.Rows {
@@ -276,14 +323,17 @@ func (t *Tracker) blockDiffsLocked(es *Events, prev, m *Model) {
 	}
 }
 
-// sessionDiffLocked adds the events of a session whose view changed, in the
-// order native Rex sends them: new blocks, new and renamed windows, the
-// session's label, closed blocks and windows, the active window, then
-// session_view_changed, and last the block_closed of blocks whose window
-// closed.
-func (t *Tracker) sessionDiffLocked(es *Events, ps, cs *ModelSession, m *Model, exited func(string) (ChildExited, bool)) {
+// sessionDiffLocked adds the events of a session whose view changed: new
+// blocks, new and renamed windows, the session's label, closed blocks and
+// windows, the active window, then session_view_changed, and last the
+// block_closed of blocks whose window closed. Native Rex sends each change
+// on its own, so the order of changes that one refresh finds together
+// follows each bridge's from before the Tracker: with FullForm the blocks
+// whose program exited close first, and closed windows and the active
+// window come before the session's label and closed blocks.
+func (t *Tracker) sessionDiffLocked(es *Events, ps, cs *ModelSession, m *Model, exited func(string) (*ChildExited, bool)) {
 	sid := cs.ID
-	var pre, post Events
+	var created, windows, label, closed, exits, windowsClosed, active, post Events
 	oldWindow := map[string]string{} // block id -> its window id in ps
 	for _, w := range ps.Windows {
 		for _, b := range w.Blocks {
@@ -294,7 +344,7 @@ func (t *Tracker) sessionDiffLocked(es *Events, ps, cs *ModelSession, m *Model, 
 	for _, w := range cs.Windows {
 		for i := range w.Blocks {
 			if _, ok := oldWindow[w.Blocks[i].ID]; !ok {
-				t.createdLocked(&pre, sid, &w.Blocks[i])
+				t.createdLocked(&created, sid, &w.Blocks[i])
 			}
 		}
 	}
@@ -303,42 +353,56 @@ func (t *Tracker) sessionDiffLocked(es *Events, ps, cs *ModelSession, m *Model, 
 		oldLabel[w.ID()] = w.Label()
 	}
 	for _, w := range cs.Windows {
-		if label, ok := oldLabel[w.ID()]; !ok {
-			pre.session(sid, WindowCreated{WindowID: w.ID(), Label: w.Label()})
-		} else if label != w.Label() {
-			pre.session(sid, WindowLabelChanged{WindowID: w.ID(), Label: w.Label()})
+		if l, ok := oldLabel[w.ID()]; !ok {
+			windows.session(sid, WindowCreated{WindowID: w.ID(), Label: w.Label()})
+		} else if l != w.Label() {
+			windows.session(sid, WindowLabelChanged{WindowID: w.ID(), Label: w.Label()})
 		}
 	}
 	if ps.Label != cs.Label {
-		pre.session(sid, SessionLabelChanged{Label: cs.Label})
+		label.session(sid, SessionLabelChanged{Label: cs.Label})
 	}
 	for _, w := range ps.Windows {
-		for _, b := range w.Blocks {
+		for i := range w.Blocks {
+			b := &w.Blocks[i]
 			if bs, _, _ := m.Block(b.ID); bs != nil && bs.ID == sid {
 				continue
 			}
+			reason := "request"
 			if _, _, cur := m.Block(b.ID); cur == nil {
 				if ce, ok := exited(b.ID); ok {
-					pre.block(sid, b.ID, ce)
+					reason = "exit"
+					if ce != nil {
+						closed.block(sid, b.ID, *ce)
+					}
 				}
 			}
-			if inCur(w.ID()) {
-				pre.session(sid, BlockClosed{BlockID: b.ID})
-			} else {
-				post.session(sid, BlockClosed{BlockID: b.ID})
+			switch {
+			case reason == "exit" && t.opts.FullForm:
+				exits.session(sid, t.closed(b, reason))
+			case inCur(w.ID()):
+				closed.session(sid, t.closed(b, reason))
+			default:
+				post.session(sid, t.closed(b, reason))
 			}
 		}
 	}
 	for _, w := range ps.Windows {
 		if !inCur(w.ID()) {
-			pre.session(sid, WindowClosed{WindowID: w.ID()})
+			windowsClosed.session(sid, WindowClosed{WindowID: w.ID()})
 		}
 	}
 	if a := cs.ActiveWindow; a != "" && inCur(a) && t.active[sid] != a {
 		t.active[sid] = a
-		pre.session(sid, ActiveWindowChanged{WindowID: a})
+		active.session(sid, ActiveWindowChanged{WindowID: a})
 	}
-	*es = append(*es, pre...)
+	order := []Events{created, windows, label, closed, windowsClosed, active}
+	if t.opts.FullForm {
+		order = []Events{exits, created, windows, windowsClosed, active, label, closed}
+	}
+	for _, part := range order {
+		*es = append(*es, part...)
+	}
 	es.session(sid, SessionViewChanged{Revision: t.revs[sid]})
 	*es = append(*es, post...)
 }

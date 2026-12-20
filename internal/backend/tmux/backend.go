@@ -123,7 +123,7 @@ func New(d tmuxctl.Driver, serverID string) *Backend {
 		hubTurns:     map[string]chan struct{}{},
 		monitors:     map[string]*paneMonitor{},
 	}
-	b.track = backend.NewTracker(b.Owner)
+	b.track = backend.NewTracker(b.Owner, backend.TrackerOptions{})
 	b.Version, b.HostID = Version, ids.HostID
 	return b
 }
@@ -248,7 +248,7 @@ func (b *Backend) refreshAfter(ctx context.Context, t time.Duration) error {
 	b.applyOrderingLocked(world)
 	b.world = world
 	// tmux keeps no exit status for a pane it has closed.
-	events := b.track.Apply(b.modelLocked(), func(string) (backend.ChildExited, bool) { return backend.ChildExited{}, true })
+	events := b.track.Apply(b.modelLocked(), func(string) (*backend.ChildExited, bool) { return &backend.ChildExited{}, true })
 	b.mu.Unlock()
 	events.Send(b.Srv)
 	b.forgetClosed(prev, world)

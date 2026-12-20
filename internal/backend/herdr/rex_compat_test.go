@@ -224,7 +224,13 @@ func TestRexBootstrapAndTerminalArgs(t *testing.T) {
 			args["attach_session_ids"] = sessions
 		}
 		var result struct {
-			Tickets []bootstrapTicket `json:"data_tickets"`
+			Tickets []struct {
+				rexsvr.DataTicket
+				SessionID   string `json:"session_id"`
+				BlockID     string `json:"block_id"`
+				DataRefID   string `json:"data_ref_id"`
+				Subprotocol string `json:"subprotocol"`
+			} `json:"data_tickets"`
 		}
 		if err := conn.Call(ctx, "session.bootstrap", args, &result); err != nil {
 			t.Fatal(err)

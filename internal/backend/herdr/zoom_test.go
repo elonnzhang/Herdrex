@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/pkg/rex"
 	"github.com/elonnzhang/herdrex/pkg/rex/client"
 	rexsvr "github.com/elonnzhang/herdrex/pkg/rex/server"
@@ -110,7 +111,7 @@ func TestDualZoomAndBootstrap(t *testing.T) {
 	// Bootstrap tickets when tiled b1 is zoomed and floating b3 is visible (not zoomed): should include b1 and b3, skip b2.
 	req := map[string]any{"creator_name": rex.TerminalCreator, "data_ref_id": "terminal", "subprotocol": rex.DataProtocol}
 	var boot1 struct {
-		Tickets []bootstrapTicket `json:"data_tickets"`
+		Tickets []backend.SessionBootstrapResultDataTicket `json:"data_tickets"`
 	}
 	call(t, c, "session.bootstrap", map[string]any{
 		"event_scope":        "session",
@@ -140,7 +141,7 @@ func TestDualZoomAndBootstrap(t *testing.T) {
 
 	// Bootstrap tickets when floating b3 is zoomed: only b3 is visible on w1:t1.
 	var boot2 struct {
-		Tickets []bootstrapTicket `json:"data_tickets"`
+		Tickets []backend.SessionBootstrapResultDataTicket `json:"data_tickets"`
 	}
 	call(t, c, "session.bootstrap", map[string]any{
 		"event_scope":        "session",
@@ -160,7 +161,7 @@ func TestDualZoomAndBootstrap(t *testing.T) {
 		"session_id": sid, "window_id": w1, "layer_id": flRes.LayerID, "state": "minimized",
 	}, nil)
 	var boot3 struct {
-		Tickets []bootstrapTicket `json:"data_tickets"`
+		Tickets []backend.SessionBootstrapResultDataTicket `json:"data_tickets"`
 	}
 	call(t, c, "session.bootstrap", map[string]any{
 		"event_scope":        "session",

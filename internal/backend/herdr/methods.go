@@ -22,20 +22,8 @@ func (b *Backend) ServerStop(ctx context.Context, c *rexsvr.Client, p *backend.S
 	return run(ctx, b, c, hServerStop, p)
 }
 
-func (b *Backend) SessionAttach(ctx context.Context, c *rexsvr.Client, p *backend.SessionAttachParams) (*backend.SessionAttachResult, error) {
-	return serve[backend.SessionAttachResult](ctx, b, c, hAttach, p)
-}
-
 func (b *Backend) SessionAttachAll(ctx context.Context, c *rexsvr.Client, p *backend.SessionAttachAllParams) (*backend.SessionAttachAllResult, error) {
 	return serve[backend.SessionAttachAllResult](ctx, b, c, hAttachAll, p)
-}
-
-func (b *Backend) SessionBootstrap(ctx context.Context, c *rexsvr.Client, p *backend.SessionBootstrapParams) (*backend.SessionBootstrapResult, error) {
-	args := params(p)
-	if p.AttachSessionIDs != nil && len(p.AttachSessionIDs) == 0 {
-		args["attach_session_ids"] = []any{} // attach none, unlike a missing list
-	}
-	return typed[backend.SessionBootstrapResult](hBootstrap(ctx, b, c, args))
 }
 
 func (b *Backend) SessionCloseLayer(ctx context.Context, c *rexsvr.Client, p *backend.SessionCloseLayerParams) (*backend.SessionCloseLayerResult, error) {

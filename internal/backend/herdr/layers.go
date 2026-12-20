@@ -1,6 +1,7 @@
 package herdr
 
 import (
+	"cmp"
 	"context"
 	"math"
 	"slices"
@@ -222,10 +223,11 @@ func (b *Backend) focusPaneWithZoom(ctx context.Context, tab, targetPane string,
 	return b.reconcileFocusMove(ctx, tab, targetPane, l)
 }
 
-// applyWindowZoom projects Rex's dual-zoom state (tiled_zoomed_block_id and
-// zoomed_block_id) onto w from Herdr's layout and the bridge's zoom tables.
-// It is strictly read-only and never mutates bridge zoom state.
-func (b *Backend) applyWindowZoom(w *rex.Window, tab string, panes []jsonapi.Pane, l *jsonapi.LayoutNode, floats []backend.Float) {
+// applyWindowZoomLocked projects Rex's dual-zoom state (tiled_zoomed_block_id
+// and zoomed_block_id) onto w from Herdr's layout and the bridge's zoom
+// tables. It is strictly read-only and never mutates bridge zoom state. b.mu
+// must be held.
+func (b *Backend) applyWindowZoomLocked(w *backend.WindowInfo, tab string, panes []jsonapi.Pane, l *jsonapi.LayoutNode, floats []backend.Float) {
 	inTab := make(map[string]bool, len(panes))
 	for _, p := range panes {
 		inTab[p.ID] = true
@@ -238,11 +240,9 @@ func (b *Backend) applyWindowZoom(w *rex.Window, tab string, panes []jsonapi.Pan
 			minimized[f.PaneID] = true
 		}
 	}
-	b.mu.Lock()
 	tz := b.tiledZoom[tab]
 	fz := b.floatZoom[tab]
 	fromFloat := b.zoomedFromFloat[tab]
-	b.mu.Unlock()
 
 	if tz != "" && (!inTab[tz] || floating[tz]) {
 		tz = ""
@@ -304,12 +304,7 @@ func (b *Backend) unfloat(tab, pane string) bool {
 
 // currentRev is the workspace's revision, for calls that changed nothing.
 func (b *Backend) currentRev(ws string) int {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if r := b.revs[ws]; r != 0 {
-		return r
-	}
-	return b.rev0
+	return int(cmp.Or(b.track.Rev(b.IDs.Rex("session", ws)), b.track.NextRev()))
 }
 
 // boundsArg reads bounds as [x, y, w, h] or {x, y, w, h}. Like Rex, the

@@ -23,7 +23,7 @@ func TestBootstrapTicketsVisibleOnly(t *testing.T) {
 	bootstrap := func() []string {
 		conn, _ := rexTestClient(t, b)
 		var r struct {
-			Tickets []bootstrapTicket `json:"data_tickets"`
+			Tickets []backend.SessionBootstrapResultDataTicket `json:"data_tickets"`
 		}
 		call(t, conn, "session.bootstrap", backend.P{"event_scope": "session", "data_tickets": []any{request}}, &r)
 		var out []string

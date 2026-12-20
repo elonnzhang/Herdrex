@@ -20,6 +20,7 @@ type ModelSession struct {
 	ID, Label    string
 	ActiveWindow string // the window the view names active; "" with none
 	Windows      []ModelWindow
+	Hidden       string // native state the view leaves out whose change still counts; "" none
 }
 
 type ModelWindow struct {
@@ -43,13 +44,17 @@ changes once built.
 
 `Tracker` keeps what Rex was last told: the last model, a signature and a
 revision per session, the active window and session order last announced,
-and the generation and process last reported per block. Its methods:
+and the generation and process last reported per block. A session's
+signature is its view and its `Hidden`. `NewTracker(owner, opts)` takes
+`TrackerOptions`, which hc and tmux leave empty and Herdr sets (below). Its
+methods:
 
 - `Apply(m, exited)` takes the next model. The first one is only
-  remembered. Each later one gives sessions whose view changed a new
+  remembered. Each later one gives sessions whose signature changed a new
   revision and returns the events that turn the last model into `m`, in
-  native Rex's order. `exited` gives the child_exited of a block that left
-  every session.
+  native Rex's order. `exited` reports whether the program of a block that
+  left every session exited, with the child_exited to send, or nil when the
+  backend sent it already.
 - `Bump(m, sid)` gives a session a new revision after a change the native
   side does not show, such as a zoom tmux has no room for.
 - `View(m, sid)` is `session.view`: the model's windows with each block's
@@ -65,8 +70,9 @@ let go of its own lock.
 `ResolveTargets` and `CompleteTargets` answer target.resolve and
 target.complete from a model, which they ask for once the request is valid,
 and the server's clients. A window's `Focus` is the block an empty block
-query means. `BootstrapTickets` issues the tickets for the blocks that the
-attached views show.
+query means. hc and tmux use them; Herdr does not yet (below).
+`BootstrapTickets` issues the tickets for the blocks that the attached views
+show.
 
 ## What each backend fills
 
@@ -80,8 +86,9 @@ attached views show.
 | `Title` | pane_title | terminal title | terminal_title |
 | `Pwd` | pane_current_path, tmux host | cwd, the terminal's machine | foreground cwd or cwd |
 | `Size` | pane size, cell size Common applied | zero | zero |
-| `Foreground` | ps or pane process | hc foreground | nil; see below |
-| `Status` | OSC 7501 reports herdrex keeps | hc status | agent status |
+| `Foreground` | ps or pane process | hc foreground | the last pane.process_info read; see below |
+| `Status` | OSC 7501 reports herdrex keeps | hc status | nil; see below |
+| `Hidden` | "" | "" | the workspace's snapshot, without agent fields |
 
 ## How the odd parts map in
 
@@ -94,9 +101,21 @@ sizes the window (`FullLayout`), and each pane's own tmux window stay in
 tmux's native index, which the operations use to address tmux.
 
 **Herdr's layout.** Herdr owns the layout, and its snapshot gives only pane
-rectangles. The tree needs `layout.export` for each tab, which `session.view`
-already calls. To convert at refresh, herdr can keep each tab's tree and
-fetch it again only when the tab's rectangles, focus or zoom change.
+rectangles. The tree needs `layout.export` for each tab. A refresh keeps each
+tab's tree with the snapshot layout (rectangles, focus, zoom) it was read
+for, and asks Herdr again only for a tab whose snapshot layout changed. A
+tab whose export fails keeps its last tree. So the first refresh exports
+every tab, and a later one only the tabs whose rectangles, focus or zoom
+changed; Herdr's bridge exported none at refresh.
+`session.view` still reads every tree of its session fresh, as before. A
+window's blocks are its tiled panes in the snapshot's order, then its
+floating ones, and its `Focus` is the pane the snapshot names focused, or
+none.
+
+**Herdr's revisions.** Herdr's bridge gave a session a new revision when
+anything in its snapshot changed, such as a pane's directory or Herdr's own
+focus flags, even when the view stayed the same. `Hidden` carries the
+snapshot, so it still does.
 
 **hc's machines.** One hc backend may show several machines. Each block's
 `Pwd` names its own machine, remote session labels keep their `@machine/`
@@ -110,35 +129,56 @@ machine field. Nothing shared reads one.
 - **Program status changes.** tmux hears each OSC 7501 report as it comes
   and sends it at once, even when it changes nothing, as Rex does. So the
   shared diff never compares `Status`. The model carries it for the events
-  that introduce a block. hc and Herdr poll their status. hc keeps its
-  status diff and notification on top of `Apply`: after the events `Apply`
-  returns, it compares each terminal's hc status with the last list's and
-  sends program_status_changed or program_status_removed (reason
-  `foreground`), and a desktop notification when the state turns to one
-  that needs attention. Herdr can do the same.
+  that introduce a block. hc and Herdr poll their status and keep their
+  status diffs on top of `Apply`: after the events `Apply` returns, each
+  compares each block's status with the last list's or snapshot's and sends
+  program_status_changed or program_status_removed (reason `foreground`),
+  and a desktop notification when the state turns to one that needs
+  attention. The two compare different native values (hc's status record,
+  Herdr's agent state), so they share only `StatusAttention`. Herdr leaves
+  `Status` nil, since it never sent a block's status when the block came.
 - **When a process counts as changed.** The diff compares the foreground's
   pid and name. Argv0 counts only against what was last reported, so a ps
   read that adds an argv0 to the same process makes no event in a refresh.
-  Herdr's snapshot has no foreground. It leaves `Foreground` nil and calls
-  `ProcessChanged` after its process query, as it does now.
+  Herdr's snapshot has no foreground. A refresh reads pane.process_info for
+  each pane whose title or directory changed, before it takes its lock, and
+  `Foreground` is the last read; `WatchForegrounds` reads the rest and calls
+  `ProcessChanged`.
 - **Exit status.** tmux reports exit code 0. hc asks hc for the exit code
   of each terminal the new list lacks, in parallel and before it takes its
-  lock, and its `exited` only looks the answers up. Herdr learns it from
-  `pane_exited`. So `Apply` takes the backend's `exited` function.
-- **block_created and block_closed details.** Native Rex names the
-  creator, flavor, label and close reason, and Herdr sends them. tmux and hc
-  send only the block id, which the tmux pin holds. The tracker sends the
-  id only until a switch for the full form comes with Herdr.
+  lock, and its `exited` only looks the answers up. Herdr sends child_exited
+  when `pane_exited` comes, so its `exited` returns nil for a pane that
+  exited.
+- **Herdr's form (`TrackerOptions`).** `FullForm` names the creator, flavor
+  and label in block_created and the creator, flavor and reason in
+  block_closed, as native Rex does; tmux and hc send only the block id,
+  which their pins hold. It also keeps the order Herdr's bridge gave the
+  changes one refresh finds together: blocks whose program exited close
+  first, and closed windows and the active window come before the session's
+  label and closed blocks. Native Rex sends one change at a time, so this
+  order is untested against it. `ChangesOnly` reports a block's state only
+  as it changes: a block of the first model has no process reported, so
+  Herdr's first read is generation 1; a block that joins a session gets
+  only its block_created and, while at generation 1, its process_changed;
+  and a refresh compares a process with the one last reported, which
+  `ProcessChanged` may have sent since.
 - **A moved block's process.** A session that a block joins hears of its
   process even when the block has a generation already. Native Rex does
   this: after session.transfer_window of a block at generation 3, the
   session it joined got process_changed at generation 4 for the same
   process. The tracker sends it with the generation the block has. Before
   it moved to the tracker, hc sent it only while the block's generation
-  was 1, as Herdr still does.
-- **Revisions.** tmux and hc number revisions from the clock and raise
-  them on every change. Herdr starts each session at one shared number. The
-  tracker numbers them as tmux and hc do.
+  was 1, as Herdr still does under `ChangesOnly`.
+- **Revisions.** tmux, hc and Herdr number revisions from the clock and
+  raise them on every change. Herdr's bridge started each session at one
+  shared number before it moved to the tracker.
+- **Herdr's targets.** Herdr keeps its own target.resolve and
+  target.complete. They read the snapshot, and they say what native Rex
+  says where `ResolveTargets` says less: the reason for an id of another
+  kind (`"session:…" is a session ID, not a block`), `no window or block
+  matched` for several kinds, and a window's `where` (`in <session>`).
+  Moving Herdr onto `ResolveTargets` would drop these, so that waits until
+  `ResolveTargets` has them, which changes hc and tmux too.
 
 ## What stays in each backend
 
@@ -150,4 +190,4 @@ machine field. Nothing shared reads one.
   custom session labels, exit-code queries, the status diff and
   notifications, and the machine scope.
 - **Herdr:** float and zoom maps, the layout cache above, the process
-  query, `pane_exited`, and the agent status diff.
+  reads, `pane_exited`, the agent status diff, and target resolution.

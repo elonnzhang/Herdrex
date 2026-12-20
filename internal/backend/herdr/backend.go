@@ -9,7 +9,6 @@ import (
 	"maps"
 	"net/http"
 	"path/filepath"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -70,18 +69,18 @@ type Backend struct {
 	// snapshot follows Herdr within one refresh and reads can use it.
 	watching atomic.Bool
 
+	track *backend.Tracker // what Rex was told: revisions, processes, the last model
+
 	mu              sync.Mutex
 	snap            *jsonapi.Snapshot
-	sigs            map[string]string
-	revs            map[string]int
+	layoutCache     map[string]tree            // Herdr tab -> its split tree, for the snapshot layout it was read for
 	blockWS         map[string]string          // Rex block id -> Herdr workspace id
 	sizes           map[string]term.Size       // Rex block id -> size Common last applied
 	proto           uint32                     // Herdr protocol from ping, for the direct terminal protocol
 	themes          map[string]map[string]any  // Rex block id -> last set_theme arguments
-	procs           map[string]proc            // Rex block id -> last process_changed state
+	fgs             map[string]*backend.Child  // Rex block id -> foreground process last read; nil is none or unknown
 	statuses        map[string]status          // Herdr pane -> agent status and when the backend first saw it
 	exited          map[string]bool            // Herdr panes whose program exited, from pane_exited
-	order           []string                   // Herdr workspace order, for session_moved
 	wheel           map[string]float64         // Herdr pane -> pixel scroll not yet a whole line
 	drags           map[dragKey]*drag          // each client's left-button selection per pane
 	scrolled        map[string]bool            // Herdr panes the wheel left scrolled back
@@ -94,11 +93,6 @@ type Backend struct {
 	hubMu sync.Mutex // guards hubs and turns; taken before mu
 	hubs  map[string]*hub
 	turns map[string]chan struct{} // Herdr pane -> closed when its hub's start or stop ends
-
-	// rev0 is the first revision of every workspace. It is the start time in
-	// milliseconds, so revisions keep rising across restarts: Rex.app
-	// remembers the last revision per session and ignores lower ones.
-	rev0 int
 }
 
 var (
@@ -122,14 +116,13 @@ func New(socket string) *Backend {
 		Notify:          true,
 		kick:            make(chan struct{}, 1),
 		paneSet:         make(chan struct{}, 1),
-		sigs:            map[string]string{},
-		revs:            map[string]int{},
+		layoutCache:     map[string]tree{},
 		blockWS:         map[string]string{},
 		sizes:           map[string]term.Size{},
 		hubs:            map[string]*hub{},
 		turns:           map[string]chan struct{}{},
 		themes:          map[string]map[string]any{},
-		procs:           map[string]proc{},
+		fgs:             map[string]*backend.Child{},
 		statuses:        map[string]status{},
 		exited:          map[string]bool{},
 		wheel:           map[string]float64{},
@@ -140,9 +133,9 @@ func New(socket string) *Backend {
 		tiledZoom:       map[string]string{},
 		floatZoom:       map[string]string{},
 		zoomedFromFloat: map[string]bool{},
-		rev0:            int(time.Now().UnixMilli()),
 		epoch:           time.Now(),
 	}
+	b.track = backend.NewTracker(b.Owner, backend.TrackerOptions{FullForm: true, ChangesOnly: true})
 	b.Version, b.HostID = Version, b.IDs.HostID
 	return b
 }
@@ -159,8 +152,10 @@ func (b *Backend) BlockFiles(context.Context, backend.BlockTarget) (backend.File
 	return b.Files, nil
 }
 
-// signatures hashes each workspace's view-relevant state. Agent status, agent
-// names and scroll data are left out because they do not change the Rex view.
+// signatures hashes each workspace's state in the snapshot, for the model's
+// Hidden: a change the view does not show, such as a pane's directory, still
+// gives the session a new revision. Agent status and agent names are left
+// out.
 func signatures(s *jsonapi.Snapshot) map[string]string {
 	out := map[string]string{}
 	for _, w := range s.Workspaces {
@@ -218,43 +213,16 @@ func (b *Backend) refreshAfter(ctx context.Context, t time.Duration) error {
 	if err != nil {
 		return err
 	}
+	b.registerIDs(snap)
+	prev := b.snapshot()
+	b.readForegrounds(ctx, prev, snap)
+	trees := b.trees(ctx, snap)
 	b.asked = asked
-	sigs := signatures(snap)
 	b.mu.Lock()
-	old, prev, first := b.sigs, b.snap, b.snap == nil
-	b.snap, b.sigs = snap, sigs
-	tabWS := make(map[string]string, len(snap.Tabs))
-	prevTZ := make(map[string]string, len(snap.Tabs))
-	prevFZ := make(map[string]string, len(snap.Tabs))
-	for _, t := range snap.Tabs {
-		tabWS[t.ID] = t.WorkspaceID
-		prevTZ[t.ID] = b.tiledZoom[t.ID]
-		prevFZ[t.ID] = b.floatZoom[t.ID]
-	}
+	b.snap = snap
 	b.pruneFloats(snap)
 	b.reconcileZoomLocked(snap)
-	zoomChanged := map[string]bool{}
-	for tab, ws := range tabWS {
-		if b.tiledZoom[tab] != prevTZ[tab] || b.floatZoom[tab] != prevFZ[tab] {
-			zoomChanged[ws] = true
-		}
-	}
-	var created, changed []string
-	var destroyed []string
-	for id, s := range sigs {
-		if _, ok := old[id]; !ok {
-			b.revs[id] = b.rev0
-			created = append(created, id)
-		} else if old[id] != s || zoomChanged[id] {
-			b.revs[id]++
-			changed = append(changed, id)
-		}
-	}
-	for id := range old {
-		if _, ok := sigs[id]; !ok {
-			destroyed = append(destroyed, id)
-		}
-	}
+	events := b.track.Apply(b.modelLocked(snap, trees), b.exitedLocked)
 	b.mu.Unlock()
 	if prev == nil || !samePanes(prev, snap) {
 		select {
@@ -262,57 +230,35 @@ func (b *Backend) refreshAfter(ctx context.Context, t time.Duration) error {
 		default:
 		}
 	}
-	if first {
-		b.registerIDs(snap)
-		b.order = workspaceOrder(snap)
+	if prev == nil {
 		return nil
 	}
-	b.registerIDs(snap)
-	for _, w := range snap.Workspaces {
-		if !slices.Contains(created, w.ID) {
-			continue
-		}
-		backend.EmitSessionCreated(b.Srv, b.IDs.Rex("session", w.ID), w.Label)
-		for _, p := range snap.Panes { // a new session's blocks are new blocks too
-			if p.WorkspaceID == w.ID {
-				for _, e := range b.created(p) {
-					b.sessionEvent(w.ID, e)
-				}
-			}
-		}
-		b.viewChanged(w.ID)
-	}
-	for _, id := range destroyed {
-		// The real server closes the blocks first, each with block_closed.
-		for _, p := range prev.Panes {
-			if p.WorkspaceID == id {
-				b.sessionEvent(id, b.closedEvent(p, "session"))
-			}
-		}
-		backend.EmitSessionDestroyed(b.Srv, b.IDs.Rex("session", id))
-	}
-	b.sessionMoves(snap)
-	b.paneEvents(ctx, prev, snap)
-	for _, id := range changed {
-		d := b.diff(prev, snap, id)
-		for _, e := range d.pre {
-			b.sessionEvent(id, e)
-		}
-		b.viewChanged(id)
-		for _, e := range d.post {
-			b.sessionEvent(id, e)
-		}
-	}
-	b.forgetClosed(prev, snap, destroyed)
+	events.Send(b.Srv)
+	b.sendStatusChanges(prev, snap)
+	b.forgetClosed(prev, snap)
 	return nil
 }
 
-// forgetClosed drops what the bridge keeps for the panes of old that cur no
-// longer has, and the revisions of closed workspaces.
-func (b *Backend) forgetClosed(old, cur *jsonapi.Snapshot, workspaces []string) {
+// exitedLocked is Apply's exited: the pane's program exited when Herdr said
+// so with pane_exited, whose child_exited paneExited sent. b.mu must be
+// held.
+func (b *Backend) exitedLocked(block string) (*backend.ChildExited, bool) {
+	pane, _ := b.IDs.Native(block)
+	ok := b.exited[pane]
+	delete(b.exited, pane)
+	return nil, ok
+}
+
+// forgetClosed drops what the bridge keeps for the panes and tabs of old
+// that cur no longer has.
+func (b *Backend) forgetClosed(old, cur *jsonapi.Snapshot) {
 	open := map[string]bool{}
 	for _, p := range cur.Panes {
 		open[p.ID] = true
+	}
+	tabs := map[string]bool{}
+	for _, t := range cur.Tabs {
+		tabs[t.ID] = true
 	}
 	var closedBlocks []string
 	b.mu.Lock()
@@ -322,7 +268,7 @@ func (b *Backend) forgetClosed(old, cur *jsonapi.Snapshot, workspaces []string) 
 		}
 		block := b.IDs.Rex("block", p.ID)
 		closedBlocks = append(closedBlocks, block)
-		delete(b.procs, block)
+		delete(b.fgs, block)
 		delete(b.themes, block)
 		delete(b.blockWS, block)
 		delete(b.sizes, block)
@@ -332,32 +278,36 @@ func (b *Backend) forgetClosed(old, cur *jsonapi.Snapshot, workspaces []string) 
 		delete(b.scrolled, p.ID)
 	}
 	maps.DeleteFunc(b.drags, func(k dragKey, _ *drag) bool { return !open[k.pane] })
-	for _, w := range workspaces {
-		delete(b.revs, w)
-	}
+	maps.DeleteFunc(b.layoutCache, func(tab string, _ tree) bool { return !tabs[tab] })
 	b.mu.Unlock()
 	for _, block := range closedBlocks {
 		b.ForgetBlock(block)
 	}
 }
 
-// bump raises a workspace's view revision and tells clients. Used after
-// changes that the snapshot signature cannot see, such as split ratios.
+// bump gives a workspace a new view revision and tells clients. Used after
+// changes that the snapshot does not show, such as owners, floats and split
+// ratios.
 func (b *Backend) bump(wid string) int {
 	b.mu.Lock()
-	b.revs[wid]++
-	rev := b.revs[wid]
+	m := b.cachedModelLocked()
+	rev, events := b.track.Bump(m, b.IDs.Rex("session", wid))
 	b.mu.Unlock()
-	b.viewChanged(wid)
-	return rev
+	events.Send(b.Srv)
+	return int(rev)
 }
 
-func (b *Backend) viewChanged(wid string) {
-	sid := b.IDs.Rex("session", wid)
-	b.mu.Lock()
-	rev := b.revs[wid]
-	b.mu.Unlock()
-	backend.SendSessionEvent(b.Srv, sid, backend.SessionViewChanged{Revision: int64(rev)})
+// cachedModelLocked is the model of the last snapshot with the split trees
+// last read. b.mu must be held.
+func (b *Backend) cachedModelLocked() *backend.Model {
+	if b.snap == nil {
+		return backend.NewModel(nil)
+	}
+	trees := make(map[string]*jsonapi.LayoutNode, len(b.layoutCache))
+	for tab, c := range b.layoutCache {
+		trees[tab] = c.root
+	}
+	return b.modelLocked(b.snap, trees)
 }
 
 // Poll refreshes on an interval until ctx ends.

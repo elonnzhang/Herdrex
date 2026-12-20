@@ -39,9 +39,7 @@ func (b *Backend) fresh(ctx context.Context) (*jsonapi.Snapshot, error) {
 }
 
 func (b *Backend) status() *backend.ServerStatusResult {
-	b.mu.Lock()
-	n := len(b.sigs)
-	b.mu.Unlock()
+	n := b.track.Sessions()
 	rev, minRev := int64(rex.APIRevision), int64(rex.APIMinRevision)
 	return &backend.ServerStatusResult{
 		PID:            int64(os.Getpid()),
@@ -57,19 +55,19 @@ func (b *Backend) status() *backend.ServerStatusResult {
 	}
 }
 
-func (b *Backend) sessions(ctx context.Context) ([]map[string]any, error) {
+func (b *Backend) sessions(ctx context.Context) ([]backend.SessionInfo, error) {
 	s, err := b.current(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := []map[string]any{}
+	out := []backend.SessionInfo{}
 	for _, w := range s.Workspaces {
-		out = append(out, map[string]any{"session_id": b.IDs.Rex("session", w.ID), "label": w.Label})
+		out = append(out, backend.SessionInfo{SessionID: b.IDs.Rex("session", w.ID), Label: w.Label})
 	}
 	return out, nil
 }
 
-func (b *Backend) view(ctx context.Context, sessionID string) (*rex.View, error) {
+func (b *Backend) view(ctx context.Context, sessionID string) (*backend.View, error) {
 	wid, err := b.herdrID(sessionID, "session")
 	if err != nil {
 		return nil, err
@@ -78,29 +76,16 @@ func (b *Backend) view(ctx context.Context, sessionID string) (*rex.View, error)
 	if err != nil {
 		return nil, err
 	}
-	var ws *jsonapi.Workspace
-	for i := range s.Workspaces {
-		if s.Workspaces[i].ID == wid {
-			ws = &s.Workspaces[i]
-		}
-	}
-	if ws == nil {
+	if workspace(s, wid) == nil {
 		return nil, rex.NewError("session_not_found", "unknown session "+sessionID, 404)
 	}
-	b.mu.Lock()
-	rev := b.revs[wid]
-	b.mu.Unlock()
-	if rev == 0 {
-		rev = b.rev0
-	}
-	v := &rex.View{Revision: rev, SessionID: sessionID, Label: ws.Label, Windows: []rex.Window{}}
-	active := false
+	// The snapshot may be the last refresh's, and Herdr may have closed a
+	// tab or changed its panes since; the next refresh reports that.
+	trees := map[string]*jsonapi.LayoutNode{}
 	for _, t := range s.Tabs {
 		if t.WorkspaceID != wid {
 			continue
 		}
-		// The snapshot may be the last refresh's, and Herdr may have closed
-		// the tab or changed its panes since; the next refresh reports that.
 		l, err := b.H.Layout(ctx, t.ID)
 		if he := (*jsonapi.Error)(nil); errors.As(err, &he) && he.Code == "layout_not_found" {
 			continue
@@ -108,22 +93,16 @@ func (b *Backend) view(ctx context.Context, sessionID string) (*rex.View, error)
 		if err != nil {
 			return nil, err
 		}
-		panes, l := agree(t.ID, s.Panes, l)
-		if l == nil {
-			continue
-		}
-		floats := b.tabFloats(t.ID)
-		win := tabWindow(b.IDs, t, panes, l, floats)
-		b.applyWindowZoom(&win, t.ID, panes, l, floats)
-		v.Windows = append(v.Windows, win)
-		active = active || t.ID == ws.ActiveTabID
+		trees[t.ID] = l
 	}
-	b.setOwners(v)
-	if active {
-		a := b.IDs.Rex("window", ws.ActiveTabID)
-		v.ActiveWindowID = &a
+	b.mu.Lock()
+	m := b.modelLocked(s, trees)
+	b.mu.Unlock()
+	v, _ := b.track.View(m, sessionID)
+	if v.Revision == 0 { // before the refresh that tells Rex of the workspace
+		v.Revision = b.track.NextRev()
 	}
-	return v, nil
+	return &v, nil
 }
 
 // FocusPlace reads from the snapshot alone what the view gives as the active
@@ -227,8 +206,8 @@ func prune(n *jsonapi.LayoutNode, keep map[string]bool) *jsonapi.LayoutNode {
 	return &c
 }
 
-func (b *Backend) attach(ctx context.Context, c *rexsvr.Client, ids []string) ([]map[string]any, error) {
-	out := []map[string]any{}
+func (b *Backend) attach(ctx context.Context, c *rexsvr.Client, ids []string) ([]backend.AttachedSession, error) {
+	out := []backend.AttachedSession{}
 	seen := map[string]bool{}
 	for _, sid := range ids {
 		if seen[sid] {
@@ -245,7 +224,7 @@ func (b *Backend) attach(ctx context.Context, c *rexsvr.Client, ids []string) ([
 			return nil, err
 		}
 		b.Srv.Attach(c, sid)
-		out = append(out, map[string]any{"session": map[string]any{"session_id": sid, "label": v.Label}, "view": v})
+		out = append(out, backend.AttachedSession{Session: backend.SessionInfo{SessionID: sid, Label: backend.Val(v.Label)}, View: *v})
 	}
 	return out, nil
 }
@@ -258,74 +237,64 @@ func hAttachAll(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) 
 	return map[string]any{"sessions": ss}, err
 }
 
-func hAttach(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
-	sid := p.Str("session_id")
-	if _, err := b.herdrID(sid, "session"); err != nil {
+func (b *Backend) SessionAttach(ctx context.Context, c *rexsvr.Client, p *backend.SessionAttachParams) (*backend.SessionAttachResult, error) {
+	if _, err := b.herdrID(p.SessionID, "session"); err != nil {
 		return nil, err
 	}
-	r, err := b.attach(ctx, c, []string{sid})
+	r, err := b.attach(ctx, c, []string{p.SessionID})
 	if err != nil {
 		return nil, err
 	}
 	if len(r) == 0 {
-		return nil, rex.NewError("session_not_found", "unknown session "+sid, 404)
+		return nil, rex.NewError("session_not_found", "unknown session "+p.SessionID, 404)
 	}
-	return map[string]any{"client_id": c.ID, "view": r[0]["view"]}, nil
+	return &backend.SessionAttachResult{ClientID: c.ID, View: r[0].View}, nil
 }
 
-func hBootstrap(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
-	requests, err := bootstrapRequests(p["data_tickets"])
-	if err != nil {
-		return nil, err
+func (b *Backend) SessionBootstrap(ctx context.Context, c *rexsvr.Client, p *backend.SessionBootstrapParams) (*backend.SessionBootstrapResult, error) {
+	if len(p.DataTickets) > 8 {
+		return nil, rex.NewError(rex.CodeBadRequest, "data_tickets must be an array of at most 8 entries", 400)
 	}
-	if err := b.Srv.AttachAll(c, p.Str("event_scope")); err != nil {
+	for _, dt := range p.DataTickets {
+		if dt.CreatorName == "" || dt.DataRefID == "" {
+			return nil, rex.NewError(rex.CodeBadRequest, "data_tickets entries need creator_name and data_ref_id strings, and an optional subprotocol string", 400)
+		}
+	}
+	if err := b.Srv.AttachAll(c, p.EventScope); err != nil {
 		return nil, err
 	}
 	ss, err := b.sessions(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]any{
-		"client_id":        c.ID,
-		"server_status":    b.status(),
-		"attach_all":       map[string]any{"sessions": ss},
-		"selected_session": nil,
-	}
-	if raw, ok := p["attach_session_ids"].([]any); ok {
-		var ids []string
-		for _, x := range raw {
-			if s, ok := x.(string); ok {
-				ids = append(ids, s)
+	out := &backend.SessionBootstrapResult{ClientID: c.ID, ServerStatus: *b.status(), AttachAll: backend.SessionAttachAllResult{Sessions: ss}}
+	var attached []backend.AttachedSession
+	if p.AttachSessionIDs != nil {
+		if attached, err = b.attach(ctx, c, p.AttachSessionIDs); err != nil {
+			return nil, err
+		}
+		out.AttachedSessions = attached
+	} else {
+		pick, found := backend.Val(p.PreferredSessionID), false
+		for _, s := range ss {
+			if s.SessionID == pick {
+				found = true
 			}
 		}
-		a, err := b.attach(ctx, c, ids)
-		if err != nil {
-			return nil, err
+		if !found && len(ss) > 0 {
+			pick, found = ss[0].SessionID, true
 		}
-		out["attached_sessions"] = a
-		b.bootstrapTickets(ctx, c, out, a, requests)
-		return out, nil
-	}
-	pick, found := p.Str("preferred_session_id"), false
-	for _, s := range ss {
-		if s["session_id"] == pick {
-			found = true
+		if found {
+			if attached, err = b.attach(ctx, c, []string{pick}); err != nil {
+				return nil, err
+			}
+			if len(attached) == 0 {
+				return nil, rex.NewError(rex.CodeSessionNotFound, "unknown session "+pick, 404)
+			}
+			out.SelectedSession = &backend.SelectedSession{Session: attached[0].Session, View: attached[0].View}
 		}
 	}
-	if !found && len(ss) > 0 {
-		pick, found = ss[0]["session_id"].(string), true
-	}
-	if found {
-		a, err := b.attach(ctx, c, []string{pick})
-		if err != nil {
-			return nil, err
-		}
-		if len(a) == 0 {
-			return nil, rex.NewError(rex.CodeSessionNotFound, "unknown session "+pick, 404)
-		}
-		out["selected_session"] = a[0]
-		b.bootstrapTickets(ctx, c, out, a, requests)
-	}
+	out.DataTickets = backend.BootstrapTickets(ctx, b.Srv, c, attached, p.DataTickets)
 	return out, nil
 }
 
@@ -339,7 +308,7 @@ func (b *Backend) ServerStatus(context.Context, *rexsvr.Client) (*backend.Server
 }
 
 func (b *Backend) SessionView(ctx context.Context, _ *rexsvr.Client, p *backend.SessionViewParams) (*backend.SessionViewResult, error) {
-	return typed[backend.View](b.view(ctx, p.SessionID))
+	return b.view(ctx, p.SessionID)
 }
 
 // ClientGone drops the client's unfinished selections and lets Common
