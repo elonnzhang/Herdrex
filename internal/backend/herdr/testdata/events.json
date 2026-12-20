@@ -102,18 +102,6 @@
           "session_id": "session/w1"
         },
         "type": "session_event"
-      },
-      {
-        "payload": {
-          "event": {
-            "payload": {
-              "revision": "\u003crevision\u003e"
-            },
-            "type": "session_view_changed"
-          },
-          "session_id": "session/w1"
-        },
-        "type": "session_event"
       }
     ]
   },

@@ -88,7 +88,7 @@ show.
 | `Size` | pane size, cell size Common applied | zero | zero |
 | `Foreground` | ps or pane process | hc foreground | the last pane.process_info read; see below |
 | `Status` | OSC 7501 reports herdrex keeps | hc status | nil; see below |
-| `Hidden` | "" | "" | the workspace's snapshot, without agent fields |
+| `Hidden` | "" | "" | the workspace's snapshot, without agent fields and directories |
 
 ## How the odd parts map in
 
@@ -113,9 +113,10 @@ floating ones, and its `Focus` is the pane the snapshot names focused, or
 none.
 
 **Herdr's revisions.** Herdr's bridge gave a session a new revision when
-anything in its snapshot changed, such as a pane's directory or Herdr's own
-focus flags, even when the view stayed the same. `Hidden` carries the
-snapshot, so it still does.
+anything in its snapshot changed, such as Herdr's own focus flags, even when
+the view stayed the same. `Hidden` carries the snapshot, so it still does,
+except for directories: when only a pane's directory changes, native Rex
+sends pwd_changed and no session_view_changed, and so does Herdr.
 
 **hc's machines.** One hc backend may show several machines. Each block's
 `Pwd` names its own machine, remote session labels keep their `@machine/`

@@ -153,9 +153,10 @@ func (b *Backend) BlockFiles(context.Context, backend.BlockTarget) (backend.File
 }
 
 // signatures hashes each workspace's state in the snapshot, for the model's
-// Hidden: a change the view does not show, such as a pane's directory, still
-// gives the session a new revision. Agent status and agent names are left
-// out.
+// Hidden: a change the view does not show, such as Herdr's own focus flags,
+// still gives the session a new revision. Agent status, agent names and
+// directories are left out: native Rex sends pwd_changed and no
+// session_view_changed when only a directory changed.
 func signatures(s *jsonapi.Snapshot) map[string]string {
 	out := map[string]string{}
 	for _, w := range s.Workspaces {
@@ -174,6 +175,7 @@ func signatures(s *jsonapi.Snapshot) map[string]string {
 		for _, p := range s.Panes {
 			if p.WorkspaceID == w.ID {
 				p.AgentStatus, p.Agent, p.DisplayAgent = "", "", ""
+				p.CWD, p.ForegroundCWD = "", ""
 				part.P = append(part.P, p)
 			}
 		}
