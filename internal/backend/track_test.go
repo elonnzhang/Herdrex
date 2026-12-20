@@ -198,3 +198,18 @@ func TestTrackerTitlePwdOwner(t *testing.T) {
 	checkEvents(t, "title_changed", named(evs, "title_changed"), `{"title":"gone"}`)
 	checkEvents(t, "pwd_changed", named(evs, "pwd_changed"), `{"pwd":"file://h/tmp"}`)
 }
+
+// A block that joins a session reports its directory and title there under
+// ChangesOnly too, as native Rex does: a new split sent pwd_changed for its
+// shell's directory, and a block moved by session.transfer_window sent its
+// process, title and directory to the session it joined.
+func TestTrackerChangesOnlyJoinedBlockState(t *testing.T) {
+	r := newTrackRig(t)
+	tr := NewTracker(func(string) string { return "" }, TrackerOptions{FullForm: true, ChangesOnly: true})
+	b1 := ModelBlock{ID: "block:1", Pwd: "file://h/w", Foreground: shellAt(10, "/w")}
+	b2 := ModelBlock{ID: "block:2", Title: "scentitle", Pwd: "file://h/usr", Foreground: shellAt(20, "/usr")}
+	r.send(t, tr.Apply(NewModel([]ModelSession{{ID: "session:1", ActiveWindow: "window:1", Windows: []ModelWindow{window("window:1", b1)}}}), noExit))
+	evs := r.send(t, tr.Apply(NewModel([]ModelSession{{ID: "session:1", ActiveWindow: "window:1", Windows: []ModelWindow{window("window:1", b1, b2)}}}), noExit))
+	checkEvents(t, "title_changed", named(evs, "title_changed"), `{"title":"scentitle","owner":{"pid":20,"name":"zsh"}}`)
+	checkEvents(t, "pwd_changed", named(evs, "pwd_changed"), `{"pwd":"file://h/usr","owner":{"pid":20,"name":"zsh"}}`)
+}

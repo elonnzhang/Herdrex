@@ -50,12 +50,10 @@ type TrackerOptions struct {
 	// session) in block_closed, as native Rex does, and orders the changes
 	// of a session as Herdr's bridge did (sessionDiffLocked).
 	FullForm bool
-	// ChangesOnly reports a block's terminal state only as it changes: the
-	// first model's blocks have no process reported yet, and a block that
-	// joins a session gets its block_created and its process_changed, but
-	// not its title, directory or program status. A
-	// refresh compares each block's process with the one last reported, which
-	// ProcessChanged may have reported since the last model.
+	// ChangesOnly reports a block's process only as it changes: the first
+	// model's blocks have no process reported yet, and a refresh compares
+	// each block's process with the one last reported, which ProcessChanged
+	// may have reported since the last model.
 	ChangesOnly bool
 }
 
@@ -229,9 +227,6 @@ func (t *Tracker) createdLocked(es *Events, sid string, b *ModelBlock) {
 	gen := t.procs[b.ID].gen + 1
 	t.procs[b.ID] = procOf(gen, b.Foreground)
 	es.block(sid, b.ID, ProcessChanged{Generation: gen, Foreground: b.Foreground})
-	if t.opts.ChangesOnly {
-		return
-	}
 	if b.Title != "" {
 		es.block(sid, b.ID, TitleChanged{Title: b.Title, Owner: ownerOf(b.Foreground)})
 	}

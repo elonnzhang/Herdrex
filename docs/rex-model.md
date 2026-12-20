@@ -169,11 +169,12 @@ machine field. Nothing shared reads one.
   changes one refresh finds together: blocks whose program exited close
   first, and closed windows and the active window come before the session's
   label and closed blocks. Native Rex sends one change at a time, so this
-  order is untested against it. `ChangesOnly` reports a block's state only
+  order is untested against it. `ChangesOnly` reports a block's process only
   as it changes: a block of the first model has no process reported, so
-  Herdr's first read is generation 1; a block that joins a session gets
-  only its block_created and its process_changed; and a refresh compares a process with the one last reported, which
-  `ProcessChanged` may have sent since.
+  Herdr's first read is generation 1, and a refresh compares a process with
+  the one last reported, which `ProcessChanged` may have sent since. A
+  block that joins a session reports its title and directory there all the
+  same, as native Rex does for a new split and a moved window.
 - **A moved block's process.** A session that a block joins hears of its
   process with the next generation, as native Rex does: after
   session.transfer_window of a block at generation 3, the session it joined
