@@ -48,6 +48,7 @@
                   "cwd": "/tmp/pin",
                   "name": "nvim",
                   "pid": 77,
+                  "user": "\u003cuser\u003e",
                   "user_id": "\u003cuid\u003e"
                 },
                 "generation": 2

@@ -2,6 +2,7 @@ package hc
 
 import (
 	"encoding/json"
+	"os/user"
 	"testing"
 	"time"
 
@@ -31,5 +32,23 @@ func TestChildExitedErrorForStatus(t *testing.T) {
 		if string(raw) != c.want {
 			t.Errorf("child_exited = %s; want %s", raw, c.want)
 		}
+	}
+}
+
+// A local terminal's foreground names its user, as native Rex's
+// process_changed does ("user":"elon" next to "user_id":501); a remote
+// one leaves it out.
+func TestForegroundNamesLocalUser(t *testing.T) {
+	u, err := user.Current()
+	if err != nil {
+		t.Skip(err)
+	}
+	b := New(nil, "core", "")
+	fg := b.foreground(hcctl.Terminal{Address: "t1", Foreground: &hcctl.Foreground{PID: 42, Name: "zsh"}})
+	if fg == nil || fg.User == nil || *fg.User != u.Username {
+		t.Fatalf("foreground = %+v; want user %s", fg, u.Username)
+	}
+	if fg := b.foreground(hcctl.Terminal{Address: "gpu/t1", Host: "gpu", Foreground: &hcctl.Foreground{PID: 42, Name: "zsh"}}); fg.User != nil {
+		t.Fatalf("remote foreground user = %s; want none", *fg.User)
 	}
 }

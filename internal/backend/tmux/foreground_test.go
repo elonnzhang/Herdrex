@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -192,5 +193,24 @@ func TestForegroundUnknownPaneIsNull(t *testing.T) {
 	}
 	if fg := b.foreground(b.foregroundOf("%9", tmuxctl.Pane{PID: 42, CurrentCommand: "zsh", CurrentPath: "/tmp"}), "/tmp"); fg == nil || fg.PID != 42 || fg.Name != "zsh" {
 		t.Fatalf("foreground = %+v; want pid 42 zsh", fg)
+	}
+}
+
+// A local pane's foreground names its user, as native Rex's process_changed
+// does ("user":"elon" next to "user_id":501); a remote one leaves it out.
+func TestForegroundNamesLocalUser(t *testing.T) {
+	u, err := user.Current()
+	if err != nil {
+		t.Skip(err)
+	}
+	b := New(tmuxctl.NewFakeServer(), "fake")
+	t.Cleanup(b.Close)
+	fg := b.foreground(tmuxctl.Foreground{PID: 42, Name: "zsh"}, "/tmp")
+	if fg == nil || fg.User == nil || *fg.User != u.Username {
+		t.Fatalf("foreground = %+v; want user %s", fg, u.Username)
+	}
+	b.Files = backend.LocalFiles{}
+	if fg := b.foreground(tmuxctl.Foreground{PID: 42, Name: "zsh"}, "/tmp"); fg.User != nil {
+		t.Fatalf("remote foreground user = %s; want none", *fg.User)
 	}
 }

@@ -86,6 +86,7 @@
                   "argv0": "-zsh",
                   "name": "zsh",
                   "pid": 41,
+                  "user": "\u003cuser\u003e",
                   "user_id": "\u003cuid\u003e"
                 },
                 "generation": 2
@@ -208,6 +209,7 @@
                   "cwd": "/tmp/pin/sub",
                   "name": "nvim",
                   "pid": 77,
+                  "user": "\u003cuser\u003e",
                   "user_id": "\u003cuid\u003e"
                 },
                 "generation": 3
@@ -613,6 +615,7 @@
                   "cwd": "/tmp/pin/sub",
                   "name": "zsh",
                   "pid": 1001,
+                  "user": "\u003cuser\u003e",
                   "user_id": "\u003cuid\u003e"
                 },
                 "generation": 1
@@ -796,6 +799,7 @@
                   "cwd": "/tmp/pin/sub",
                   "name": "zsh",
                   "pid": 1002,
+                  "user": "\u003cuser\u003e",
                   "user_id": "\u003cuid\u003e"
                 },
                 "generation": 1
@@ -1039,6 +1043,7 @@
                   "cwd": "/tmp/pin",
                   "name": "zsh",
                   "pid": 51,
+                  "user": "\u003cuser\u003e",
                   "user_id": "\u003cuid\u003e"
                 },
                 "generation": 1

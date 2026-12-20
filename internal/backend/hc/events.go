@@ -85,20 +85,22 @@ func statusChanged(rec backend.TerminalProgramStatusResultRecord) backend.Progra
 }
 
 // foreground is the terminal's foreground process as process_changed and
-// process report it, without the user name, or nil when it has none. The
-// user is this process's on a local core, and 0, which Rex reports for a
-// process whose user it cannot see, elsewhere.
+// process report it, or nil when it has none. The user is this process's on
+// a local core, and user ID 0 with no name, which Rex reports for a process
+// whose user it cannot see, elsewhere.
 func (b *Backend) foreground(t hcctl.Terminal) *backend.Child {
 	if t.Foreground == nil {
 		return nil
 	}
 	var uid int64
+	var uname *string
 	if b.local(t) {
-		uid = int64(os.Getuid())
+		uid, uname = int64(os.Getuid()), backend.LocalUser()
 	}
 	return &backend.Child{
 		PID:    int64(t.Foreground.PID),
 		UserID: uid,
+		User:   uname,
 		Name:   t.Foreground.Name,
 		Cwd:    backend.Optional(t.Foreground.CWD),
 		Argv0:  backend.Optional(t.Foreground.Argv0()),
