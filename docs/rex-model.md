@@ -144,7 +144,9 @@ machine field. Nothing shared reads one.
   Herdr's agent state), so they share only `StatusAttention`. Herdr leaves
   `Status` nil, since it never sent a block's status when the block came.
 - **When a process counts as changed.** The diff compares the foreground's
-  pid and name. Argv0 counts only against what was last reported, so a ps
+  pid, name and directory. Native Rex reports a shell that only changed
+  directory again: after cd /usr it sent pwd_changed, then process_changed
+  with the next generation, the same pid and cwd /usr. Argv0 counts only against what was last reported, so a ps
   read that adds an argv0 to the same process makes no event in a refresh.
   Herdr's snapshot has no foreground. A refresh reads pane.process_info for
   each pane whose title or directory changed, before it takes its lock, and

@@ -30,16 +30,16 @@ type Tracker struct {
 
 // proc is what process_changed last reported for a block.
 type proc struct {
-	gen         int64
-	pid         int64
-	name, argv0 string
+	gen              int64
+	pid              int64
+	name, argv0, cwd string
 }
 
 func procOf(gen int64, fg *Child) proc {
 	if fg == nil {
 		return proc{gen: gen}
 	}
-	return proc{gen: gen, pid: fg.PID, name: fg.Name, argv0: Val(fg.Argv0)}
+	return proc{gen: gen, pid: fg.PID, name: fg.Name, argv0: Val(fg.Argv0), cwd: Val(fg.Cwd)}
 }
 
 // TrackerOptions are where a backend's block events differ from those hc
@@ -284,9 +284,9 @@ func (t *Tracker) movesLocked(es *Events, m *Model) {
 }
 
 // blockDiffsLocked adds the block events of the blocks in both models: a new
-// title, directory, process or size. A process counts as new when its pid
-// or name is, or with ChangesOnly when they are not the ones last reported;
-// processLocked drops one already reported.
+// title, directory, process or size. A process counts as new when its pid,
+// name or directory is, or with ChangesOnly when they are not the ones last
+// reported; processLocked drops one already reported.
 func (t *Tracker) blockDiffsLocked(es *Events, prev, m *Model) {
 	for _, s := range m.Sessions {
 		for _, w := range s.Windows {
@@ -306,7 +306,7 @@ func (t *Tracker) blockDiffsLocked(es *Events, prev, m *Model) {
 				if t.opts.ChangesOnly {
 					o = t.procs[cb.ID]
 				}
-				if c := procOf(0, cb.Foreground); o.pid != c.pid || o.name != c.name {
+				if c := procOf(0, cb.Foreground); o.pid != c.pid || o.name != c.name || o.cwd != c.cwd {
 					t.processLocked(es, s.ID, cb.ID, cb.Foreground)
 				}
 				if ob.Size.Cols != cb.Size.Cols || ob.Size.Rows != cb.Size.Rows {
@@ -406,7 +406,7 @@ func (t *Tracker) sessionDiffLocked(es *Events, ps, cs *ModelSession, m *Model, 
 func (t *Tracker) processLocked(es *Events, sid, block string, fg *Child) {
 	last, seen := t.procs[block]
 	next := procOf(last.gen+1, fg)
-	if seen && last.pid == next.pid && last.name == next.name && last.argv0 == next.argv0 {
+	if seen && last.pid == next.pid && last.name == next.name && last.argv0 == next.argv0 && last.cwd == next.cwd {
 		return
 	}
 	t.procs[block] = next

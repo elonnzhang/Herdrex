@@ -153,3 +153,27 @@ func TestTrackerMovedBlockNextGeneration(t *testing.T) {
 	checkEvents(t, "process_changed", named(evs, "process_changed"),
 		`{"generation":2,"foreground":{"pid":30,"user_id":501,"name":"zsh","argv0":"-zsh","cwd":"/w"}}`)
 }
+
+// A foreground process that only changes directory is reported again, as
+// native Rex does: after cd /usr in zsh, it sent pwd_changed and then
+// process_changed with the next generation, the same pid and cwd /usr.
+func TestTrackerProcessNewDirectory(t *testing.T) {
+	for _, opts := range []TrackerOptions{{}, {FullForm: true, ChangesOnly: true}} {
+		r := newTrackRig(t)
+		tr := NewTracker(func(string) string { return "" }, opts)
+		model := func(cwd string) *Model {
+			b := ModelBlock{ID: "block:1", Pwd: "file://h" + cwd, Foreground: shellAt(10, cwd)}
+			return NewModel([]ModelSession{{ID: "session:1", ActiveWindow: "window:1", Windows: []ModelWindow{window("window:1", b)}}})
+		}
+		r.send(t, tr.Apply(model("/w"), noExit))
+		r.send(t, tr.ProcessChanged("session:1", "block:1", shellAt(10, "/w")))
+		evs := r.send(t, tr.Apply(model("/usr"), noExit))
+		var names []string
+		for _, e := range evs {
+			names = append(names, e.Type)
+		}
+		checkEvents(t, "events", names, "pwd_changed", "process_changed")
+		checkEvents(t, "process_changed", named(evs, "process_changed"),
+			`{"generation":2,"foreground":{"pid":10,"user_id":501,"name":"zsh","argv0":"-zsh","cwd":"/usr"}}`)
+	}
+}
