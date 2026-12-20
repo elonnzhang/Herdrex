@@ -180,3 +180,38 @@ func TestResolveTargetsAsNativeRex(t *testing.T) {
 		t.Errorf("complete al\n got %s\nwant %s", got, want)
 	}
 }
+
+// Native Rex rejects a context id that is not a full id of its kind before
+// it reads anything else of the request.
+func TestTargetContextIDs(t *testing.T) {
+	m, _ := nativeTargetModel()
+	model := func() (*Model, error) { return m, nil }
+	for _, tc := range []struct{ req, want string }{
+		{`{"kinds":["block"],"queries":[""],"context":{"block_id":"nope"}}`, `netapi: decoding args for "target.resolve": block ID must start with "block:": "nope"`},
+		{`{"kinds":["block"],"queries":[""],"context":{"block_id":""}}`, `netapi: decoding args for "target.resolve": block ID must start with "block:": ""`},
+		{`{"kinds":["block"],"queries":[""],"context":{"block_id":"block:bad"}}`, `netapi: decoding args for "target.resolve": invalid block ID UUID: invalid UUID length: 3`},
+		{`{"kinds":["block"],"queries":[""],"context":{"session_id":"Session:0000000a-0000-7000-8000-00000000a001"}}`, `netapi: decoding args for "target.resolve": session ID must start with "session:": "Session:0000000a-0000-7000-8000-00000000a001"`},
+		{`{"kinds":["pane"],"queries":["a\u0007"],"context":{"block_id":"nope"}}`, `netapi: decoding args for "target.resolve": block ID must start with "block:": "nope"`},
+		{`{"kinds":["client"],"queries":[""],"context":{"client_id":"nope"}}`, `netapi: decoding args for "target.resolve": client ID must start with "client:": "nope"`},
+	} {
+		var p TargetResolveParams
+		if err := json.Unmarshal([]byte(tc.req), &p); err != nil {
+			t.Fatal(err)
+		}
+		_, err := ResolveTargets(&p, model, nil)
+		if msg := errMessage(t, err); msg != tc.want {
+			t.Errorf("%s: %q, want %q", tc.req, msg, tc.want)
+		}
+	}
+	var p TargetCompleteParams
+	_ = json.Unmarshal([]byte(`{"kinds":["pane"],"prefix":"","context":{"client_id":"client:zz"}}`), &p)
+	_, err := CompleteTargets(&p, model, nil)
+	if msg, want := errMessage(t, err), `netapi: decoding args for "target.complete": invalid client ID UUID: invalid UUID length: 2`; msg != want {
+		t.Errorf("complete: %q, want %q", msg, want)
+	}
+	var ok TargetResolveParams
+	_ = json.Unmarshal([]byte(`{"kinds":["session"],"queries":[""],"context":{"block_id":"block:0000000A-0000-7000-8000-00000000C003"}}`), &ok)
+	if res, err := ResolveTargets(&ok, model, nil); err != nil || res.Results[0].Status != "resolved" {
+		t.Errorf("upper-case UUID in context: %+v, %v", res, err)
+	}
+}

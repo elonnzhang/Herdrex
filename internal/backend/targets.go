@@ -145,6 +145,9 @@ type targetSearch struct {
 // ResolveTargets answers target.resolve from the backend's model, read once
 // the request is found valid, and the server's clients.
 func ResolveTargets(params *TargetResolveParams, model func() (*Model, error), clients []*server.Client) (*TargetResolveResult, error) {
+	if err := checkContextIDs("target.resolve", params.Context); err != nil {
+		return nil, err
+	}
 	var p P
 	if err := Convert(params, &p); err != nil {
 		return nil, err
@@ -191,6 +194,9 @@ func ResolveTargets(params *TargetResolveParams, model func() (*Model, error), c
 // order of kinds; within a kind labels sorted ignoring case, then positions
 // in order, then short ids sorted.
 func CompleteTargets(params *TargetCompleteParams, model func() (*Model, error), clients []*server.Client) (*TargetCompleteResult, error) {
+	if err := checkContextIDs("target.complete", params.Context); err != nil {
+		return nil, err
+	}
 	var p P
 	if err := Convert(params, &p); err != nil {
 		return nil, err
@@ -243,6 +249,32 @@ func CompleteTargets(params *TargetCompleteParams, model func() (*Model, error),
 		return nil, err
 	}
 	return &res, nil
+}
+
+// checkContextIDs rejects a context id that is not a full id of its kind,
+// as native Rex does when it decodes the request, before anything else.
+func checkContextIDs(method string, c *Context) error {
+	if c == nil {
+		return nil
+	}
+	for _, f := range []struct {
+		kind string
+		id   *string
+	}{{"session", c.SessionID}, {"block", c.BlockID}, {"client", c.ClientID}} {
+		if f.id == nil {
+			continue
+		}
+		var why string
+		if rest, ok := strings.CutPrefix(*f.id, f.kind+":"); !ok {
+			why = fmt.Sprintf("%s ID must start with %q: %q", f.kind, f.kind+":", *f.id)
+		} else if _, err := uuid.Parse(rest); err != nil {
+			why = fmt.Sprintf("invalid %s ID UUID: %v", f.kind, err)
+		} else {
+			continue
+		}
+		return badRequest(fmt.Sprintf("netapi: decoding args for %q: %s", method, why))
+	}
+	return nil
 }
 
 // newTargetSearch checks the scope, reads the model and sets up the search.
