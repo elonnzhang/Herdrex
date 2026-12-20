@@ -1,8 +1,10 @@
 package backend
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/elonnzhang/herdrex/pkg/rex"
@@ -56,7 +58,8 @@ func TestValidateTargetScope(t *testing.T) {
 func TestCanonicalFullID(t *testing.T) {
 	for q, want := range map[string][2]string{
 		"block:6F9619FF-8B86-D011-B42D-00C04FC964FF":    {"block", "block:6f9619ff-8b86-d011-b42d-00c04fc964ff"},
-		"Session:6f9619ff8b86d011b42d00c04fc964ff":      {"session", "session:6f9619ff-8b86-d011-b42d-00c04fc964ff"},
+		"session:6f9619ff8b86d011b42d00c04fc964ff":      {"session", "session:6f9619ff-8b86-d011-b42d-00c04fc964ff"},
+		"Session:6f9619ff-8b86-d011-b42d-00c04fc964ff":  {"", ""}, // native Rex reads the kind in lower case only
 		"client:{6f9619ff-8b86-d011-b42d-00c04fc964ff}": {"client", "client:6f9619ff-8b86-d011-b42d-00c04fc964ff"},
 		"window:nope": {"", ""},
 		"pane:6f9619ff-8b86-d011-b42d-00c04fc964ff": {"", ""},
@@ -97,4 +100,83 @@ func errMessage(t *testing.T, err error) string {
 		t.Fatalf("err = %v, want a bad_request (400)", err)
 	}
 	return re.Message
+}
+
+// The answers below are native Rex's, from a server with these two sessions,
+// ids aside.
+func nativeTargetModel() (*Model, map[string]string) {
+	ids := map[string]string{}
+	id := func(name, kind, tail string) string {
+		v := kind + ":0000000a-0000-7000-8000-00000000" + tail
+		ids[name] = v
+		return v
+	}
+	win := func(name, label, tail, block, blabel, btail string) ModelWindow {
+		b := id(block, "block", btail)
+		return ModelWindow{View: WindowInfo{WindowID: Ptr(id(name, "window", tail)), Label: Ptr(label)}, Focus: b, Blocks: []ModelBlock{{ID: b, Label: blabel}}}
+	}
+	m := NewModel([]ModelSession{
+		{ID: id("S1", "session", "a001"), Label: "tqone", Windows: []ModelWindow{
+			win("W1", "alpha", "b001", "B1", "b1", "c001"), win("W2", "beta", "b002", "B2", "shared", "c002")}},
+		{ID: id("S2", "session", "a002"), Label: "tqtwo", Windows: []ModelWindow{
+			win("W3", "gamma", "b003", "B3", "b3", "c003"), win("W4", "alpha", "b004", "B4", "shared", "c004")}},
+	})
+	m.Sessions[0].ActiveWindow = ids["W2"]
+	m.Sessions[1].ActiveWindow = ids["W4"]
+	ids["stale"] = "block:00000000-0000-7000-8000-000000000001"
+	return m, ids
+}
+
+func TestResolveTargetsAsNativeRex(t *testing.T) {
+	m, ids := nativeTargetModel()
+	sub := func(s string) string {
+		for k, v := range ids {
+			s = strings.ReplaceAll(s, "<"+k+">", v)
+		}
+		return s
+	}
+	b1 := `{"kind":"block","session_id":"<S1>","window_id":"<W1>","block_id":"<B1>","label":"b1","where":"window 1 of tqone"}`
+	for _, tc := range []struct {
+		req  string
+		want string
+	}{
+		{`{"kinds":["block"],"queries":["<S1>","b1","Block:` + strings.TrimPrefix(ids["B1"], "block:") + `"]}`,
+			`[{"query":"<S1>","status":"not_found","reason":"\"<S1>\" is a session ID, not a block"},{"query":"b1","status":"resolved","target":` + b1 + `},{"query":"Block:` + strings.TrimPrefix(ids["B1"], "block:") + `","status":"not_found"}]`},
+		{`{"kinds":["window","block"],"queries":["nope","+1","<S1>"]}`,
+			`[{"query":"nope","status":"not_found","reason":"no window or block matched"},{"query":"+1","status":"not_found","reason":"no window or block matched"},{"query":"<S1>","status":"not_found","reason":"\"<S1>\" is a session ID; expected window or block"}]`},
+		{`{"kinds":["window"],"queries":["gamma","window:zz","<B1>"]}`,
+			`[{"query":"gamma","status":"resolved","target":{"kind":"window","session_id":"<S2>","window_id":"<W3>","label":"gamma","ordinal":1,"where":"in tqtwo"}},{"query":"window:zz","status":"not_found","reason":"\"window:zz\" is not a valid window ID"},{"query":"<B1>","status":"not_found","reason":"\"<B1>\" is a block ID, not a window"}]`},
+		{`{"kinds":["session","window","block"],"queries":["","<B1>","nope"],"context":{"session_id":"<S2>"}}`,
+			`[{"query":"","status":"resolved","target":{"kind":"block","session_id":"<S2>","window_id":"<W4>","block_id":"<B4>","label":"shared","where":"window 2"}},{"query":"<B1>","status":"not_found"},{"query":"nope","status":"not_found","reason":"no session, window, or block matched"}]`},
+		{`{"kinds":["session"],"queries":["window:abcdef","block:bad","<stale>"]}`,
+			`[{"query":"window:abcdef","status":"not_found","reason":"\"window:abcdef\" is a window ID, not a session"},{"query":"block:bad","status":"not_found","reason":"\"block:bad\" is not a valid block ID"},{"query":"<stale>","status":"not_found","reason":"no open block has ID \"<stale>\""}]`},
+		{`{"kinds":["window"],"queries":["1"],"scope":{"session":"block:bad"}}`,
+			`[{"query":"1","status":"not_found","reason":"session scope: \"block:bad\" is not a valid block ID"}]`},
+		{`{"kinds":["window"],"queries":["1"],"scope":{"session":"<stale>"}}`,
+			`[{"query":"1","status":"not_found","reason":"session scope: no open block has ID \"<stale>\""}]`},
+	} {
+		var p TargetResolveParams
+		if err := json.Unmarshal([]byte(sub(tc.req)), &p); err != nil {
+			t.Fatal(err)
+		}
+		res, err := ResolveTargets(&p, func() (*Model, error) { return m, nil }, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.req, err)
+		}
+		got, _ := json.Marshal(res.Results)
+		if want := sub(tc.want); string(got) != want {
+			t.Errorf("%s\n got %s\nwant %s", tc.req, got, want)
+		}
+	}
+	var p TargetCompleteParams
+	_ = json.Unmarshal([]byte(`{"kinds":["window"],"prefix":"al"}`), &p)
+	res, err := CompleteTargets(&p, func() (*Model, error) { return m, nil }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := json.Marshal(res.Completions)
+	want := sub(`[{"value":"alpha","form":"label","target":{"kind":"window","session_id":"<S1>","window_id":"<W1>","label":"alpha","ordinal":1,"where":"in tqone"}},{"value":"alpha","form":"label","target":{"kind":"window","session_id":"<S2>","window_id":"<W4>","label":"alpha","ordinal":2,"where":"in tqtwo"}}]`)
+	if string(got) != want {
+		t.Errorf("complete al\n got %s\nwant %s", got, want)
+	}
 }

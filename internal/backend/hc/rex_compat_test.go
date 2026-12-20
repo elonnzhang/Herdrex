@@ -851,7 +851,7 @@ drained:
 		} `json:"results"`
 	}
 	if err := c2.Call(t.Context(), "target.resolve", map[string]any{
-		"kinds": []string{"session"}, "queries": []string{strings.ToUpper(soleBID2)},
+		"kinds": []string{"session"}, "queries": []string{"block:" + strings.ToUpper(strings.TrimPrefix(soleBID2, "block:"))},
 	}, &rSess); err != nil {
 		t.Fatal(err)
 	}
