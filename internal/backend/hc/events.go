@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/url"
 	"os"
+	"strconv"
 	"sync"
 	"time"
 
@@ -68,6 +69,9 @@ func childExited(t hcctl.Terminal) backend.ChildExited {
 	p := backend.ChildExited{ExitCode: -1}
 	if t.ExitCode != nil {
 		p.ExitCode = int64(*t.ExitCode)
+		if p.ExitCode != 0 {
+			p.Error = new("exit status " + strconv.FormatInt(p.ExitCode, 10))
+		}
 	}
 	if t.Signal != "" {
 		p.Error = new("signal " + string(t.Signal))

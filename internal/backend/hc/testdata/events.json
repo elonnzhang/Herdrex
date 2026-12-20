@@ -1145,6 +1145,7 @@
               "creator_name": "com.superlogical.terminal",
               "name": "child_exited",
               "payload": {
+                "error": "exit status 3",
                 "exit_code": 3
               }
             },
