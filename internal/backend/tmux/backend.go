@@ -1097,7 +1097,9 @@ func (b *Backend) sessionOfAddr(addr string) string {
 }
 
 func (b *Backend) writeTerminalPaste(ctx context.Context, addr, text string) error {
-	safe := sanitizePasteText(text)
+	// Paste drops NULs, which set-buffer cannot hold, so a paste of NULs
+	// alone has nothing to send.
+	safe := strings.ReplaceAll(backend.SanitizePasteText(text), "\x00", "")
 	if safe == "" {
 		return nil
 	}
@@ -1109,25 +1111,12 @@ func (b *Backend) writeTerminalPaste(ctx context.Context, addr, text string) err
 	return tmuxError(b.D.Paste(ctx, addr, []byte(safe)))
 }
 
-// unwrapBracketedPaste returns the text of data that is one bracketed paste.
-func unwrapBracketedPaste(data string) (string, bool) {
-	inner, ok := strings.CutPrefix(data, pasteStart)
-	if !ok {
-		return "", false
-	}
-	inner, ok = strings.CutSuffix(inner, pasteEnd)
-	if !ok || strings.ContainsRune(inner, '\x1b') {
-		return "", false
-	}
-	return inner, true
-}
-
 func (b *Backend) TerminalWrite(ctx context.Context, _ *server.Client, t backend.BlockTarget, p *backend.TerminalWriteParams) (*backend.TerminalWriteResult, error) {
 	addr, _, err := b.checkBlockInSession(ctx, t.SessionID, t.BlockID)
 	if err != nil {
 		return nil, err
 	}
-	if inner, ok := unwrapBracketedPaste(p.Data); ok {
+	if inner, ok := backend.UnwrapBracketedPaste(p.Data); ok {
 		// Common pastes uploaded paths this way; whether the pane gets the
 		// markers depends on what its program asked for.
 		if err := b.writeTerminalPaste(ctx, addr, inner); err != nil {
@@ -1155,14 +1144,14 @@ func (b *Backend) BlockEvent(ctx context.Context, _ *server.Client, p *backend.B
 		if inner := k.Obj("key"); inner != nil {
 			k = inner
 		}
-		return b.writeTerminalInput(ctx, addr, encodeRexKey(k))
+		return b.writeTerminalInput(ctx, addr, backend.EncodeRexKey(k))
 	case "mouse":
-		if seq := b.paneMouseMode(addr).encode(encodeMouseEvent(payload)); len(seq) > 0 {
+		if seq := b.paneMouseMode(addr).encode(backend.EncodeMouseEvent(payload)); len(seq) > 0 {
 			return b.writeTerminalInput(ctx, addr, seq)
 		}
 		return nil
 	case "wheel":
-		seq, err := encodeWheelEvent(payload)
+		seq, err := backend.EncodeWheelEvent(payload)
 		if err != nil {
 			return err
 		}
@@ -1202,11 +1191,11 @@ func (b *Backend) ClientKey(ctx context.Context, _ *server.Client, p *backend.Cl
 		addr = a
 	}
 	for _, chord := range p.Prefix {
-		if err := b.writeTerminalInput(ctx, addr, encodeKeyChord(chord)); err != nil {
+		if err := b.writeTerminalInput(ctx, addr, backend.EncodeKeyChord(chord)); err != nil {
 			return &backend.ClientKeyResult{}, err
 		}
 	}
-	if err := b.writeTerminalInput(ctx, addr, encodeRexKey(keyParams(p.Key))); err != nil {
+	if err := b.writeTerminalInput(ctx, addr, backend.EncodeRexKey(keyParams(p.Key))); err != nil {
 		return &backend.ClientKeyResult{}, err
 	}
 	return &backend.ClientKeyResult{}, nil

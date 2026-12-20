@@ -271,20 +271,7 @@ func TestRexMultiWindowCreateOptionsSplitAndKeepLast(t *testing.T) {
 	}
 }
 
-func TestHardenedInputEncodersAndModes(t *testing.T) {
-	in := "hi\x1b[201~bad\x9b201~utf8\u009b中文🚀"
-	got := string(encodePasteFor(in, false))
-	if strings.ContainsRune(got, '\x1b') || strings.Contains(got, "\x9b") || strings.ContainsRune(got, '\u009b') {
-		t.Fatalf("unsanitized paste output: %q", got)
-	}
-	if !strings.Contains(got, "中文🚀") {
-		t.Fatalf("UTF-8 lost in paste output: %q", got)
-	}
-	bracketed := string(encodePasteFor("ok", true))
-	if bracketed != "\x1b[200~ok\x1b[201~" {
-		t.Fatalf("bracketed paste = %q", bracketed)
-	}
-
+func TestHardenedInputModes(t *testing.T) {
 	var mt mouseModeTracker
 	if mt.pasteEnabled() {
 		t.Fatal("paste mode should start false")
@@ -296,30 +283,6 @@ func TestHardenedInputEncodersAndModes(t *testing.T) {
 	mt.feed([]byte("\x1bc"))
 	if mt.pasteEnabled() || mt.enabled() {
 		t.Fatal("expected RIS reset to clear paste & mouse modes")
-	}
-
-	if seq := string(encodeRexKey(backend.P{"key": "tab", "mods": "shift", "text": "\t"})); seq != "\x1b[Z" {
-		t.Fatalf("Shift+Tab = %q, want \\x1b[Z", seq)
-	}
-
-	if seq := string(encodeMouseEvent(backend.P{"action": "press", "button": "left", "x": 4.0, "y": 2.0})); seq != "\x1b[<0;5;3M" {
-		t.Fatalf("mouse press = %q", seq)
-	}
-	if seq := string(encodeMouseEvent(backend.P{"action": "motion", "buttons": map[string]any{"right": true}, "x": 1.0, "y": 1.0})); seq != "\x1b[<34;2;2M" {
-		t.Fatalf("mouse motion drag = %q", seq)
-	}
-	if seq := string(encodeMouseEvent(backend.P{"action": "motion", "x": 1.0, "y": 1.0})); seq != "\x1b[<35;2;2M" {
-		t.Fatalf("mouse motion hover = %q", seq)
-	}
-
-	if seq, err := encodeWheelEvent(backend.P{"x": 3.0, "y": 10.0, "delta_x": 0.0, "delta_y": 0.0}); err != nil || len(seq) != 0 {
-		t.Fatalf("wheel zero delta = (%q, %v), want empty", seq, err)
-	}
-	if seq, err := encodeWheelEvent(backend.P{"x": 2.0, "y": 4.0, "delta_y": -1.0, "delta_mode": "line"}); err != nil || string(seq) != "\x1b[<64;3;5M" {
-		t.Fatalf("wheel up = (%q, %v)", seq, err)
-	}
-	if _, err := encodeWheelEvent(backend.P{"delta_y": 1.0, "delta_mode": "furlong"}); err == nil {
-		t.Fatal("expected unknown delta_mode error")
 	}
 }
 

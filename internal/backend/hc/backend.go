@@ -1024,7 +1024,7 @@ func (b *Backend) writeTerminalPaste(ctx context.Context, addr, block, text stri
 		return hcError(err)
 	}
 	h.waitPrimed(ctx)
-	if err := h.writeInput(encodePasteFor(text, h.reportsBracketedPaste())); err != nil {
+	if err := h.writeInput(backend.EncodePasteFor(text, h.reportsBracketedPaste())); err != nil {
 		return hcError(err)
 	}
 	return nil
@@ -1035,7 +1035,7 @@ func (b *Backend) TerminalWrite(ctx context.Context, _ *server.Client, t backend
 	if err != nil {
 		return nil, err
 	}
-	if inner, ok := unwrapBracketedPaste(p.Data); ok {
+	if inner, ok := backend.UnwrapBracketedPaste(p.Data); ok {
 		// Common pastes uploaded paths wrapped in bracketed paste markers;
 		// unwrap and re-encode according to the terminal's DECSET 2004 state.
 		if err := b.writeTerminalPaste(ctx, addr, t.BlockID, inner); err != nil {
@@ -1063,7 +1063,7 @@ func (b *Backend) BlockEvent(ctx context.Context, _ *server.Client, p *backend.B
 		if inner := k.Obj("key"); inner != nil {
 			k = inner
 		}
-		return b.writeTerminalInput(ctx, addr, p.BlockID, encodeRexKey(k))
+		return b.writeTerminalInput(ctx, addr, p.BlockID, backend.EncodeRexKey(k))
 	case "mouse":
 		h, _, err := b.ensureHub(ctx, addr, p.BlockID, false)
 		if err != nil {
@@ -1071,11 +1071,11 @@ func (b *Backend) BlockEvent(ctx context.Context, _ *server.Client, p *backend.B
 		}
 		h.waitPrimed(ctx)
 		if h.reportsMouse() {
-			return b.writeTerminalInput(ctx, addr, p.BlockID, encodeMouseEvent(payload))
+			return b.writeTerminalInput(ctx, addr, p.BlockID, backend.EncodeMouseEvent(payload))
 		}
 		return nil
 	case "wheel":
-		seq, err := encodeWheelEvent(payload)
+		seq, err := backend.EncodeWheelEvent(payload)
 		if err != nil {
 			return err
 		}
@@ -1127,11 +1127,11 @@ func (b *Backend) ClientKey(ctx context.Context, _ *server.Client, p *backend.Cl
 		addr, block = a, b.IDs.Rex("block", a)
 	}
 	for _, chord := range p.Prefix {
-		if err := b.writeTerminalInput(ctx, addr, block, encodeKeyChord(chord)); err != nil {
+		if err := b.writeTerminalInput(ctx, addr, block, backend.EncodeKeyChord(chord)); err != nil {
 			return &backend.ClientKeyResult{}, err
 		}
 	}
-	if err := b.writeTerminalInput(ctx, addr, block, encodeRexKey(keyParams(p.Key))); err != nil {
+	if err := b.writeTerminalInput(ctx, addr, block, backend.EncodeRexKey(keyParams(p.Key))); err != nil {
 		return &backend.ClientKeyResult{}, err
 	}
 	return &backend.ClientKeyResult{}, nil

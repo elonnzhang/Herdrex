@@ -35,8 +35,6 @@ const (
 	uploadStartTTL = 65 * time.Second
 )
 
-const pasteStart, pasteEnd = "\x1b[200~", "\x1b[201~"
-
 // uploadBatch is the files one group of upload_begin calls expects. Rex
 // types their paths into the terminal in index order once every file has
 // arrived, so Common keeps them until then.
