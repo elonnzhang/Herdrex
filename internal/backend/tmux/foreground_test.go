@@ -180,3 +180,17 @@ func TestForegroundWithoutPS(t *testing.T) {
 		t.Fatalf("process foreground = %+v, want name sleep argv0 sleep", p.Foreground)
 	}
 }
+
+// A pane whose process tmux does not name yet has no foreground, as native
+// Rex's first process_changed for a new block is {"generation":1,
+// "foreground":null}, not a process with pid 0 and no name.
+func TestForegroundUnknownPaneIsNull(t *testing.T) {
+	b := New(tmuxctl.NewFakeServer(), "fake")
+	t.Cleanup(b.Close)
+	if fg := b.foreground(b.foregroundOf("%9", tmuxctl.Pane{CurrentPath: "/tmp"}), "/tmp"); fg != nil {
+		t.Fatalf("foreground = %+v; want nil", *fg)
+	}
+	if fg := b.foreground(b.foregroundOf("%9", tmuxctl.Pane{PID: 42, CurrentCommand: "zsh", CurrentPath: "/tmp"}), "/tmp"); fg == nil || fg.PID != 42 || fg.Name != "zsh" {
+		t.Fatalf("foreground = %+v; want pid 42 zsh", fg)
+	}
+}

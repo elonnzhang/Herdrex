@@ -410,12 +410,7 @@
               "creator_name": "com.superlogical.terminal",
               "name": "process_changed",
               "payload": {
-                "foreground": {
-                  "cwd": "/tmp/pin",
-                  "name": "",
-                  "pid": 0,
-                  "user_id": "\u003cuid\u003e"
-                },
+                "foreground": null,
                 "generation": 1
               }
             },
@@ -598,12 +593,7 @@
               "creator_name": "com.superlogical.terminal",
               "name": "process_changed",
               "payload": {
-                "foreground": {
-                  "cwd": "/tmp/pin",
-                  "name": "",
-                  "pid": 0,
-                  "user_id": "\u003cuid\u003e"
-                },
+                "foreground": null,
                 "generation": 1
               }
             },
@@ -856,12 +846,7 @@
               "creator_name": "com.superlogical.terminal",
               "name": "process_changed",
               "payload": {
-                "foreground": {
-                  "cwd": "/tmp/pin",
-                  "name": "",
-                  "pid": 0,
-                  "user_id": "\u003cuid\u003e"
-                },
+                "foreground": null,
                 "generation": 1
               }
             },
@@ -988,12 +973,7 @@
               "creator_name": "com.superlogical.terminal",
               "name": "process_changed",
               "payload": {
-                "foreground": {
-                  "cwd": "/tmp/pin/sub",
-                  "name": "",
-                  "pid": 0,
-                  "user_id": "\u003cuid\u003e"
-                },
+                "foreground": null,
                 "generation": 1
               }
             },
