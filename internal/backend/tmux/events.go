@@ -90,7 +90,7 @@ func statusRecordOf(s statusState) backend.TerminalProgramStatusResultRecord {
 	r := s.report
 	rec := backend.TerminalProgramStatusResultRecord{
 		State:     string(r.State),
-		UpdatedAt: s.at.UTC().Format(time.RFC3339Nano),
+		UpdatedAt: s.at.Local().Format(time.RFC3339Nano),
 		App:       backend.Optional(r.App),
 		Title:     backend.Optional(r.Title),
 		Msg:       backend.Optional(r.Message),

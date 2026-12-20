@@ -221,7 +221,7 @@ func (b *Backend) statusRecordLocked(t hcctl.Terminal) *backend.TerminalProgramS
 	}
 	rec := &backend.TerminalProgramStatusResultRecord{
 		State:     s.status.State,
-		UpdatedAt: s.at.UTC().Format(time.RFC3339Nano),
+		UpdatedAt: s.at.Local().Format(time.RFC3339Nano),
 	}
 	// The fields of the program's report, as native Rex keeps them: kind
 	// only for blocked, effective_app is app for the root record.

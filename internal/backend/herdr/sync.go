@@ -125,7 +125,7 @@ func (b *Backend) statusRecord(p jsonapi.Pane) *backend.TerminalProgramStatusRes
 		s = status{state: p.AgentStatus, at: time.Now()}
 		b.statuses[p.ID] = s
 	}
-	rec := &backend.TerminalProgramStatusResultRecord{State: s.state, UpdatedAt: s.at.UTC().Format(time.RFC3339Nano)}
+	rec := &backend.TerminalProgramStatusResultRecord{State: s.state, UpdatedAt: s.at.Local().Format(time.RFC3339Nano)}
 	if app := agentApps[p.Agent]; app != "" {
 		rec.App, rec.EffectiveApp = &app, &app
 	}
