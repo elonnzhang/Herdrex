@@ -1,0 +1,1184 @@
+[
+  {
+    "step": "title",
+    "events": [
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%0",
+              "creator_name": "com.superlogical.terminal",
+              "name": "title_changed",
+              "payload": {
+                "title": "vim notes"
+              }
+            },
+            "type": "block_event"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "revision": "\u003crevision\u003e"
+            },
+            "type": "session_view_changed"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      }
+    ]
+  },
+  {
+    "step": "foreground",
+    "events": [
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%0",
+              "creator_name": "com.superlogical.terminal",
+              "name": "process_changed",
+              "payload": {
+                "foreground": {
+                  "cwd": "/tmp/pin",
+                  "name": "nvim",
+                  "pid": 77,
+                  "user_id": "\u003cuid\u003e"
+                },
+                "generation": 2
+              }
+            },
+            "type": "block_event"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      }
+    ]
+  },
+  {
+    "step": "status blocked",
+    "events": [
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%0",
+              "creator_name": "com.superlogical.terminal",
+              "name": "program_status_changed",
+              "payload": {
+                "id": "",
+                "reason": "report",
+                "record": {
+                  "app": "claude-code",
+                  "effective_app": "claude-code",
+                  "kind": "permission",
+                  "msg": "Allow?",
+                  "owner": {
+                    "name": "nvim",
+                    "pid": 77
+                  },
+                  "state": "blocked",
+                  "updated_at": "\u003ctime\u003e"
+                }
+              }
+            },
+            "type": "block_event"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%0",
+              "creator_name": "com.superlogical.terminal",
+              "name": "desktop_notification",
+              "payload": {
+                "body": "main",
+                "title": "claude-code needs attention"
+              }
+            },
+            "type": "block_event"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      }
+    ]
+  },
+  {
+    "step": "status working",
+    "events": [
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%0",
+              "creator_name": "com.superlogical.terminal",
+              "name": "program_status_changed",
+              "payload": {
+                "id": "",
+                "reason": "report",
+                "record": {
+                  "app": "claude-code",
+                  "effective_app": "claude-code",
+                  "owner": {
+                    "name": "nvim",
+                    "pid": 77
+                  },
+                  "state": "working",
+                  "title": "build",
+                  "updated_at": "\u003ctime\u003e"
+                }
+              }
+            },
+            "type": "block_event"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      }
+    ]
+  },
+  {
+    "step": "program_status result",
+    "events": [
+      {
+        "records": [
+          {
+            "app": "claude-code",
+            "effective_app": "claude-code",
+            "owner": {
+              "name": "nvim",
+              "pid": 77
+            },
+            "state": "working",
+            "title": "build",
+            "updated_at": "\u003ctime\u003e"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "step": "process result",
+    "events": [
+      {
+        "child": {
+          "argv0": "zsh",
+          "cwd": "/tmp/pin",
+          "name": "nvim",
+          "pid": 77,
+          "user": "\u003cuser\u003e",
+          "user_id": "\u003cuid\u003e"
+        },
+        "foreground": {
+          "argv0": "nvim",
+          "cwd": "/tmp/pin",
+          "name": "nvim",
+          "pid": 77,
+          "user": "\u003cuser\u003e",
+          "user_id": "\u003cuid\u003e"
+        },
+        "home": "\u003chome\u003e",
+        "last_exit": null
+      }
+    ]
+  },
+  {
+    "step": "status clear",
+    "events": [
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%0",
+              "creator_name": "com.superlogical.terminal",
+              "name": "program_status_removed",
+              "payload": {
+                "ids": [
+                  ""
+                ],
+                "reason": "clear"
+              }
+            },
+            "type": "block_event"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      }
+    ]
+  },
+  {
+    "step": "status clear again",
+    "events": []
+  },
+  {
+    "step": "clipboard",
+    "events": [
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%0",
+              "creator_name": "com.superlogical.terminal",
+              "name": "clipboard_written",
+              "payload": {
+                "bytes": 6,
+                "id": 1,
+                "text": "copied"
+              }
+            },
+            "type": "block_event"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      }
+    ]
+  },
+  {
+    "step": "attach",
+    "events": []
+  },
+  {
+    "step": "own block",
+    "events": [
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%0",
+              "owner": "client:1",
+              "reason": "take"
+            },
+            "type": "block_owner_changed"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "revision": "\u003crevision\u003e"
+            },
+            "type": "session_view_changed"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      }
+    ]
+  },
+  {
+    "step": "resize",
+    "events": [
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%0",
+              "creator_name": "com.superlogical.terminal",
+              "name": "size_changed",
+              "payload": {
+                "cell_height_px": 16,
+                "cell_width_px": 8,
+                "columns": 160,
+                "owner": {},
+                "principal": {
+                  "display": "127.0.0.1",
+                  "kind": "anonymous",
+                  "remote_addr": "\u003caddr\u003e",
+                  "transport": "tcp"
+                },
+                "rows": 48
+              }
+            },
+            "type": "block_event"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      }
+    ]
+  },
+  {
+    "step": "disown block",
+    "events": [
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%0",
+              "previous": "client:1",
+              "reason": "disown"
+            },
+            "type": "block_owner_changed"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "revision": "\u003crevision\u003e"
+            },
+            "type": "session_view_changed"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      }
+    ]
+  },
+  {
+    "step": "own block again",
+    "events": [
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%0",
+              "owner": "client:1",
+              "reason": "take"
+            },
+            "type": "block_owner_changed"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "revision": "\u003crevision\u003e"
+            },
+            "type": "session_view_changed"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "revision": "\u003crevision\u003e"
+            },
+            "type": "session_view_changed"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      }
+    ]
+  },
+  {
+    "step": "new window",
+    "events": [
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%1"
+            },
+            "type": "block_created"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%1",
+              "creator_name": "com.superlogical.terminal",
+              "name": "process_changed",
+              "payload": {
+                "foreground": {
+                  "cwd": "/tmp/pin",
+                  "name": "",
+                  "pid": 0,
+                  "user_id": "\u003cuid\u003e"
+                },
+                "generation": 1
+              }
+            },
+            "type": "block_event"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%1",
+              "creator_name": "com.superlogical.terminal",
+              "name": "pwd_changed",
+              "payload": {
+                "pwd": "file://pinhost/tmp/pin"
+              }
+            },
+            "type": "block_event"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "label": "second",
+              "window_id": "window/@1"
+            },
+            "type": "window_created"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "revision": "\u003crevision\u003e"
+            },
+            "type": "session_view_changed"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%1",
+              "owner": "client:1",
+              "reason": "create"
+            },
+            "type": "block_owner_changed"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "revision": "\u003crevision\u003e"
+            },
+            "type": "session_view_changed"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      }
+    ]
+  },
+  {
+    "step": "window label",
+    "events": [
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "label": "renamed",
+              "window_id": "window/@1"
+            },
+            "type": "window_label_changed"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "revision": "\u003crevision\u003e"
+            },
+            "type": "session_view_changed"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      }
+    ]
+  },
+  {
+    "step": "focus first window",
+    "events": [
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "window_id": "window/@0"
+            },
+            "type": "active_window_changed"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "revision": "\u003crevision\u003e"
+            },
+            "type": "session_view_changed"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      }
+    ]
+  },
+  {
+    "step": "split",
+    "events": [
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%0",
+              "creator_name": "com.superlogical.terminal",
+              "name": "size_changed",
+              "payload": {
+                "cell_height_px": 16,
+                "cell_width_px": 8,
+                "columns": 80,
+                "owner": {},
+                "rows": 48
+              }
+            },
+            "type": "block_event"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%2"
+            },
+            "type": "block_created"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%2",
+              "creator_name": "com.superlogical.terminal",
+              "name": "process_changed",
+              "payload": {
+                "foreground": {
+                  "cwd": "/tmp/pin",
+                  "name": "",
+                  "pid": 0,
+                  "user_id": "\u003cuid\u003e"
+                },
+                "generation": 1
+              }
+            },
+            "type": "block_event"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%2",
+              "creator_name": "com.superlogical.terminal",
+              "name": "pwd_changed",
+              "payload": {
+                "pwd": "file://pinhost/tmp/pin"
+              }
+            },
+            "type": "block_event"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "revision": "\u003crevision\u003e"
+            },
+            "type": "session_view_changed"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%2",
+              "owner": "client:1",
+              "reason": "create"
+            },
+            "type": "block_owner_changed"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "revision": "\u003crevision\u003e"
+            },
+            "type": "session_view_changed"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      }
+    ]
+  },
+  {
+    "step": "close split",
+    "events": [
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%0",
+              "creator_name": "com.superlogical.terminal",
+              "name": "size_changed",
+              "payload": {
+                "cell_height_px": 16,
+                "cell_width_px": 8,
+                "columns": 160,
+                "owner": {},
+                "rows": 48
+              }
+            },
+            "type": "block_event"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%2",
+              "creator_name": "com.superlogical.terminal",
+              "name": "child_exited",
+              "payload": {
+                "exit_code": 0
+              }
+            },
+            "type": "block_event"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%2"
+            },
+            "type": "block_closed"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "revision": "\u003crevision\u003e"
+            },
+            "type": "session_view_changed"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      }
+    ]
+  },
+  {
+    "step": "close window",
+    "events": [
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%1",
+              "creator_name": "com.superlogical.terminal",
+              "name": "child_exited",
+              "payload": {
+                "exit_code": 0
+              }
+            },
+            "type": "block_event"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "window_id": "window/@1"
+            },
+            "type": "window_closed"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "revision": "\u003crevision\u003e"
+            },
+            "type": "session_view_changed"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%1"
+            },
+            "type": "block_closed"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      }
+    ]
+  },
+  {
+    "step": "session label",
+    "events": [
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "label": "relabeled"
+            },
+            "type": "session_label_changed"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "revision": "\u003crevision\u003e"
+            },
+            "type": "session_view_changed"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      }
+    ]
+  },
+  {
+    "step": "new session",
+    "events": [
+      {
+        "payload": {
+          "session": {
+            "label": "second",
+            "session_id": "session/$1"
+          }
+        },
+        "type": "session_created"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%3"
+            },
+            "type": "block_created"
+          },
+          "session_id": "session/$1"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%3",
+              "creator_name": "com.superlogical.terminal",
+              "name": "process_changed",
+              "payload": {
+                "foreground": {
+                  "cwd": "/tmp/pin",
+                  "name": "",
+                  "pid": 0,
+                  "user_id": "\u003cuid\u003e"
+                },
+                "generation": 1
+              }
+            },
+            "type": "block_event"
+          },
+          "session_id": "session/$1"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%3",
+              "creator_name": "com.superlogical.terminal",
+              "name": "pwd_changed",
+              "payload": {
+                "pwd": "file://pinhost/tmp/pin"
+              }
+            },
+            "type": "block_event"
+          },
+          "session_id": "session/$1"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "revision": "\u003crevision\u003e"
+            },
+            "type": "session_view_changed"
+          },
+          "session_id": "session/$1"
+        },
+        "type": "session_event"
+      }
+    ]
+  },
+  {
+    "step": "new pane",
+    "events": [
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%3",
+              "creator_name": "com.superlogical.terminal",
+              "name": "program_status_changed",
+              "payload": {
+                "id": "",
+                "reason": "report",
+                "record": {
+                  "app": "pi",
+                  "effective_app": "pi",
+                  "state": "done",
+                  "updated_at": "\u003ctime\u003e"
+                }
+              }
+            },
+            "type": "block_event"
+          },
+          "session_id": "session/$1"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%3",
+              "creator_name": "com.superlogical.terminal",
+              "name": "desktop_notification",
+              "payload": {
+                "body": "second",
+                "title": "pi finished"
+              }
+            },
+            "type": "block_event"
+          },
+          "session_id": "session/$1"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%3",
+              "creator_name": "com.superlogical.terminal",
+              "name": "size_changed",
+              "payload": {
+                "cell_height_px": 16,
+                "cell_width_px": 8,
+                "columns": 160,
+                "owner": null,
+                "rows": 24
+              }
+            },
+            "type": "block_event"
+          },
+          "session_id": "session/$1"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%4"
+            },
+            "type": "block_created"
+          },
+          "session_id": "session/$1"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%4",
+              "creator_name": "com.superlogical.terminal",
+              "name": "process_changed",
+              "payload": {
+                "foreground": {
+                  "cwd": "/tmp/pin/sub",
+                  "name": "",
+                  "pid": 0,
+                  "user_id": "\u003cuid\u003e"
+                },
+                "generation": 1
+              }
+            },
+            "type": "block_event"
+          },
+          "session_id": "session/$1"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%4",
+              "creator_name": "com.superlogical.terminal",
+              "name": "pwd_changed",
+              "payload": {
+                "pwd": "file://pinhost/tmp/pin/sub"
+              }
+            },
+            "type": "block_event"
+          },
+          "session_id": "session/$1"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "revision": "\u003crevision\u003e"
+            },
+            "type": "session_view_changed"
+          },
+          "session_id": "session/$1"
+        },
+        "type": "session_event"
+      }
+    ]
+  },
+  {
+    "step": "pane exits",
+    "events": [
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%4",
+              "creator_name": "com.superlogical.terminal",
+              "name": "size_changed",
+              "payload": {
+                "cell_height_px": 16,
+                "cell_width_px": 8,
+                "columns": 160,
+                "owner": null,
+                "rows": 48
+              }
+            },
+            "type": "block_event"
+          },
+          "session_id": "session/$1"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%3",
+              "creator_name": "com.superlogical.terminal",
+              "name": "child_exited",
+              "payload": {
+                "exit_code": 0
+              }
+            },
+            "type": "block_event"
+          },
+          "session_id": "session/$1"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%3"
+            },
+            "type": "block_closed"
+          },
+          "session_id": "session/$1"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "revision": "\u003crevision\u003e"
+            },
+            "type": "session_view_changed"
+          },
+          "session_id": "session/$1"
+        },
+        "type": "session_event"
+      }
+    ]
+  },
+  {
+    "step": "session gone",
+    "events": [
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%4",
+              "creator_name": "com.superlogical.terminal",
+              "name": "child_exited",
+              "payload": {
+                "exit_code": 0
+              }
+            },
+            "type": "block_event"
+          },
+          "session_id": "session/$1"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%4"
+            },
+            "type": "block_closed"
+          },
+          "session_id": "session/$1"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "session_id": "session/$1"
+        },
+        "type": "session_destroyed"
+      }
+    ]
+  },
+  {
+    "step": "destroy",
+    "events": [
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%0",
+              "creator_name": "com.superlogical.terminal",
+              "name": "child_exited",
+              "payload": {
+                "exit_code": 0
+              }
+            },
+            "type": "block_event"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/%0"
+            },
+            "type": "block_closed"
+          },
+          "session_id": "session/$0"
+        },
+        "type": "session_event"
+      },
+      {
+        "payload": {
+          "session_id": "session/$0"
+        },
+        "type": "session_destroyed"
+      }
+    ]
+  }
+]

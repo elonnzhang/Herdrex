@@ -1,0 +1,71 @@
+[
+  {
+    "step": "small selection",
+    "events": [
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/w1:p1",
+              "creator_name": "com.superlogical.terminal",
+              "name": "selection_copied",
+              "payload": {
+                "bytes": 5,
+                "text": "hello"
+              }
+            },
+            "type": "block_event"
+          },
+          "session_id": "session/w1"
+        },
+        "type": "session_event"
+      }
+    ]
+  },
+  {
+    "step": "empty selection",
+    "events": [
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/w1:p1",
+              "creator_name": "com.superlogical.terminal",
+              "name": "selection_copied",
+              "payload": {
+                "bytes": 0,
+                "text": ""
+              }
+            },
+            "type": "block_event"
+          },
+          "session_id": "session/w1"
+        },
+        "type": "session_event"
+      }
+    ]
+  },
+  {
+    "step": "large selection",
+    "events": [
+      {
+        "payload": {
+          "event": {
+            "payload": {
+              "block_id": "block/w1:p1",
+              "creator_name": "com.superlogical.terminal",
+              "name": "selection_copied",
+              "payload": {
+                "bytes": 71680,
+                "id": 1
+              }
+            },
+            "type": "block_event"
+          },
+          "session_id": "session/w1"
+        },
+        "type": "session_event"
+      }
+    ]
+  }
+]
