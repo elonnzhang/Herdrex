@@ -69,8 +69,13 @@ let go of its own lock.
 
 `ResolveTargets` and `CompleteTargets` answer target.resolve and
 target.complete from a model, which they ask for once the request is valid,
-and the server's clients. A window's `Focus` is the block an empty block
-query means. hc and tmux use them; Herdr does not yet (below).
+and the server's clients. They follow native Rex: its reasons, such as
+`"session:…" is a session ID, not a block` and `no window or block
+matched`, its places (`in <session>` for a window, `window 2 of <session>`
+for a block when the search spans sessions, the program for a client), and
+its check that a context id is a full id of its kind. A window's `Focus` is
+the block an empty block query means. All three backends use them; Herdr
+builds the model from a snapshot it reads for the request.
 `BootstrapTickets` issues the tickets for the blocks that the attached views
 show.
 
@@ -173,13 +178,6 @@ machine field. Nothing shared reads one.
 - **Revisions.** tmux, hc and Herdr number revisions from the clock and
   raise them on every change. Herdr's bridge started each session at one
   shared number before it moved to the tracker.
-- **Herdr's targets.** Herdr keeps its own target.resolve and
-  target.complete. They read the snapshot, and they say what native Rex
-  says where `ResolveTargets` says less: the reason for an id of another
-  kind (`"session:…" is a session ID, not a block`), `no window or block
-  matched` for several kinds, and a window's `where` (`in <session>`).
-  Moving Herdr onto `ResolveTargets` would drop these, so that waits until
-  `ResolveTargets` has them, which changes hc and tmux too.
 
 ## What stays in each backend
 
@@ -191,4 +189,4 @@ machine field. Nothing shared reads one.
   custom session labels, exit-code queries, the status diff and
   notifications, and the machine scope.
 - **Herdr:** float and zoom maps, the layout cache above, the process
-  reads, `pane_exited`, the agent status diff, and target resolution.
+  reads, `pane_exited`, and the agent status diff.

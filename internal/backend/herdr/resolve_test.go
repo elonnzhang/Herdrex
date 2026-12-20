@@ -163,3 +163,25 @@ func TestBlockSessionTarget(t *testing.T) {
 		})
 	}
 }
+
+// Herdr answers target requests with the shared resolver, so it rejects a
+// context id as native Rex does and names the session of a window when the
+// search spans several.
+func TestTargetsAsNativeRex(t *testing.T) {
+	f := twoWorkspaceHerdr(t)
+	b, conn := newRexBridge(t, f)
+	err := conn.Call(t.Context(), "target.resolve", backend.P{"kinds": []string{"block"}, "queries": []string{""}, "context": backend.P{"block_id": "nope"}}, nil)
+	if want := `bad_request: netapi: decoding args for "target.resolve": block ID must start with "block:": "nope"`; err == nil || err.Error() != want {
+		t.Errorf("context block_id nope: %v, want %s", err, want)
+	}
+	var reply struct {
+		Results []struct {
+			Status, Reason string
+			Target         struct{ Where string }
+		}
+	}
+	call(t, conn, "target.resolve", backend.P{"kinds": []string{"window", "block"}, "queries": []string{"nope", b.IDs.Rex("window", "w2:t1")}}, &reply)
+	if len(reply.Results) != 2 || reply.Results[0].Reason != "no window or block matched" || reply.Results[1].Target.Where != "in w2" {
+		t.Errorf("got %+v, want no window or block matched, then a window in w2", reply.Results)
+	}
+}

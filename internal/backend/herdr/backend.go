@@ -312,6 +312,19 @@ func (b *Backend) cachedModelLocked() *backend.Model {
 	return b.modelLocked(b.snap, trees)
 }
 
+// freshModel is the Rex model of a snapshot read now, with the split trees
+// that changed since they were last read.
+func (b *Backend) freshModel(ctx context.Context) (*backend.Model, error) {
+	s, err := b.fresh(ctx)
+	if err != nil {
+		return nil, err
+	}
+	trees := b.trees(ctx, s)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.modelLocked(s, trees), nil
+}
+
 // Poll refreshes on an interval until ctx ends.
 func (b *Backend) Poll(ctx context.Context, every time.Duration) {
 	t := time.NewTicker(every)

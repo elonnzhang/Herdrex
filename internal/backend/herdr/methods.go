@@ -172,10 +172,10 @@ func (b *Backend) SessionZoomBlock(ctx context.Context, c *rexsvr.Client, p *bac
 	return serve[backend.SessionZoomBlockResult](ctx, b, c, hZoom, p)
 }
 
-func (b *Backend) TargetComplete(ctx context.Context, c *rexsvr.Client, p *backend.TargetCompleteParams) (*backend.TargetCompleteResult, error) {
-	return serve[backend.TargetCompleteResult](ctx, b, c, hComplete, p)
+func (b *Backend) TargetComplete(ctx context.Context, _ *rexsvr.Client, p *backend.TargetCompleteParams) (*backend.TargetCompleteResult, error) {
+	return backend.CompleteTargets(p, func() (*backend.Model, error) { return b.freshModel(ctx) }, b.Srv.Clients())
 }
 
-func (b *Backend) TargetResolve(ctx context.Context, c *rexsvr.Client, p *backend.TargetResolveParams) (*backend.TargetResolveResult, error) {
-	return serve[backend.TargetResolveResult](ctx, b, c, hResolve, p)
+func (b *Backend) TargetResolve(ctx context.Context, _ *rexsvr.Client, p *backend.TargetResolveParams) (*backend.TargetResolveResult, error) {
+	return backend.ResolveTargets(p, func() (*backend.Model, error) { return b.freshModel(ctx) }, b.Srv.Clients())
 }
