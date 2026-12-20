@@ -29,7 +29,7 @@ type ModelWindow struct {
 }
 
 type ModelBlock struct {
-	ID         string
+	ID, Label  string
 	Title      string
 	Pwd        string // as pwd_changed carries it, file://host/path; "" unknown
 	Size       Size   // cells and cell pixels; zero when the backend reports none
@@ -63,8 +63,10 @@ Events come back as `Events`, sent with `Send(srv)` once the backend has
 let go of its own lock.
 
 `ResolveTargets` and `CompleteTargets` answer target.resolve and
-target.complete from a model and the server's clients. `BootstrapTickets`
-issues the tickets for the blocks the attached views show.
+target.complete from a model, which they ask for once the request is valid,
+and the server's clients. A window's `Focus` is the block an empty block
+query means. `BootstrapTickets` issues the tickets for the blocks that the
+attached views show.
 
 ## What each backend fills
 
