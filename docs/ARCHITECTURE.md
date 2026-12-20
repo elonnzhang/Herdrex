@@ -202,7 +202,7 @@ Go 没有虚方法，`Common` 里调用 `c.SessionView(...)` 只会调到自己�
 ### 6.4 `internal/backend` 的其他共用组件
 
 - **`IDs` 与 `Float`（`ids.go`）**：`NewIDs(host)` 以固定 UUID 命名空间对 `"host/" + host` 做 SHA-1 生成 `HostID`（Rex.app 按 `host_id` 合并同一 host），再以 `HostID` 为命名空间对 `kind + "/" + native` 做 SHA-1 生成 `session:<uuid>`、`window:<uuid>`、`block:<uuid>`，并维护内存反向表 `Native(rexID)`。`Float`（`LayerID`、`PaneID`、`Bounds`、`Minimized`）是各后端共用的浮动层记录。
-- **Rex 模型与 `Tracker`（`model.go`、`track.go`）**：后端把原生状态转换成 `Model`，即 Rex 形状的快照：会话、窗口（视图里的窗口、图层、布局、焦点、缩放，不含 owner）和每个 block 的标题、目录、尺寸、前台进程、程序状态。`Tracker` 保存上次告诉 Rex 的状态，从新模型算出签名、revision 和会话、block 事件，并提供 `session.view`（叠加 owner）和 `Bump`。`ResolveTargets`、`CompleteTargets`（`targets.go`）和 `BootstrapTickets`（`bootstrap.go`）也只读模型。设计见 [rex-model.md](rex-model.md)。目前 tmux 用它，hc 和 herdr 仍用各自的代码。
+- **Rex 模型与 `Tracker`（`model.go`、`track.go`）**：后端把原生状态转换成 `Model`，即 Rex 形状的快照：会话、窗口（视图里的窗口、图层、布局、焦点、缩放，不含 owner）和每个 block 的标题、目录、尺寸、前台进程、程序状态。`Tracker` 保存上次告诉 Rex 的状态，从新模型算出签名、revision 和会话、block 事件，并提供 `session.view`（叠加 owner）和 `Bump`。`ResolveTargets`、`CompleteTargets`（`targets.go`）和 `BootstrapTickets`（`bootstrap.go`）也只读模型。设计见 [rex-model.md](rex-model.md)。目前 tmux 和 hc 用它，herdr 仍用自己的代码。
 - **`Files`（`files.go`）**：抽象终端所在机器的文件系统（`Store`、`OpenDownload`、`ListDir`、`HomeDir`），默认实现为本机 `LocalFiles`；经 `--remote` SSH 时由 `cmd/herdrex/sshupload.go` 提供远端实现，`hc` 后端另按本机/远端机器分流。
 - **文本与转义工具**：`OSC52Parser`（`osc52.go`）从终端字节流提取 OSC 52 剪贴板写入；`TrimTrailingSpaces`、`StripANSI`、`ANSIToHTML`（`text.go`）用于 `terminal.format` 和历史输出；`TerminalCreator(hostID)` 解析内嵌的 `terminal_creator.json`。
 
@@ -240,7 +240,7 @@ Go 没有虚方法，`Common` 里调用 `c.SessionView(...)` 只会调到自己�
   4. **Block**：根终端下的所有后代压平进同一窗口（深层节点保留 `a > b` 路径标题），新终端按 Master-Stack 规则自动插入 BSP 分屏树；在 Rex 中主动分屏时传 `no_parent: true` 和 `no_notify: true`，既不向父 shell 注入 `<hc>` 通知，关闭窗格时也不会连坐杀掉兄弟窗格。
 - **增量布局覆盖层与持久化**（`layout.go`、`backend.go`）：分屏比例、焦点、双层缩放、会话/窗口自定义顺序和浮动层保存在内存覆盖层中，刷新时用 `pruneTree` 自动剪除已退出终端并折叠单子分支。变更后防抖写入 `hc` 核心文档 `doc.set("herdrex")`（限定 `ScopeMachine` 时用 `"herdrex-" + ScopeMachine`，各实例互不覆盖），`Close` 时兜底同步刷盘。
 - **控制流与观察流分离**（`hub.go`、`data.go`）：`termHub` 为每个活跃终端维持一条控制流（`observe=false`，无观察者后空闲 30 秒回收），负责零延迟输入、PTY resize、鼠标模式追踪和 `OSC52Parser` 剪贴板提取；每个连入的 Rex `DataSource` 先发 `termstream.BlankSnapshot`，再各自开一条独立的 `hc` 观察流（`observe=true`）拿完整历史回放和首屏重绘，互不干扰已在看的客户端；程序退出时带真实退出码发送 `ChildExited`。
-- **按机器分流的文件操作与目标补全**（`files.go`、`target.go`）：`BlockFiles` 按 block 所在机器分流：本机终端 `<= 8 MiB` 的上传走 `hc terminal.put` 暂存，更大文件走 `Backend.Files`（本机或 `--remote` SSH 文件）；挂载在 `hc` 上的远端机器实现 `UploadLimit`（单文件上限 8 MiB），上传走 `terminal.put`，列目录和下载走 `machine.exec` 执行受控 shell 脚本（stdout 上限 8 MiB）。另实现 `target.resolve` 与 `target.complete`。
+- **按机器分流的文件操作与目标补全**（`files.go`、`target.go`）：`BlockFiles` 按 block 所在机器分流：本机终端 `<= 8 MiB` 的上传走 `hc terminal.put` 暂存，更大文件走 `Backend.Files`（本机或 `--remote` SSH 文件）；挂载在 `hc` 上的远端机器实现 `UploadLimit`（单文件上限 8 MiB），上传走 `terminal.put`，列目录和下载走 `machine.exec` 执行受控 shell 脚本（stdout 上限 8 MiB）。`target.resolve` 与 `target.complete` 由 `internal/backend` 从模型回答。
 
 ### 7.3 tmux 后端（`internal/backend/tmux`、`pkg/tmux`）
 

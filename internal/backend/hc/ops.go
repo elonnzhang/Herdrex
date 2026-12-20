@@ -404,56 +404,8 @@ func (b *Backend) SessionBootstrap(ctx context.Context, c *server.Client, p *bac
 			attached = a
 		}
 	}
-	out.DataTickets = b.bootstrapTickets(ctx, c, attached, p.DataTickets)
+	out.DataTickets = backend.BootstrapTickets(ctx, b.Srv, c, attached, p.DataTickets)
 	return out, nil
-}
-
-func (b *Backend) bootstrapTickets(ctx context.Context, c *server.Client, attached []backend.AttachedSession, reqs []backend.DataTicket) []backend.SessionBootstrapResultDataTicket {
-	var tickets []backend.SessionBootstrapResultDataTicket
-	seen := map[server.DataRequest]bool{}
-	for _, sess := range attached {
-		view := sess.View
-		for _, win := range view.Windows {
-			if view.ActiveWindowID == nil || win.WindowID == nil || *win.WindowID != *view.ActiveWindowID {
-				continue
-			}
-			floatZoomed := win.ZoomedBlockID != nil && (win.TiledZoomedBlockID == nil || *win.ZoomedBlockID != *win.TiledZoomedBlockID)
-			for _, layer := range win.Layers {
-				if backend.Val(layer.State) == "minimized" {
-					continue
-				}
-				for _, blk := range layer.Blocks {
-					bid := backend.Val(blk.BlockID)
-					if floatZoomed && bid != *win.ZoomedBlockID {
-						continue
-					}
-					if !floatZoomed && layer.Kind == "tiled" && win.TiledZoomedBlockID != nil && bid != *win.TiledZoomedBlockID {
-						continue
-					}
-					for _, req := range reqs {
-						if backend.Val(blk.CreatorName) != req.CreatorName {
-							continue
-						}
-						dr := server.DataRequest{
-							SessionID: backend.Val(view.SessionID), BlockID: bid,
-							DataRefID: req.DataRefID, Subprotocol: backend.Val(req.Subprotocol),
-						}
-						if seen[dr] {
-							continue
-						}
-						seen[dr] = true
-						if tk, err := b.Srv.IssueDataTicket(ctx, c, dr); err == nil {
-							tickets = append(tickets, backend.SessionBootstrapResultDataTicket{
-								SessionID: dr.SessionID, BlockID: dr.BlockID, DataRefID: dr.DataRefID,
-								Subprotocol: req.Subprotocol, Ticket: tk.Ticket, ExpiresInMs: int64(tk.ExpiresInMS),
-							})
-						}
-					}
-				}
-			}
-		}
-	}
-	return tickets
 }
 
 func (b *Backend) SessionListClients(ctx context.Context, _ *server.Client, p *backend.SessionListClientsParams) (*backend.SessionListClientsResult, error) {

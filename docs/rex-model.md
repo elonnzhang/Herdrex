@@ -110,25 +110,32 @@ machine field. Nothing shared reads one.
 - **Program status changes.** tmux hears each OSC 7501 report as it comes
   and sends it at once, even when it changes nothing, as Rex does. So the
   shared diff never compares `Status`. The model carries it for the events
-  that introduce a block. hc and Herdr poll their status. When they migrate,
-  they keep their status diff and notification on top of `Apply`, or the
-  tracker gains a switch for a polled status.
+  that introduce a block. hc and Herdr poll their status. hc keeps its
+  status diff and notification on top of `Apply`: after the events `Apply`
+  returns, it compares each terminal's hc status with the last list's and
+  sends program_status_changed or program_status_removed (reason
+  `foreground`), and a desktop notification when the state turns to one
+  that needs attention. Herdr can do the same.
 - **When a process counts as changed.** The diff compares the foreground's
   pid and name. Argv0 counts only against what was last reported, so a ps
   read that adds an argv0 to the same process makes no event in a refresh.
   Herdr's snapshot has no foreground. It leaves `Foreground` nil and calls
   `ProcessChanged` after its process query, as it does now.
-- **Exit status.** tmux reports exit code 0. hc asks hc for the exit code.
-  Herdr learns it from `pane_exited`. So `Apply` takes the backend's
-  `exited` function.
+- **Exit status.** tmux reports exit code 0. hc asks hc for the exit code
+  of each terminal the new list lacks, in parallel and before it takes its
+  lock, and its `exited` only looks the answers up. Herdr learns it from
+  `pane_exited`. So `Apply` takes the backend's `exited` function.
 - **block_created and block_closed details.** Native Rex names the
   creator, flavor, label and close reason, and Herdr sends them. tmux and hc
   send only the block id, which the tmux pin holds. The tracker sends the
   id only until a switch for the full form comes with Herdr.
-- **A moved block's process.** tmux tells a session that a block joins
-  about its process even when the block has a generation already. hc and
-  Herdr do that only for a new block. The tracker does what tmux does.
-  Which one native Rex does decides the switch when hc migrates.
+- **A moved block's process.** A session that a block joins hears of its
+  process even when the block has a generation already. Native Rex does
+  this: after session.transfer_window of a block at generation 3, the
+  session it joined got process_changed at generation 4 for the same
+  process. The tracker sends it with the generation the block has. Before
+  it moved to the tracker, hc sent it only while the block's generation
+  was 1, as Herdr still does.
 - **Revisions.** tmux and hc number revisions from the clock and raise
   them on every change. Herdr starts each session at one shared number. The
   tracker numbers them as tmux and hc do.
@@ -138,8 +145,9 @@ machine field. Nothing shared reads one.
 - **tmux:** `Resolve` into its native index (`World`), floats and orphan
   docking, window sizes and native client arbitration, the ps foreground
   cache, OSC 7501 status and notifications, and the ops.
-- **hc:** the layout tree and its document, born times that keep new panes
-  in place across a stale list, custom session labels, exit-code queries,
-  and the machine scope.
+- **hc:** `Resolve` into its native `World`, the layout tree and its
+  document, born times that keep new panes in place across a stale list,
+  custom session labels, exit-code queries, the status diff and
+  notifications, and the machine scope.
 - **Herdr:** float and zoom maps, the layout cache above, the process
   query, `pane_exited`, and the agent status diff.
