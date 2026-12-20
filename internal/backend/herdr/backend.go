@@ -135,7 +135,7 @@ func New(socket string) *Backend {
 		zoomedFromFloat: map[string]bool{},
 		epoch:           time.Now(),
 	}
-	b.track = backend.NewTracker(b.Owner, backend.TrackerOptions{FullForm: true, ChangesOnly: true})
+	b.track = backend.NewTracker(b.Owner, backend.TrackerOptions{BridgeOrder: true, ChangesOnly: true})
 	b.Version, b.HostID = Version, b.IDs.HostID
 	return b
 }

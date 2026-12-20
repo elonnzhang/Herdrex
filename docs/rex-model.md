@@ -168,10 +168,11 @@ machine field. Nothing shared reads one.
   only block_closed and session_destroyed for session.destroy: hc and tmux
   call `Destroying` before they kill it, and the model that lacks it closes
   its blocks without asking `exited`.
-- **Herdr's form (`TrackerOptions`).** `FullForm` names the creator, flavor
-  and label in block_created and the creator, flavor and reason in
-  block_closed, as native Rex does; tmux and hc send only the block id,
-  which their pins hold. It also keeps the order Herdr's bridge gave the
+- **Herdr's form (`TrackerOptions`).** block_created and block_closed name
+  only the block, for every backend, as native Rex sent them for a new
+  split, an exited program and a destroyed session. Herdr's bridge also
+  named the creator, flavor, label and reason, which native Rex does not.
+  `BridgeOrder` keeps the order Herdr's bridge gave the
   changes one refresh finds together: blocks whose program exited close
   first, and closed windows and the active window come before the session's
   label and closed blocks. Native Rex sends one change at a time, so this

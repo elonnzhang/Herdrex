@@ -67,24 +67,17 @@ type SessionViewChanged struct {
 	Revision int64 `json:"revision"`
 }
 
-// BlockCreated is sent when a block joins the session. Native Rex names the
-// block's creator, flavor and label; the hc and tmux bridges send only the
-// block ID.
+// BlockCreated is sent when a block joins the session. Native Rex names only
+// the block.
 type BlockCreated struct {
-	BlockID     string `json:"block_id"`
-	CreatorName string `json:"creator_name,omitempty"`
-	Flavor      string `json:"flavor,omitempty"`
-	Label       string `json:"label,omitempty"`
+	BlockID string `json:"block_id"`
 }
 
-// BlockClosed is sent when a block leaves the session. Native Rex names the
-// block's creator and flavor and why it closed (exit, request or session);
-// the hc and tmux bridges send only the block ID.
+// BlockClosed is sent when a block leaves the session. Native Rex names only
+// the block, whether its program exited, a client closed it, or its session
+// ended.
 type BlockClosed struct {
-	BlockID     string `json:"block_id"`
-	CreatorName string `json:"creator_name,omitempty"`
-	Flavor      string `json:"flavor,omitempty"`
-	Reason      string `json:"reason,omitempty"`
+	BlockID string `json:"block_id"`
 }
 
 // BlockEvent carries a block's own event, such as title_changed, with its

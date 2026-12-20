@@ -493,10 +493,7 @@
         "payload": {
           "event": {
             "payload": {
-              "block_id": "block/w1:p2",
-              "creator_name": "com.superlogical.terminal",
-              "flavor": "com.superlogical.terminal.shell",
-              "label": "w1:p2"
+              "block_id": "block/w1:p2"
             },
             "type": "block_created"
           },
@@ -653,10 +650,7 @@
         "payload": {
           "event": {
             "payload": {
-              "block_id": "block/w1:p3",
-              "creator_name": "com.superlogical.terminal",
-              "flavor": "com.superlogical.terminal.shell",
-              "label": "w1:p3"
+              "block_id": "block/w1:p3"
             },
             "type": "block_created"
           },
@@ -729,10 +723,7 @@
         "payload": {
           "event": {
             "payload": {
-              "block_id": "block/w1:p3",
-              "creator_name": "com.superlogical.terminal",
-              "flavor": "com.superlogical.terminal.shell",
-              "reason": "request"
+              "block_id": "block/w1:p3"
             },
             "type": "block_closed"
           },
@@ -785,10 +776,7 @@
         "payload": {
           "event": {
             "payload": {
-              "block_id": "block/w1:p2",
-              "creator_name": "com.superlogical.terminal",
-              "flavor": "com.superlogical.terminal.shell",
-              "reason": "request"
+              "block_id": "block/w1:p2"
             },
             "type": "block_closed"
           },
@@ -831,10 +819,7 @@
         "payload": {
           "event": {
             "payload": {
-              "block_id": "block/w2:p1",
-              "creator_name": "com.superlogical.terminal",
-              "flavor": "com.superlogical.terminal.shell",
-              "label": "w2:p1"
+              "block_id": "block/w2:p1"
             },
             "type": "block_created"
           },
@@ -881,10 +866,7 @@
         "payload": {
           "event": {
             "payload": {
-              "block_id": "block/w2:p2",
-              "creator_name": "com.superlogical.terminal",
-              "flavor": "com.superlogical.terminal.shell",
-              "label": "w2:p2"
+              "block_id": "block/w2:p2"
             },
             "type": "block_created"
           },
@@ -914,10 +896,7 @@
         "payload": {
           "event": {
             "payload": {
-              "block_id": "block/w2:p3",
-              "creator_name": "com.superlogical.terminal",
-              "flavor": "com.superlogical.terminal.shell",
-              "label": "w2:p3"
+              "block_id": "block/w2:p3"
             },
             "type": "block_created"
           },
@@ -1011,10 +990,7 @@
         "payload": {
           "event": {
             "payload": {
-              "block_id": "block/w2:p3",
-              "creator_name": "com.superlogical.terminal",
-              "flavor": "com.superlogical.terminal.shell",
-              "reason": "exit"
+              "block_id": "block/w2:p3"
             },
             "type": "block_closed"
           },
@@ -1079,10 +1055,7 @@
         "payload": {
           "event": {
             "payload": {
-              "block_id": "block/w2:p2",
-              "creator_name": "com.superlogical.terminal",
-              "flavor": "com.superlogical.terminal.shell",
-              "reason": "request"
+              "block_id": "block/w2:p2"
             },
             "type": "block_closed"
           },
@@ -1110,10 +1083,7 @@
         "payload": {
           "event": {
             "payload": {
-              "block_id": "block/w2:p1",
-              "creator_name": "com.superlogical.terminal",
-              "flavor": "com.superlogical.terminal.shell",
-              "reason": "session"
+              "block_id": "block/w2:p1"
             },
             "type": "block_closed"
           },

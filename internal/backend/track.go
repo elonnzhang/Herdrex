@@ -6,7 +6,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/elonnzhang/herdrex/pkg/rex"
 	"github.com/elonnzhang/herdrex/pkg/rex/server"
 )
 
@@ -46,11 +45,9 @@ func procOf(gen int64, fg *Child) proc {
 // TrackerOptions are where a backend's block events differ from those hc
 // and tmux send.
 type TrackerOptions struct {
-	// FullForm names each block's creator, flavor and label in
-	// block_created, and its creator, flavor and reason (exit, request or
-	// session) in block_closed, as native Rex does, and orders the changes
-	// of a session as Herdr's bridge did (sessionDiffLocked).
-	FullForm bool
+	// BridgeOrder orders the changes of a session as Herdr's bridge did
+	// (sessionDiffLocked).
+	BridgeOrder bool
 	// ChangesOnly reports a block's process only as it changes: the first
 	// model's blocks have no process reported yet, and a refresh compares
 	// each block's process with the one last reported, which ProcessChanged
@@ -181,7 +178,7 @@ func (t *Tracker) Apply(m *Model, exited func(block string) (*ChildExited, bool)
 						es.block(sid, b.ID, *ce)
 					}
 				}
-				es.session(sid, t.closed(b, "session"))
+				es.session(sid, BlockClosed{BlockID: b.ID})
 			}
 		}
 		es.top(func(srv *server.Server) { EmitSessionDestroyed(srv, sid) })
@@ -222,11 +219,7 @@ func sessionIDs(m *Model) []string {
 // program status. A block that comes from another session reports its
 // process there with the next generation, as native Rex does.
 func (t *Tracker) createdLocked(es *Events, sid string, b *ModelBlock) {
-	created := BlockCreated{BlockID: b.ID}
-	if t.opts.FullForm {
-		created.CreatorName, created.Flavor, created.Label = rex.TerminalCreator, rex.ShellFlavor, b.Label
-	}
-	es.session(sid, created)
+	es.session(sid, BlockCreated{BlockID: b.ID})
 	gen := t.procs[b.ID].gen + 1
 	t.procs[b.ID] = procOf(gen, b.Foreground)
 	es.block(sid, b.ID, ProcessChanged{Generation: gen, Foreground: b.Foreground})
@@ -249,14 +242,6 @@ func ownerOf(fg *Child) *TerminalProgramStatusResultRecordOwner {
 		return nil
 	}
 	return &TerminalProgramStatusResultRecordOwner{PID: fg.PID, Name: fg.Name}
-}
-
-// closed is the block_closed of b, which closed for reason.
-func (t *Tracker) closed(b *ModelBlock, reason string) BlockClosed {
-	if !t.opts.FullForm {
-		return BlockClosed{BlockID: b.ID}
-	}
-	return BlockClosed{BlockID: b.ID, CreatorName: rex.TerminalCreator, Flavor: rex.ShellFlavor, Reason: reason}
 }
 
 // movesLocked adds a session_moved for each session that left the longest
@@ -330,7 +315,7 @@ func (t *Tracker) blockDiffsLocked(es *Events, prev, m *Model) {
 // windows, the active window, then session_view_changed, and last the
 // block_closed of blocks whose window closed. Native Rex sends each change
 // on its own, so the order of changes that one refresh finds together
-// follows each bridge's from before the Tracker: with FullForm the blocks
+// follows each bridge's from before the Tracker: with BridgeOrder the blocks
 // whose program exited close first, and closed windows and the active
 // window come before the session's label and closed blocks.
 func (t *Tracker) sessionDiffLocked(es *Events, ps, cs *ModelSession, m *Model, exited func(string) (*ChildExited, bool)) {
@@ -370,22 +355,22 @@ func (t *Tracker) sessionDiffLocked(es *Events, ps, cs *ModelSession, m *Model, 
 			if bs, _, _ := m.Block(b.ID); bs != nil && bs.ID == sid {
 				continue
 			}
-			reason := "request"
+			didExit := false
 			if _, _, cur := m.Block(b.ID); cur == nil {
 				if ce, ok := exited(b.ID); ok {
-					reason = "exit"
+					didExit = true
 					if ce != nil {
 						closed.block(sid, b.ID, *ce)
 					}
 				}
 			}
 			switch {
-			case reason == "exit" && t.opts.FullForm:
-				exits.session(sid, t.closed(b, reason))
+			case didExit && t.opts.BridgeOrder:
+				exits.session(sid, BlockClosed{BlockID: b.ID})
 			case inCur(w.ID()):
-				closed.session(sid, t.closed(b, reason))
+				closed.session(sid, BlockClosed{BlockID: b.ID})
 			default:
-				post.session(sid, t.closed(b, reason))
+				post.session(sid, BlockClosed{BlockID: b.ID})
 			}
 		}
 	}
@@ -403,7 +388,7 @@ func (t *Tracker) sessionDiffLocked(es *Events, ps, cs *ModelSession, m *Model, 
 		active.session(sid, ActiveWindowChanged{})
 	}
 	order := []Events{created, windows, label, closed, windowsClosed, active}
-	if t.opts.FullForm {
+	if t.opts.BridgeOrder {
 		order = []Events{exits, created, windows, windowsClosed, active, label, closed}
 	}
 	for _, part := range order {

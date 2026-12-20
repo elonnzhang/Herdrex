@@ -158,7 +158,7 @@ func TestTrackerMovedBlockNextGeneration(t *testing.T) {
 // native Rex does: after cd /usr in zsh, it sent pwd_changed and then
 // process_changed with the next generation, the same pid and cwd /usr.
 func TestTrackerProcessNewDirectory(t *testing.T) {
-	for _, opts := range []TrackerOptions{{}, {FullForm: true, ChangesOnly: true}} {
+	for _, opts := range []TrackerOptions{{}, {BridgeOrder: true, ChangesOnly: true}} {
 		r := newTrackRig(t)
 		tr := NewTracker(func(string) string { return "" }, opts)
 		model := func(cwd string) *Model {
@@ -205,7 +205,7 @@ func TestTrackerTitlePwdOwner(t *testing.T) {
 // process, title and directory to the session it joined.
 func TestTrackerChangesOnlyJoinedBlockState(t *testing.T) {
 	r := newTrackRig(t)
-	tr := NewTracker(func(string) string { return "" }, TrackerOptions{FullForm: true, ChangesOnly: true})
+	tr := NewTracker(func(string) string { return "" }, TrackerOptions{BridgeOrder: true, ChangesOnly: true})
 	b1 := ModelBlock{ID: "block:1", Pwd: "file://h/w", Foreground: shellAt(10, "/w")}
 	b2 := ModelBlock{ID: "block:2", Title: "scentitle", Pwd: "file://h/usr", Foreground: shellAt(20, "/usr")}
 	r.send(t, tr.Apply(NewModel([]ModelSession{{ID: "session:1", ActiveWindow: "window:1", Windows: []ModelWindow{window("window:1", b1)}}}), noExit))
@@ -235,4 +235,25 @@ func TestTrackerDestroyedSessionNoChildExited(t *testing.T) {
 	checkEvents(t, "block_closed", named(evs, "block_closed"), `{"block_id":"block:1"}`)
 	evs = r.send(t, tr.Apply(NewModel(nil), exited))
 	checkEvents(t, "child_exited", named(evs, "child_exited"), `{"exit_code":-1,"error":"signal 1"}`)
+}
+
+// block_created and block_closed name only the block, as native Rex sent
+// {"block_id":…} for a new split, a block whose program exited, and the
+// blocks of a destroyed session, whatever order a backend's changes take.
+func TestTrackerBlockCreatedClosedForm(t *testing.T) {
+	for _, opts := range []TrackerOptions{{}, {BridgeOrder: true, ChangesOnly: true}} {
+		r := newTrackRig(t)
+		tr := NewTracker(func(string) string { return "" }, opts)
+		b1 := ModelBlock{ID: "block:1", Label: "shell"}
+		b2 := ModelBlock{ID: "block:2", Label: "shell"}
+		one := NewModel([]ModelSession{{ID: "session:1", ActiveWindow: "window:1", Windows: []ModelWindow{window("window:1", b1)}}})
+		two := NewModel([]ModelSession{{ID: "session:1", ActiveWindow: "window:1", Windows: []ModelWindow{window("window:1", b1, b2)}}})
+		r.send(t, tr.Apply(one, noExit))
+		evs := r.send(t, tr.Apply(two, noExit))
+		checkEvents(t, "block_created", named(evs, "block_created"), `{"block_id":"block:2"}`)
+		evs = r.send(t, tr.Apply(one, func(string) (*ChildExited, bool) { return &ChildExited{}, true }))
+		checkEvents(t, "block_closed", named(evs, "block_closed"), `{"block_id":"block:2"}`)
+		evs = r.send(t, tr.Apply(NewModel(nil), noExit))
+		checkEvents(t, "block_closed", named(evs, "block_closed"), `{"block_id":"block:1"}`)
+	}
 }
