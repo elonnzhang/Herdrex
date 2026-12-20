@@ -152,6 +152,11 @@ machine field. Nothing shared reads one.
   each pane whose title or directory changed, before it takes its lock, and
   `Foreground` is the last read; `WatchForegrounds` reads the rest and calls
   `ProcessChanged`.
+- **Who set a title or directory.** Native Rex names the process that set
+  it as the `owner` of title_changed and pwd_changed: after a printf of a
+  title and cd /usr in zsh, both named zsh's pid. No backend knows which
+  process wrote the escape, so the tracker names the block's foreground,
+  which is the shell in both cases, and leaves the owner out with none.
 - **Exit status.** tmux reports exit code 0. hc asks hc for the exit code
   of each terminal the new list lacks, in parallel and before it takes its
   lock, and its `exited` only looks the answers up. Herdr sends child_exited

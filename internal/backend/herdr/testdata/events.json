@@ -10,6 +10,10 @@
               "creator_name": "com.superlogical.terminal",
               "name": "title_changed",
               "payload": {
+                "owner": {
+                  "name": "zsh",
+                  "pid": 100
+                },
                 "title": "vim notes"
               }
             },
@@ -69,6 +73,10 @@
               "creator_name": "com.superlogical.terminal",
               "name": "pwd_changed",
               "payload": {
+                "owner": {
+                  "name": "2.1.353",
+                  "pid": 101
+                },
                 "pwd": "file://pinhost/tmp/pin/sub"
               }
             },

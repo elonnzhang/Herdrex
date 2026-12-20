@@ -10,6 +10,10 @@
               "creator_name": "com.superlogical.terminal",
               "name": "title_changed",
               "payload": {
+                "owner": {
+                  "name": "zsh",
+                  "pid": 41
+                },
                 "title": "vim notes"
               }
             },
@@ -101,6 +105,10 @@
               "creator_name": "com.superlogical.terminal",
               "name": "title_changed",
               "payload": {
+                "owner": {
+                  "name": "zsh",
+                  "pid": 41
+                },
                 "title": "vim notes"
               }
             },
@@ -118,6 +126,10 @@
               "creator_name": "com.superlogical.terminal",
               "name": "pwd_changed",
               "payload": {
+                "owner": {
+                  "name": "zsh",
+                  "pid": 41
+                },
                 "pwd": "file://pinhost/tmp/pin/sub"
               }
             },
@@ -165,6 +177,10 @@
               "creator_name": "com.superlogical.terminal",
               "name": "pwd_changed",
               "payload": {
+                "owner": {
+                  "name": "zsh",
+                  "pid": 41
+                },
                 "pwd": "file://pinhost/tmp/pin/sub"
               }
             },
@@ -616,6 +632,10 @@
               "creator_name": "com.superlogical.terminal",
               "name": "pwd_changed",
               "payload": {
+                "owner": {
+                  "name": "zsh",
+                  "pid": 1001
+                },
                 "pwd": "file://pinhost/tmp/pin/sub"
               }
             },
@@ -795,6 +815,10 @@
               "creator_name": "com.superlogical.terminal",
               "name": "pwd_changed",
               "payload": {
+                "owner": {
+                  "name": "zsh",
+                  "pid": 1002
+                },
                 "pwd": "file://pinhost/tmp/pin/sub"
               }
             },
@@ -1034,6 +1058,10 @@
               "creator_name": "com.superlogical.terminal",
               "name": "title_changed",
               "payload": {
+                "owner": {
+                  "name": "zsh",
+                  "pid": 51
+                },
                 "title": "second"
               }
             },
@@ -1051,6 +1079,10 @@
               "creator_name": "com.superlogical.terminal",
               "name": "pwd_changed",
               "payload": {
+                "owner": {
+                  "name": "zsh",
+                  "pid": 51
+                },
                 "pwd": "file://pinhost/tmp/pin"
               }
             },

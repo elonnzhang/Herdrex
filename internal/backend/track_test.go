@@ -177,3 +177,24 @@ func TestTrackerProcessNewDirectory(t *testing.T) {
 			`{"generation":2,"foreground":{"pid":10,"user_id":501,"name":"zsh","argv0":"-zsh","cwd":"/usr"}}`)
 	}
 }
+
+// title_changed and pwd_changed name the foreground process as their owner,
+// as native Rex does: after printf of a title and cd /usr in zsh pid 12628,
+// both events carried "owner":{"pid":12628,"name":"zsh"}. A block with no
+// foreground leaves the owner out, as Rex does when it cannot tell.
+func TestTrackerTitlePwdOwner(t *testing.T) {
+	r := newTrackRig(t)
+	tr := NewTracker(func(string) string { return "" }, TrackerOptions{})
+	model := func(title, cwd string, fg *Child) *Model {
+		b := ModelBlock{ID: "block:1", Title: title, Pwd: "file://h" + cwd, Foreground: fg}
+		return NewModel([]ModelSession{{ID: "session:1", ActiveWindow: "window:1", Windows: []ModelWindow{window("window:1", b)}}})
+	}
+	r.send(t, tr.Apply(model("", "/w", shellAt(12628, "/w")), noExit))
+	evs := r.send(t, tr.Apply(model("scentitle", "/w", shellAt(12628, "/w")), noExit))
+	checkEvents(t, "title_changed", named(evs, "title_changed"), `{"title":"scentitle","owner":{"pid":12628,"name":"zsh"}}`)
+	evs = r.send(t, tr.Apply(model("scentitle", "/usr", shellAt(12628, "/usr")), noExit))
+	checkEvents(t, "pwd_changed", named(evs, "pwd_changed"), `{"pwd":"file://h/usr","owner":{"pid":12628,"name":"zsh"}}`)
+	evs = r.send(t, tr.Apply(model("gone", "/tmp", nil), noExit))
+	checkEvents(t, "title_changed", named(evs, "title_changed"), `{"title":"gone"}`)
+	checkEvents(t, "pwd_changed", named(evs, "pwd_changed"), `{"pwd":"file://h/tmp"}`)
+}

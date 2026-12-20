@@ -233,14 +233,24 @@ func (t *Tracker) createdLocked(es *Events, sid string, b *ModelBlock) {
 		return
 	}
 	if b.Title != "" {
-		es.block(sid, b.ID, TitleChanged{Title: b.Title})
+		es.block(sid, b.ID, TitleChanged{Title: b.Title, Owner: ownerOf(b.Foreground)})
 	}
 	if b.Pwd != "" {
-		es.block(sid, b.ID, PwdChanged{Pwd: b.Pwd})
+		es.block(sid, b.ID, PwdChanged{Pwd: b.Pwd, Owner: ownerOf(b.Foreground)})
 	}
 	if b.Status != nil {
 		es.block(sid, b.ID, ProgramStatusChanged{ID: "", Record: *b.Status, Reason: "report"})
 	}
+}
+
+// ownerOf is the owner title_changed and pwd_changed name: the foreground
+// process, which native Rex names when the shell sets either, or nil when
+// none is known.
+func ownerOf(fg *Child) *TerminalProgramStatusResultRecordOwner {
+	if fg == nil || fg.PID <= 0 {
+		return nil
+	}
+	return &TerminalProgramStatusResultRecordOwner{PID: fg.PID, Name: fg.Name}
 }
 
 // closed is the block_closed of b, which closed for reason.
@@ -297,10 +307,10 @@ func (t *Tracker) blockDiffsLocked(es *Events, prev, m *Model) {
 					continue
 				}
 				if ob.Title != cb.Title {
-					es.block(s.ID, cb.ID, TitleChanged{Title: cb.Title})
+					es.block(s.ID, cb.ID, TitleChanged{Title: cb.Title, Owner: ownerOf(cb.Foreground)})
 				}
 				if ob.Pwd != cb.Pwd && cb.Pwd != "" {
-					es.block(s.ID, cb.ID, PwdChanged{Pwd: cb.Pwd})
+					es.block(s.ID, cb.ID, PwdChanged{Pwd: cb.Pwd, Owner: ownerOf(cb.Foreground)})
 				}
 				o := procOf(0, ob.Foreground)
 				if t.opts.ChangesOnly {
