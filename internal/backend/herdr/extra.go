@@ -60,18 +60,6 @@ func hTransferWindow(ctx context.Context, b *Backend, c *rexsvr.Client, p backen
 	return nil, rex.NewError(rex.CodeNotSupported, "Herdr cannot move a tab to another workspace", 400)
 }
 
-func intArg(args backend.P, key string) (int, bool, error) {
-	raw, ok := args[key]
-	if !ok || raw == nil {
-		return 0, false, nil
-	}
-	f, ok := raw.(float64)
-	if !ok || f != float64(int(f)) {
-		return 0, true, rex.NewError(rex.CodeBadRequest, key+" must be an integer", 400)
-	}
-	return int(f), true, nil
-}
-
 func (b *Backend) blockWorkspaceLocked(block, pane string) string {
 	if block != "" {
 		if ws := b.blockWS[block]; ws != "" {
@@ -143,15 +131,6 @@ func (b *Backend) checkBlockInSession(ctx context.Context, sid, blockID, pane st
 		}
 	}
 	return "", rex.NewError(rex.CodeNotFound, "block is not in the session", 404)
-}
-
-func hasSnapPane(s *jsonapi.Snapshot, pane string) bool {
-	for _, p := range s.Panes {
-		if p.ID == pane {
-			return true
-		}
-	}
-	return false
 }
 
 // claimSettled refreshes after a change that created blocks, makes c their
