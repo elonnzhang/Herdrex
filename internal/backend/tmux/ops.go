@@ -18,24 +18,16 @@ import (
 	tmuxctl "github.com/elonnzhang/herdrex/pkg/tmux"
 )
 
-func convert(in, out any) error {
-	raw, err := json.Marshal(in)
-	if err != nil {
-		return err
-	}
-	return json.Unmarshal(raw, out)
-}
-
 // layoutOf reads a layout argument as a node, or the default one-shell node
 // when the caller sent none.
-func layoutOf(raw json.RawMessage, required bool) (P, error) {
+func layoutOf(raw json.RawMessage, required bool) (backend.P, error) {
 	if len(raw) == 0 || string(raw) == "null" {
 		if required {
 			return nil, badRequest("layout is required")
 		}
-		return P{"block": map[string]any{"flavor": rex.ShellFlavor}}, nil
+		return backend.P{"block": map[string]any{"flavor": rex.ShellFlavor}}, nil
 	}
-	var n P
+	var n backend.P
 	if err := json.Unmarshal(raw, &n); err != nil || n == nil {
 		return nil, badRequest("layout must be an object")
 	}
@@ -97,13 +89,13 @@ func parseBounds(v any) ([4]float64, bool) {
 		}
 		return validBounds(b)
 	case map[string]any:
-		px := P(x)
-		b = [4]float64{px.num("x"), px.num("y"), px.num("w"), px.num("h")}
+		px := backend.P(x)
+		b = [4]float64{px.Num("x"), px.Num("y"), px.Num("w"), px.Num("h")}
 		if b[2] == 0 {
-			b[2] = px.num("width")
+			b[2] = px.Num("width")
 		}
 		if b[3] == 0 {
-			b[3] = px.num("height")
+			b[3] = px.Num("height")
 		}
 		return validBounds(b)
 	}
@@ -127,7 +119,7 @@ func (b *Backend) blockOrFocused(ctx context.Context, sid string, bid, wid *stri
 		}
 		return w.ByAddr[addr], w, nil
 	}
-	addr, err := b.focusedAddr(ctx, sid, val(wid))
+	addr, err := b.focusedAddr(ctx, sid, backend.Val(wid))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -257,7 +249,7 @@ func (b *Backend) SessionBootstrap(ctx context.Context, c *server.Client, p *bac
 		}
 		out.AttachedSessions = attached
 	} else {
-		pick, found := val(p.PreferredSessionID), false
+		pick, found := backend.Val(p.PreferredSessionID), false
 		for _, s := range ss {
 			if s.SessionID == pick {
 				found = true
@@ -295,11 +287,11 @@ func (b *Backend) bootstrapTickets(ctx context.Context, c *server.Client, attach
 			}
 			floatZoomed := win.ZoomedBlockID != nil && (win.TiledZoomedBlockID == nil || *win.ZoomedBlockID != *win.TiledZoomedBlockID)
 			for _, layer := range win.Layers {
-				if val(layer.State) == "minimized" {
+				if backend.Val(layer.State) == "minimized" {
 					continue
 				}
 				for _, blk := range layer.Blocks {
-					bid := val(blk.BlockID)
+					bid := backend.Val(blk.BlockID)
 					if floatZoomed && bid != *win.ZoomedBlockID {
 						continue
 					}
@@ -307,12 +299,12 @@ func (b *Backend) bootstrapTickets(ctx context.Context, c *server.Client, attach
 						continue
 					}
 					for _, req := range reqs {
-						if val(blk.CreatorName) != req.CreatorName {
+						if backend.Val(blk.CreatorName) != req.CreatorName {
 							continue
 						}
 						dr := server.DataRequest{
-							SessionID: val(view.SessionID), BlockID: bid,
-							DataRefID: req.DataRefID, Subprotocol: val(req.Subprotocol),
+							SessionID: backend.Val(view.SessionID), BlockID: bid,
+							DataRefID: req.DataRefID, Subprotocol: backend.Val(req.Subprotocol),
 						}
 						if seen[dr] {
 							continue
@@ -337,7 +329,7 @@ func (b *Backend) bootstrapTickets(ctx context.Context, c *server.Client, attach
 func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backend.SessionCreateParams) (*backend.SessionCreateResult, error) {
 	type winSpec struct {
 		label  string
-		layout P
+		layout backend.P
 	}
 	var specs []winSpec
 	for _, iw := range p.InitialWindows {
@@ -345,17 +337,17 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 		if err != nil {
 			return nil, err
 		}
-		specs = append(specs, winSpec{label: cleanOptionVal(val(iw.WindowLabel)), layout: layout})
+		specs = append(specs, winSpec{label: cleanOptionVal(backend.Val(iw.WindowLabel)), layout: layout})
 	}
 	if len(specs) == 0 {
-		specs = []winSpec{{layout: P{"block": map[string]any{"flavor": rex.ShellFlavor}}}}
+		specs = []winSpec{{layout: backend.P{"block": map[string]any{"flavor": rex.ShellFlavor}}}}
 	}
 	sp0 := b.leafSpawnSpec(specs[0].layout, b.defaultCWD())
 
 	if _, err := b.current(ctx); err != nil {
 		return nil, tmuxError(err)
 	}
-	rawLabel := cleanOptionVal(val(p.Label))
+	rawLabel := cleanOptionVal(backend.Val(p.Label))
 	var displayLabel, tmuxName string
 	b.mu.Lock()
 	w := b.world
@@ -511,7 +503,7 @@ func (b *Backend) SessionSetLabel(ctx context.Context, _ *server.Client, p *back
 	if err != nil {
 		return nil, err
 	}
-	lbl := cleanOptionVal(val(p.Label))
+	lbl := cleanOptionVal(backend.Val(p.Label))
 	name := s.Name
 	if lbl != "" {
 		name = sanitizeTmuxSessionName(lbl)
@@ -596,7 +588,7 @@ func (b *Backend) SessionListClients(ctx context.Context, _ *server.Client, p *b
 			continue
 		}
 		var info backend.SessionListClientsResultClientInfo
-		if err := convert(cl.Describe(p.SessionID), &info); err != nil {
+		if err := backend.Convert(cl.Describe(p.SessionID), &info); err != nil {
 			return nil, err
 		}
 		out.Clients = append(out.Clients, info)
@@ -627,7 +619,7 @@ func (b *Backend) SessionNewWindow(ctx context.Context, c *server.Client, p *bac
 	}
 	sp0 := b.leafSpawnSpec(layout, fallbackCWD)
 	np := spawnParams(sp0)
-	np.SessionID, np.WindowName, np.Detached = sk, cleanOptionVal(val(p.WindowLabel)), !focus
+	np.SessionID, np.WindowName, np.Detached = sk, cleanOptionVal(backend.Val(p.WindowLabel)), !focus
 	res, err := b.D.NewWindow(ctx, np)
 	if err != nil {
 		return nil, tmuxError(err)
@@ -647,7 +639,7 @@ func (b *Backend) SessionNewWindow(ctx context.Context, c *server.Client, p *bac
 	b.settle(ctx, sk)
 	b.ClaimCreated(c, p.SessionID, b.liveBlocks(blocks)...)
 	rev := b.rev(sk)
-	return &backend.SessionNewWindowResult{WindowID: ptr(b.IDs.Rex("window", res.WindowID)), BlockIDs: blocks, Revision: rev}, nil
+	return &backend.SessionNewWindowResult{WindowID: backend.Ptr(b.IDs.Rex("window", res.WindowID)), BlockIDs: blocks, Revision: rev}, nil
 }
 
 func (b *Backend) SessionCloseWindow(ctx context.Context, _ *server.Client, p *backend.SessionCloseWindowParams) (*backend.SessionCloseWindowResult, error) {
@@ -679,7 +671,7 @@ func (b *Backend) SessionSetWindowLabel(ctx context.Context, _ *server.Client, p
 	if err != nil {
 		return nil, err
 	}
-	if err := b.D.RenameWindow(ctx, win.TmuxID, cleanOptionVal(val(p.Label))); err != nil {
+	if err := b.D.RenameWindow(ctx, win.TmuxID, cleanOptionVal(backend.Val(p.Label))); err != nil {
 		return nil, tmuxError(err)
 	}
 	return revision(b.settle(ctx, sk)), nil
@@ -901,10 +893,10 @@ func (b *Backend) forgetThemes(blocks []string) {
 // Blocks.
 
 func (b *Backend) SessionNewSplit(ctx context.Context, c *server.Client, p *backend.SessionNewSplitParams) (*backend.SessionNewSplitResult, error) {
-	if val(p.AnchorID) != "" && val(p.WindowID) != "" {
+	if backend.Val(p.AnchorID) != "" && backend.Val(p.WindowID) != "" {
 		return nil, badRequest("send anchor_id or window_id, not both")
 	}
-	if strings.HasPrefix(val(p.AnchorID), "split:") {
+	if strings.HasPrefix(backend.Val(p.AnchorID), "split:") {
 		return nil, notSupported("split anchor is not supported")
 	}
 	if p.Direction != "horizontal" && p.Direction != "vertical" {
@@ -971,7 +963,7 @@ func (b *Backend) SessionNewSplit(ctx context.Context, c *server.Client, p *back
 		}
 	}
 	return &backend.SessionNewSplitResult{
-		AnchorID: ptr(b.IDs.Rex("block", anchor.Addr)), BlockIDs: blocks, SplitIDs: splitIDs, Revision: rev,
+		AnchorID: backend.Ptr(b.IDs.Rex("block", anchor.Addr)), BlockIDs: blocks, SplitIDs: splitIDs, Revision: rev,
 	}, nil
 }
 
@@ -1052,7 +1044,7 @@ func (b *Backend) dock(ctx context.Context, win *ResolvedWindow) error {
 }
 
 func (b *Backend) BlockClose(ctx context.Context, _ *server.Client, p *backend.BlockCloseParams) (*backend.BlockCloseResult, error) {
-	if val(p.BlockID) != "" && val(p.WindowID) != "" {
+	if backend.Val(p.BlockID) != "" && backend.Val(p.WindowID) != "" {
 		return nil, badRequest("send block_id or window_id, not both")
 	}
 	blk, w, err := b.blockOrFocused(ctx, p.SessionID, p.BlockID, p.WindowID)
@@ -1076,14 +1068,14 @@ func (b *Backend) BlockClose(ctx context.Context, _ *server.Client, p *backend.B
 }
 
 func (b *Backend) SessionSetBlockLabel(ctx context.Context, _ *server.Client, p *backend.SessionSetBlockLabelParams) (*backend.SessionSetBlockLabelResult, error) {
-	if val(p.BlockID) == "" {
+	if backend.Val(p.BlockID) == "" {
 		return nil, badRequest("block_id is required")
 	}
 	blk, w, err := b.blockOrFocused(ctx, p.SessionID, p.BlockID, nil)
 	if err != nil {
 		return nil, err
 	}
-	if err := b.D.SetOption(ctx, "pane", blk.Addr, "@rex_label", cleanOptionVal(val(p.Label))); err != nil {
+	if err := b.D.SetOption(ctx, "pane", blk.Addr, "@rex_label", cleanOptionVal(backend.Val(p.Label))); err != nil {
 		return nil, tmuxError(err)
 	}
 	return revision(b.settle(ctx, w.SessOf[blk.Addr])), nil
@@ -1094,12 +1086,12 @@ func (b *Backend) placement(w *World, blk ResolvedBlock) backend.SessionDescribe
 	return backend.SessionDescribeBlockResultBlockInfo{
 		BlockID:     &bid,
 		Label:       blk.Label,
-		CreatorName: ptr(rex.TerminalCreator),
-		Flavor:      ptr(rex.ShellFlavor),
-		HostID:      ptr(b.IDs.HostID),
+		CreatorName: backend.Ptr(rex.TerminalCreator),
+		Flavor:      backend.Ptr(rex.ShellFlavor),
+		HostID:      backend.Ptr(b.IDs.HostID),
 		Placement:   "placed",
-		WindowID:    ptr(b.IDs.Rex("window", w.WinOf[blk.Addr])),
-		Owner:       optional(b.Owner(bid)),
+		WindowID:    backend.Ptr(b.IDs.Rex("window", w.WinOf[blk.Addr])),
+		Owner:       backend.Optional(b.Owner(bid)),
 	}
 }
 
@@ -1118,7 +1110,7 @@ func (b *Backend) SessionListBlocks(ctx context.Context, _ *server.Client, p *ba
 }
 
 func (b *Backend) SessionDescribeBlock(ctx context.Context, _ *server.Client, p *backend.SessionDescribeBlockParams) (*backend.SessionDescribeBlockResult, error) {
-	addr, w, err := b.checkBlockInSession(ctx, p.SessionID, val(p.BlockID))
+	addr, w, err := b.checkBlockInSession(ctx, p.SessionID, backend.Val(p.BlockID))
 	if err != nil {
 		return nil, err
 	}
@@ -1127,7 +1119,7 @@ func (b *Backend) SessionDescribeBlock(ctx context.Context, _ *server.Client, p 
 }
 
 func (b *Backend) SessionDetachBlock(ctx context.Context, _ *server.Client, p *backend.SessionDetachBlockParams) (*backend.SessionDetachBlockResult, error) {
-	if val(p.BlockID) == "" {
+	if backend.Val(p.BlockID) == "" {
 		return nil, badRequest("block_id is required")
 	}
 	if _, _, err := b.checkBlockInSession(ctx, p.SessionID, *p.BlockID); err != nil {
@@ -1173,7 +1165,7 @@ func (b *Backend) SessionFocusBlock(ctx context.Context, _ *server.Client, p *ba
 }
 
 func (b *Backend) SessionZoomBlock(ctx context.Context, _ *server.Client, p *backend.SessionZoomBlockParams) (*backend.SessionZoomBlockResult, error) {
-	if val(p.BlockID) != "" && val(p.WindowID) != "" {
+	if backend.Val(p.BlockID) != "" && backend.Val(p.WindowID) != "" {
 		return nil, badRequest("send block_id or window_id, not both")
 	}
 	blk, w, err := b.blockOrFocused(ctx, p.SessionID, p.BlockID, p.WindowID)
@@ -1182,7 +1174,7 @@ func (b *Backend) SessionZoomBlock(ctx context.Context, _ *server.Client, p *bac
 	}
 	sk, wk := w.SessOf[blk.Addr], w.WinOf[blk.Addr]
 	win := w.ByWin[wk]
-	if val(p.BlockID) != "" {
+	if backend.Val(p.BlockID) != "" {
 		if err := b.selectWindow(ctx, sk, win); err != nil {
 			return nil, err
 		}
@@ -1193,7 +1185,7 @@ func (b *Backend) SessionZoomBlock(ctx context.Context, _ *server.Client, p *bac
 		}
 		return !was
 	}
-	bid := ptr(b.IDs.Rex("block", blk.Addr))
+	bid := backend.Ptr(b.IDs.Rex("block", blk.Addr))
 	if blk.Float {
 		if blk.Pane.FloatMinimized {
 			return nil, rex.NewError(rex.CodeConflict, "cannot zoom a minimized layer", 409)
@@ -1246,11 +1238,11 @@ func (b *Backend) SessionZoomBlock(ctx context.Context, _ *server.Client, p *bac
 }
 
 func (b *Backend) SessionSwapBlocks(ctx context.Context, _ *server.Client, p *backend.SessionSwapBlocksParams) (*backend.SessionSwapBlocksResult, error) {
-	a, _, err := b.checkBlockInSession(ctx, p.SessionID, val(p.BlockID))
+	a, _, err := b.checkBlockInSession(ctx, p.SessionID, backend.Val(p.BlockID))
 	if err != nil {
 		return nil, err
 	}
-	o, w, err := b.checkBlockInSession(ctx, p.SessionID, val(p.OtherBlockID))
+	o, w, err := b.checkBlockInSession(ctx, p.SessionID, backend.Val(p.OtherBlockID))
 	if err != nil {
 		return nil, err
 	}
@@ -1283,11 +1275,11 @@ func edgeLeaf(c *tmuxctl.LayoutCell, dir string) string {
 }
 
 func (b *Backend) SessionResizePane(ctx context.Context, _ *server.Client, p *backend.SessionResizePaneParams) (*backend.SessionResizePaneResult, error) {
-	before, _, err := b.checkBlockInSession(ctx, p.SessionID, val(p.BeforeBlockID))
+	before, _, err := b.checkBlockInSession(ctx, p.SessionID, backend.Val(p.BeforeBlockID))
 	if err != nil {
 		return nil, err
 	}
-	after, w, err := b.checkBlockInSession(ctx, p.SessionID, val(p.AfterBlockID))
+	after, w, err := b.checkBlockInSession(ctx, p.SessionID, backend.Val(p.AfterBlockID))
 	if err != nil {
 		return nil, err
 	}
@@ -1327,22 +1319,22 @@ func (b *Backend) SessionResizePane(ctx context.Context, _ *server.Client, p *ba
 }
 
 func (b *Backend) SessionMoveBlock(ctx context.Context, _ *server.Client, p *backend.SessionMoveBlockParams) (*backend.SessionMoveBlockResult, error) {
-	blkAddr, _, err := b.checkBlockInSession(ctx, p.SessionID, val(p.BlockID))
+	blkAddr, _, err := b.checkBlockInSession(ctx, p.SessionID, backend.Val(p.BlockID))
 	if err != nil {
 		return nil, err
 	}
-	anchorAddr, w, err := b.checkBlockInSession(ctx, p.SessionID, val(p.AnchorBlockID))
+	anchorAddr, w, err := b.checkBlockInSession(ctx, p.SessionID, backend.Val(p.AnchorBlockID))
 	if err != nil {
 		return nil, err
 	}
 	if blkAddr == anchorAddr {
 		return nil, badRequest("cannot move a block onto itself")
 	}
-	dir := cmp.Or(val(p.Direction), "horizontal")
+	dir := cmp.Or(backend.Val(p.Direction), "horizontal")
 	if dir != "horizontal" && dir != "vertical" {
 		return nil, badRequest(`direction must be "horizontal" or "vertical"`)
 	}
-	side := cmp.Or(val(p.Side), "after")
+	side := cmp.Or(backend.Val(p.Side), "after")
 	if side != "before" && side != "after" {
 		return nil, badRequest(`side must be "before" or "after"`)
 	}
@@ -1467,7 +1459,7 @@ func (b *Backend) SessionNewLayer(ctx context.Context, c *server.Client, p *back
 	if err != nil {
 		return nil, err
 	}
-	if layout.obj("split") != nil {
+	if layout.Obj("split") != nil {
 		return nil, badRequest("floating layer layout must be a single block, not a split")
 	}
 	fallbackCWD := ""
@@ -1527,7 +1519,7 @@ func (b *Backend) SessionCloseLayer(ctx context.Context, _ *server.Client, p *ba
 	if err != nil {
 		return nil, err
 	}
-	_, idx, fl := findLayer(w, sk, val(p.LayerID))
+	_, idx, fl := findLayer(w, sk, backend.Val(p.LayerID))
 	if idx < 0 {
 		return nil, rex.NewError(rex.CodeNotFound, "layer not found", 404)
 	}
@@ -1550,7 +1542,7 @@ func (b *Backend) SessionResizeLayer(ctx context.Context, _ *server.Client, p *b
 	if !ok {
 		return nil, badRequest("invalid bounds")
 	}
-	_, idx, fl := findLayer(w, sk, val(p.LayerID))
+	_, idx, fl := findLayer(w, sk, backend.Val(p.LayerID))
 	if idx < 0 {
 		return nil, rex.NewError(rex.CodeNotFound, "layer not found", 404)
 	}
@@ -1565,7 +1557,7 @@ func (b *Backend) restackLayer(ctx context.Context, sid string, layerID, relativ
 	if err != nil {
 		return nil, err
 	}
-	id, rel := val(layerID), val(relative)
+	id, rel := backend.Val(layerID), backend.Val(relative)
 	if rel != "" && rel == id {
 		return nil, badRequest("relative_layer_id is the layer itself")
 	}
@@ -1640,7 +1632,7 @@ func (b *Backend) SessionSetLayerState(ctx context.Context, _ *server.Client, p 
 	if p.State == "minimized" && focus {
 		return nil, badRequest("cannot focus a minimized layer")
 	}
-	win, idx, fl := findLayer(w, sk, val(p.LayerID))
+	win, idx, fl := findLayer(w, sk, backend.Val(p.LayerID))
 	if idx < 0 {
 		return nil, rex.NewError(rex.CodeNotFound, "layer not found", 404)
 	}

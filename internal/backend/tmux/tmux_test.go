@@ -246,7 +246,7 @@ func TestFakeTmux(t *testing.T) {
 
 	var st backend.ServerStatusResult
 	f.must(t, "server.status", nil, &st)
-	if st.SessionCount != 1 || val(st.HostID) != f.b.IDs.HostID || st.PID == 0 {
+	if st.SessionCount != 1 || backend.Val(st.HostID) != f.b.IDs.HostID || st.PID == 0 {
 		t.Fatalf("server.status = %+v", st)
 	}
 	var km backend.ClientKeymapResult
@@ -287,7 +287,7 @@ func TestFakeTmux(t *testing.T) {
 		t.Fatalf("window = %+v", w0)
 	}
 	bid := *w0.Layers[0].Blocks[0].BlockID
-	if w0.Layers[0].Blocks[0].Owner != nil || val(w0.FocusedBlockID) != bid {
+	if w0.Layers[0].Blocks[0].Owner != nil || backend.Val(w0.FocusedBlockID) != bid {
 		t.Fatalf("block = %+v, focused %v", w0.Layers[0].Blocks[0], w0.FocusedBlockID)
 	}
 
@@ -347,11 +347,11 @@ func TestFakeTmux(t *testing.T) {
 	}
 	f.ev.wait(t, "window_created", "second")
 	f.ev.wait(t, "block_owner_changed", nw.BlockIDs[0])
-	if nv := f.view(t, sid); val(nv.Windows[1].Layers[0].Blocks[0].Owner) != att.ClientID {
+	if nv := f.view(t, sid); backend.Val(nv.Windows[1].Layers[0].Blocks[0].Owner) != att.ClientID {
 		t.Errorf("a block the client created is not its own: %+v", nv.Windows[1].Layers[0].Blocks[0])
 	}
 	v := f.view(t, sid)
-	if len(v.Windows) != 2 || val(v.Windows[1].Label) != "second" || val(v.ActiveWindowID) != *nw.WindowID {
+	if len(v.Windows) != 2 || backend.Val(v.Windows[1].Label) != "second" || backend.Val(v.ActiveWindowID) != *nw.WindowID {
 		t.Fatalf("view after new_window = %+v", v)
 	}
 	var ns backend.SessionNewSplitResult
@@ -373,14 +373,14 @@ func TestFakeTmux(t *testing.T) {
 	f.must(t, "session.set_label", map[string]any{"session_id": sid, "label": "Main Work"}, &rev)
 	f.ev.wait(t, "session_label_changed", "Main Work")
 	v = f.view(t, sid)
-	if val(v.Label) != "Main Work" || val(v.Windows[1].Label) != "renamed" || val(v.Windows[1].Layers[0].Blocks[1].Label) != "lbl" {
-		t.Errorf("labels = %v %v %v", val(v.Label), val(v.Windows[1].Label), v.Windows[1].Layers[0].Blocks[1].Label)
+	if backend.Val(v.Label) != "Main Work" || backend.Val(v.Windows[1].Label) != "renamed" || backend.Val(v.Windows[1].Layers[0].Blocks[1].Label) != "lbl" {
+		t.Errorf("labels = %v %v %v", backend.Val(v.Label), backend.Val(v.Windows[1].Label), v.Windows[1].Layers[0].Blocks[1].Label)
 	}
 
 	// Focus, with the history Common keeps.
 	f.must(t, "session.focus_window", map[string]any{"session_id": sid, "window_id": *v.Windows[0].WindowID}, &rev)
 	f.must(t, "session.focus_block", map[string]any{"session_id": sid, "block_id": ns.BlockIDs[0]}, &rev)
-	if v = f.view(t, sid); val(v.ActiveWindowID) != *nw.WindowID || val(v.Windows[1].FocusedBlockID) != ns.BlockIDs[0] {
+	if v = f.view(t, sid); backend.Val(v.ActiveWindowID) != *nw.WindowID || backend.Val(v.Windows[1].FocusedBlockID) != ns.BlockIDs[0] {
 		t.Errorf("focus_block did not activate the block's window: %+v", v)
 	}
 	f.must(t, "session.focus_previous_pane", map[string]any{"session_id": sid, "wrap": true}, &rev)
@@ -395,11 +395,11 @@ func TestFakeTmux(t *testing.T) {
 	// Ownership and sizes are Common's, over this backend's Sizer.
 	var own backend.SessionOwnBlockResult
 	f.must(t, "session.own_block", map[string]any{"session_id": sid, "block_ids": []string{bid}}, &own)
-	if len(own.Blocks) != 1 || val(own.Blocks[0].Owner) != att.ClientID {
+	if len(own.Blocks) != 1 || backend.Val(own.Blocks[0].Owner) != att.ClientID {
 		t.Fatalf("own_block = %+v", own)
 	}
 	f.ev.wait(t, "block_owner_changed", att.ClientID)
-	if v = f.view(t, sid); val(v.Windows[0].Layers[0].Blocks[0].Owner) != att.ClientID {
+	if v = f.view(t, sid); backend.Val(v.Windows[0].Layers[0].Blocks[0].Owner) != att.ClientID {
 		t.Errorf("view does not show the owner: %+v", v.Windows[0].Layers[0].Blocks[0])
 	}
 	fake.WriteOutput(main.PaneID, []byte("small"))
@@ -422,7 +422,7 @@ func TestFakeTmux(t *testing.T) {
 	}
 	var sz backend.TerminalSizeResult
 	f.must(t, "com.superlogical.terminal.size", map[string]any{"session_id": sid, "block_id": bid}, &sz)
-	if sz.Columns != 101 || sz.Rows != 31 || val(sz.Owner) != att.ClientID {
+	if sz.Columns != 101 || sz.Rows != 31 || backend.Val(sz.Owner) != att.ClientID {
 		t.Errorf("terminal.size = %+v", sz)
 	}
 	f.must(t, "session.disown_block", map[string]any{"session_id": sid, "block_ids": []string{bid}}, nil)
@@ -436,7 +436,7 @@ func TestFakeTmux(t *testing.T) {
 	}
 	var pwd backend.TerminalPwdResult
 	f.must(t, "com.superlogical.terminal.pwd", map[string]any{"session_id": sid, "block_id": bid}, &pwd)
-	if !strings.HasSuffix(val(pwd.Pwd), "/tmp") {
+	if !strings.HasSuffix(backend.Val(pwd.Pwd), "/tmp") {
 		t.Errorf("pwd = %+v", pwd)
 	}
 	var proc backend.TerminalProcessResult
@@ -451,7 +451,7 @@ func TestFakeTmux(t *testing.T) {
 		t.Errorf("format html = %q", fm.Content)
 	}
 	f.must(t, "com.superlogical.terminal.format", map[string]any{"session_id": sid, "block_id": bid, "max_bytes": 4}, &fm)
-	if fm.ID == nil || val(fm.Eof) || len(fm.Content) > 4 {
+	if fm.ID == nil || backend.Val(fm.Eof) || len(fm.Content) > 4 {
 		t.Fatalf("paged format = %+v", fm)
 	}
 	var rd backend.TerminalBlobReadResult
@@ -499,16 +499,16 @@ func TestFakeTmux(t *testing.T) {
 	var fb backend.SessionFloatBlockResult
 	f.must(t, "session.float_block", map[string]any{"session_id": sid, "block_id": ns.BlockIDs[0], "bounds": []float64{0.1, 0.1, 0.5, 0.5}}, &fb)
 	v = f.view(t, sid)
-	if len(v.Windows[1].Layers) != 2 || v.Windows[1].Layers[1].Kind != "floating" || val(v.Windows[1].Layers[1].LayerID) != *fb.LayerID {
+	if len(v.Windows[1].Layers) != 2 || v.Windows[1].Layers[1].Kind != "floating" || backend.Val(v.Windows[1].Layers[1].LayerID) != *fb.LayerID {
 		t.Fatalf("after float_block: %+v", v.Windows[1].Layers)
 	}
 	var nl backend.SessionNewLayerResult
 	f.must(t, "session.new_layer", map[string]any{"session_id": sid, "window_id": *nw.WindowID, "bounds": []float64{0, 0, 0.4, 0.4}, "layout": block("lay")}, &nl)
-	if v = f.view(t, sid); val(v.Windows[1].Layers[2].Blocks[0].Owner) != att.ClientID {
+	if v = f.view(t, sid); backend.Val(v.Windows[1].Layers[2].Blocks[0].Owner) != att.ClientID {
 		t.Errorf("a layer block the client created is not its own: %+v", v.Windows[1].Layers[2].Blocks[0])
 	}
 	f.must(t, "session.set_layer_state", map[string]any{"session_id": sid, "layer_id": *nl.LayerID, "state": "minimized"}, &rev)
-	if v = f.view(t, sid); val(v.Windows[1].Layers[2].State) != "minimized" {
+	if v = f.view(t, sid); backend.Val(v.Windows[1].Layers[2].State) != "minimized" {
 		t.Errorf("layer state = %+v", v.Windows[1].Layers[2])
 	}
 	f.must(t, "session.set_layer_state", map[string]any{"session_id": sid, "layer_id": *nl.LayerID, "state": "normal", "focus": true}, &rev)
@@ -519,7 +519,7 @@ func TestFakeTmux(t *testing.T) {
 
 	var res backend.TargetResolveResult
 	f.must(t, "target.resolve", map[string]any{"kinds": []string{"session"}, "queries": []string{"Main Work"}}, &res)
-	if len(res.Results) != 1 || res.Results[0].Status != "resolved" || val(res.Results[0].Target.SessionID) != sid {
+	if len(res.Results) != 1 || res.Results[0].Status != "resolved" || backend.Val(res.Results[0].Target.SessionID) != sid {
 		t.Errorf("target.resolve = %+v", res)
 	}
 	var comp backend.TargetCompleteResult
@@ -530,7 +530,7 @@ func TestFakeTmux(t *testing.T) {
 
 	var cl backend.SessionListClientsResult
 	f.must(t, "session.list_clients", map[string]any{"session_id": sid}, &cl)
-	if len(cl.Clients) != 1 || val(cl.Clients[0].ClientID) != att.ClientID {
+	if len(cl.Clients) != 1 || backend.Val(cl.Clients[0].ClientID) != att.ClientID {
 		t.Errorf("list_clients = %+v", cl)
 	}
 
@@ -539,7 +539,7 @@ func TestFakeTmux(t *testing.T) {
 	f.must(t, "session.zoom_block", map[string]any{"session_id": sid, "block_id": *w2.Layers[0].Blocks[0].BlockID, "zoom": true}, nil)
 	f.must(t, "session.zoom_block", map[string]any{"session_id": sid, "block_id": *w2.Layers[0].Blocks[0].BlockID, "zoom": false}, nil)
 	f.must(t, "session.move_window", map[string]any{"session_id": sid, "window_id": *nw.WindowID, "before_window_id": *v.Windows[0].WindowID}, &rev)
-	if v = f.view(t, sid); val(v.Windows[0].Label) != "renamed" {
+	if v = f.view(t, sid); backend.Val(v.Windows[0].Label) != "renamed" {
 		t.Errorf("move_window: %+v", v.Windows)
 	}
 
@@ -640,7 +640,7 @@ func TestRealTmux(t *testing.T) {
 	}
 	var pwd backend.TerminalPwdResult
 	f.must(t, "com.superlogical.terminal.pwd", map[string]any{"session_id": sid, "block_id": bid}, &pwd)
-	if !strings.Contains(val(pwd.Pwd), "tmp") {
+	if !strings.Contains(backend.Val(pwd.Pwd), "tmp") {
 		t.Errorf("pwd = %+v", pwd)
 	}
 

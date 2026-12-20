@@ -132,11 +132,11 @@ func (ws *windowState) buildWindow(ids *backend.IDs, win *ResolvedWindow, owner 
 		bid := ids.Rex("block", b.Addr)
 		return backend.BlockInfo{
 			BlockID:     &bid,
-			Label:       ptr(b.Label),
+			Label:       backend.Ptr(b.Label),
 			CreatorName: creator,
 			Flavor:      flavor,
 			HostID:      hostID,
-			Owner:       optional(owner(bid)),
+			Owner:       backend.Optional(owner(bid)),
 		}
 	}
 	tiledBlocks := []backend.BlockInfo{}
@@ -149,10 +149,10 @@ func (ws *windowState) buildWindow(ids *backend.IDs, win *ResolvedWindow, owner 
 		}
 	}
 	rw := backend.WindowInfo{
-		WindowID: ptr(ids.Rex("window", win.Key)),
-		Label:    ptr(win.Label),
+		WindowID: backend.Ptr(ids.Rex("window", win.Key)),
+		Label:    backend.Ptr(win.Label),
 		Layers: []backend.LayerInfo{{
-			LayerID: ptr(ids.Rex("layer", win.Key)),
+			LayerID: backend.Ptr(ids.Rex("layer", win.Key)),
 			Kind:    "tiled",
 			Bounds:  []float64{0, 0, 1, 1},
 			Layout:  toLayout(ids, win.Layout, [4]float64{0, 0, 1, 1}, win.Key+"/"),
@@ -165,14 +165,14 @@ func (ws *windowState) buildWindow(ids *backend.IDs, win *ResolvedWindow, owner 
 			continue
 		}
 		layer := backend.LayerInfo{
-			LayerID: ptr(f.LayerID),
+			LayerID: backend.Ptr(f.LayerID),
 			Kind:    "floating",
 			Bounds:  f.Bounds[:],
 			Layout:  &backend.Layout{Rect: f.Bounds[:], BlockID: rb.BlockID},
 			Blocks:  []backend.BlockInfo{rb},
 		}
 		if f.Minimized {
-			layer.State = ptr("minimized")
+			layer.State = backend.Ptr("minimized")
 		}
 		rw.Layers = append(rw.Layers, layer)
 	}
@@ -182,7 +182,7 @@ func (ws *windowState) buildWindow(ids *backend.IDs, win *ResolvedWindow, owner 
 	tiledZoom := ""
 	if rb, ok := byAddr[ws.ZoomedAddr]; ok && !ws.isFloating(win, ws.ZoomedAddr) {
 		tiledZoom = *rb.BlockID
-		rw.TiledZoomedBlockID = ptr(tiledZoom)
+		rw.TiledZoomedBlockID = backend.Ptr(tiledZoom)
 	}
 	switch {
 	case ws.FloatZoomAddr != "" && ws.Focused == ws.FloatZoomAddr && !ws.isMinimizedFloat(win, ws.FloatZoomAddr):
@@ -190,7 +190,7 @@ func (ws *windowState) buildWindow(ids *backend.IDs, win *ResolvedWindow, owner 
 			rw.ZoomedBlockID = rb.BlockID
 		}
 	case tiledZoom != "" && !ws.isFloating(win, ws.Focused):
-		rw.ZoomedBlockID = ptr(tiledZoom)
+		rw.ZoomedBlockID = backend.Ptr(tiledZoom)
 	}
 	return rw
 }
@@ -200,7 +200,7 @@ func toLayout(ids *backend.IDs, n *tmuxctl.LayoutCell, r [4]float64, path string
 		return nil
 	}
 	if n.IsLeaf() {
-		return &backend.Layout{Rect: r[:], BlockID: ptr(ids.Rex("block", n.PaneID))}
+		return &backend.Layout{Rect: r[:], BlockID: backend.Ptr(ids.Rex("block", n.PaneID))}
 	}
 	ratio := n.Ratio
 	if ratio <= 0 || ratio >= 1 {
@@ -220,7 +220,7 @@ func toLayout(ids *backend.IDs, n *tmuxctl.LayoutCell, r [4]float64, path string
 	return &backend.Layout{
 		Rect: r[:],
 		Split: &backend.Split{
-			SplitID:   ptr(ids.Rex("split", path)),
+			SplitID:   backend.Ptr(ids.Rex("split", path)),
 			Direction: dir,
 			Ratio:     ratio,
 			Before:    toLayout(ids, n.Before, r1, path+"0"),
@@ -404,22 +404,4 @@ func targetWindowSize(n *tmuxctl.LayoutCell, desired map[string]backend.Size) (c
 		return c, int(float64(r)/share+0.5) + 1, true
 	}
 	return 0, 0, false
-}
-
-func ptr[T any](v T) *T { return &v }
-
-// optional returns nil for the empty string, for fields Rex leaves out.
-func optional(s string) *string {
-	if s == "" {
-		return nil
-	}
-	return &s
-}
-
-func val[T any](p *T) T {
-	var zero T
-	if p == nil {
-		return zero
-	}
-	return *p
 }

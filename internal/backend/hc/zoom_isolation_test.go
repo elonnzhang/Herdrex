@@ -203,7 +203,7 @@ func TestDualZoomFloatingLayersAndFocusInvariants(t *testing.T) {
 	}
 	var rwReload backend.WindowInfo
 	for _, rw := range vReload.Windows {
-		if val(rw.WindowID) == w1 {
+		if backend.Val(rw.WindowID) == w1 {
 			rwReload = rw
 		}
 	}

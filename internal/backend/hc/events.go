@@ -445,8 +445,8 @@ func (b *Backend) foreground(t hcctl.Terminal) *backend.Child {
 		PID:    int64(t.Foreground.PID),
 		UserID: uid,
 		Name:   t.Foreground.Name,
-		Cwd:    optional(t.Foreground.CWD),
-		Argv0:  optional(t.Foreground.Argv0()),
+		Cwd:    backend.Optional(t.Foreground.CWD),
+		Argv0:  backend.Optional(t.Foreground.Argv0()),
 	}
 }
 
@@ -538,7 +538,7 @@ func (b *Backend) statusRecord(t hcctl.Terminal) *backend.TerminalProgramStatusR
 	if s.status.App != "" {
 		rec.App, rec.EffectiveApp = &s.status.App, &s.status.App
 	}
-	rec.Msg = optional(s.status.Msg)
+	rec.Msg = backend.Optional(s.status.Msg)
 	if fg := t.Foreground; fg != nil && fg.PID > 0 {
 		rec.Owner = &backend.TerminalProgramStatusResultRecordOwner{PID: int64(fg.PID), Name: fg.Name}
 	}

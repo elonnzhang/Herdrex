@@ -21,14 +21,6 @@ import (
 	"github.com/elonnzhang/herdrex/pkg/rex/server"
 )
 
-func convert(in, out any) error {
-	raw, err := json.Marshal(in)
-	if err != nil {
-		return err
-	}
-	return json.Unmarshal(raw, out)
-}
-
 func revision(rev int64) *backend.SessionCloseLayerResult {
 	return &backend.SessionCloseLayerResult{Revision: rev}
 }
@@ -39,14 +31,14 @@ func shortToken() string {
 
 // Layout & bounds parsing.
 
-func layoutOf(raw json.RawMessage, required bool) (P, error) {
+func layoutOf(raw json.RawMessage, required bool) (backend.P, error) {
 	if len(raw) == 0 || string(raw) == "null" {
 		if required {
 			return nil, badRequest("layout is required")
 		}
-		return P{"block": map[string]any{"flavor": rex.ShellFlavor}}, nil
+		return backend.P{"block": map[string]any{"flavor": rex.ShellFlavor}}, nil
 	}
-	var n P
+	var n backend.P
 	if err := json.Unmarshal(raw, &n); err != nil || n == nil {
 		return nil, badRequest("layout must be an object")
 	}
@@ -56,30 +48,30 @@ func layoutOf(raw json.RawMessage, required bool) (P, error) {
 	return n, nil
 }
 
-func checkLayout(n P) error {
-	if blk := n.obj("block"); blk != nil {
-		if f := blk.str("flavor"); f != "" && f != rex.ShellFlavor {
+func checkLayout(n backend.P) error {
+	if blk := n.Obj("block"); blk != nil {
+		if f := blk.Str("flavor"); f != "" && f != rex.ShellFlavor {
 			return rex.NewError(rex.CodeNotFound, "no creator provides flavor "+f, 404)
 		}
 		return nil
 	}
-	sp := n.obj("split")
+	sp := n.Obj("split")
 	if sp == nil {
 		return badRequest("layout node needs block or split")
 	}
-	if d := sp.str("direction"); d != "horizontal" && d != "vertical" {
+	if d := sp.Str("direction"); d != "horizontal" && d != "vertical" {
 		return badRequest(`split direction must be "horizontal" or "vertical"`)
 	}
 	if r, ok := sp["ratio"].(float64); ok && (r <= 0 || r >= 1) {
 		return badRequest("ratio must be between 0 and 1")
 	}
-	if sp.obj("before") == nil || sp.obj("after") == nil {
+	if sp.Obj("before") == nil || sp.Obj("after") == nil {
 		return badRequest("split needs before and after")
 	}
-	if err := checkLayout(sp.obj("before")); err != nil {
+	if err := checkLayout(sp.Obj("before")); err != nil {
 		return err
 	}
-	return checkLayout(sp.obj("after"))
+	return checkLayout(sp.Obj("after"))
 }
 
 func validBounds(b [4]float64) ([4]float64, bool) {
@@ -119,13 +111,13 @@ func parseBounds(v any) ([4]float64, bool) {
 		}
 		return validBounds(b)
 	case map[string]any:
-		px := P(x)
-		b = [4]float64{px.num("x"), px.num("y"), px.num("w"), px.num("h")}
+		px := backend.P(x)
+		b = [4]float64{px.Num("x"), px.Num("y"), px.Num("w"), px.Num("h")}
 		if b[2] == 0 {
-			b[2] = px.num("width")
+			b[2] = px.Num("width")
 		}
 		if b[3] == 0 {
-			b[3] = px.num("height")
+			b[3] = px.Num("height")
 		}
 		return validBounds(b)
 	}
@@ -163,25 +155,25 @@ type spawnSpec struct {
 	initialInput string
 }
 
-func firstBlockNode(n P) P {
-	for n != nil && n.obj("split") != nil {
-		n = n.obj("split").obj("before")
+func firstBlockNode(n backend.P) backend.P {
+	for n != nil && n.Obj("split") != nil {
+		n = n.Obj("split").Obj("before")
 	}
 	if n == nil {
 		return nil
 	}
-	return n.obj("block")
+	return n.Obj("block")
 }
 
-func (b *Backend) leafSpawnSpec(ctx context.Context, n P, fallbackCWD, machine string) spawnSpec {
+func (b *Backend) leafSpawnSpec(ctx context.Context, n backend.P, fallbackCWD, machine string) spawnSpec {
 	var spec spawnSpec
 	blk := firstBlockNode(n)
-	opts := blk.obj("options")
+	opts := blk.Obj("options")
 	if opts == nil {
 		spec.cwd = fallbackCWD
 		return spec
 	}
-	cwd := opts.str("cwd")
+	cwd := opts.Str("cwd")
 	if u, err := url.Parse(cwd); err == nil && u.Scheme == "file" {
 		cwd = u.Path
 	}
@@ -248,7 +240,7 @@ func (b *Backend) leafSpawnSpec(ctx context.Context, n P, fallbackCWD, machine s
 		}
 	}
 	if len(spec.argv) == 0 && spec.line == "" {
-		if sh := strings.TrimSpace(opts.str("shell")); sh != "" && sh != "none" {
+		if sh := strings.TrimSpace(opts.Str("shell")); sh != "" && sh != "none" {
 			spec.argv = append(spec.argv, sh)
 			if rawArgs, _ := opts["args"].([]any); len(rawArgs) > 0 {
 				for _, item := range rawArgs {
@@ -259,23 +251,23 @@ func (b *Backend) leafSpawnSpec(ctx context.Context, n P, fallbackCWD, machine s
 			}
 		}
 	}
-	if theme := opts.obj("theme"); len(theme) > 0 {
+	if theme := opts.Obj("theme"); len(theme) > 0 {
 		spec.theme = theme
 	}
-	if sz := opts.obj("size"); sz != nil {
-		cols, rows := sz.num("columns"), sz.num("rows")
+	if sz := opts.Obj("size"); sz != nil {
+		cols, rows := sz.Num("columns"), sz.Num("rows")
 		if cols >= 1 && cols <= 65535 && rows >= 1 && rows <= 65535 {
 			s := backend.Size{Cols: uint16(cols), Rows: uint16(rows)}
-			if cw := sz.num("cell_width_px"); cw >= 1 {
+			if cw := sz.Num("cell_width_px"); cw >= 1 {
 				s.CellWidthPx = uint32(cw)
 			}
-			if ch := sz.num("cell_height_px"); ch >= 1 {
+			if ch := sz.Num("cell_height_px"); ch >= 1 {
 				s.CellHeightPx = uint32(ch)
 			}
 			spec.size = &s
 		}
 	}
-	spec.initialInput = opts.str("initial_input")
+	spec.initialInput = opts.Str("initial_input")
 	return spec
 }
 
@@ -344,9 +336,9 @@ func (b *Backend) spawnTerminalFull(ctx context.Context, machine string, spec sp
 	return cmp.Or(res.Address, res.ID), res.CWD, nil
 }
 
-func (b *Backend) fillLayout(ctx context.Context, c *server.Client, machine, winKey string, baseLabels map[string]string, addr string, n P, fallbackCWD string) ([]string, [][2]string, error) {
-	if blk := n.obj("block"); blk != nil {
-		if l := strings.TrimSpace(blk.str("label")); l != "" {
+func (b *Backend) fillLayout(ctx context.Context, c *server.Client, machine, winKey string, baseLabels map[string]string, addr string, n backend.P, fallbackCWD string) ([]string, [][2]string, error) {
+	if blk := n.Obj("block"); blk != nil {
+		if l := strings.TrimSpace(blk.Str("label")); l != "" {
 			if err := b.HC.SetLabels(ctx, addr, "rex.label="+l); err != nil {
 				return nil, nil, hcError(err)
 			}
@@ -368,28 +360,28 @@ func (b *Backend) fillLayout(ctx context.Context, c *server.Client, machine, win
 		}
 		return []string{blockID}, nil, nil
 	}
-	sp := n.obj("split")
+	sp := n.Obj("split")
 	ratio := 0.5
 	if r, ok := sp["ratio"].(float64); ok && r > 0 && r < 1 {
 		ratio = r
 	}
-	afterSpec := b.leafSpawnSpec(ctx, sp.obj("after"), fallbackCWD, machine)
+	afterSpec := b.leafSpawnSpec(ctx, sp.Obj("after"), fallbackCWD, machine)
 	other, err := b.spawnTerminal(ctx, machine, afterSpec, baseLabels)
 	if err != nil {
 		return nil, nil, err
 	}
 	b.mu.Lock()
 	ws := b.ensureWindowStateLocked(winKey)
-	ws.Tree, _ = insertSplit(ws.Tree, addr, other, sp.str("direction"), "after", ratio)
+	ws.Tree, _ = insertSplit(ws.Tree, addr, other, sp.Str("direction"), "after", ratio)
 	b.markBornLocked("", winKey, other)
 	b.mu.Unlock()
 
 	pairs := [][2]string{{addr, other}}
-	first, p1, err := b.fillLayout(ctx, c, machine, winKey, baseLabels, addr, sp.obj("before"), fallbackCWD)
+	first, p1, err := b.fillLayout(ctx, c, machine, winKey, baseLabels, addr, sp.Obj("before"), fallbackCWD)
 	if err != nil {
 		return nil, nil, err
 	}
-	second, p2, err := b.fillLayout(ctx, c, machine, winKey, baseLabels, other, sp.obj("after"), fallbackCWD)
+	second, p2, err := b.fillLayout(ctx, c, machine, winKey, baseLabels, other, sp.Obj("after"), fallbackCWD)
 	pairs = append(pairs, p1...)
 	pairs = append(pairs, p2...)
 	return append(first, second...), pairs, err
@@ -405,14 +397,14 @@ func (b *Backend) ensureWindowStateLocked(winKey string) *windowState {
 }
 
 func (b *Backend) blockOrFocused(ctx context.Context, sid string, bid, wid *string) (*ResolvedBlock, *World, error) {
-	if id := val(bid); id != "" {
+	if id := backend.Val(bid); id != "" {
 		addr, w, err := b.checkBlockInSession(ctx, sid, id)
 		if err != nil {
 			return nil, nil, err
 		}
 		return w.ByAddr[addr], w, nil
 	}
-	addr, err := b.focusedAddr(ctx, sid, val(wid))
+	addr, err := b.focusedAddr(ctx, sid, backend.Val(wid))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -494,7 +486,7 @@ func (b *Backend) SessionBootstrap(ctx context.Context, c *server.Client, p *bac
 		}
 		out.AttachedSessions = attached
 	} else {
-		pick, found := val(p.PreferredSessionID), false
+		pick, found := backend.Val(p.PreferredSessionID), false
 		for _, s := range ss {
 			if s.SessionID == pick {
 				found = true
@@ -530,11 +522,11 @@ func (b *Backend) bootstrapTickets(ctx context.Context, c *server.Client, attach
 			}
 			floatZoomed := win.ZoomedBlockID != nil && (win.TiledZoomedBlockID == nil || *win.ZoomedBlockID != *win.TiledZoomedBlockID)
 			for _, layer := range win.Layers {
-				if val(layer.State) == "minimized" {
+				if backend.Val(layer.State) == "minimized" {
 					continue
 				}
 				for _, blk := range layer.Blocks {
-					bid := val(blk.BlockID)
+					bid := backend.Val(blk.BlockID)
 					if floatZoomed && bid != *win.ZoomedBlockID {
 						continue
 					}
@@ -542,12 +534,12 @@ func (b *Backend) bootstrapTickets(ctx context.Context, c *server.Client, attach
 						continue
 					}
 					for _, req := range reqs {
-						if val(blk.CreatorName) != req.CreatorName {
+						if backend.Val(blk.CreatorName) != req.CreatorName {
 							continue
 						}
 						dr := server.DataRequest{
-							SessionID: val(view.SessionID), BlockID: bid,
-							DataRefID: req.DataRefID, Subprotocol: val(req.Subprotocol),
+							SessionID: backend.Val(view.SessionID), BlockID: bid,
+							DataRefID: req.DataRefID, Subprotocol: backend.Val(req.Subprotocol),
 						}
 						if seen[dr] {
 							continue
@@ -577,7 +569,7 @@ func (b *Backend) SessionListClients(ctx context.Context, _ *server.Client, p *b
 			continue
 		}
 		var info backend.SessionListClientsResultClientInfo
-		if err := convert(cl.Describe(p.SessionID), &info); err != nil {
+		if err := backend.Convert(cl.Describe(p.SessionID), &info); err != nil {
 			return nil, err
 		}
 		out.Clients = append(out.Clients, info)
@@ -661,7 +653,7 @@ func choosePathSession(w *World, creating map[string]int, machine, proj string) 
 func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backend.SessionCreateParams) (*backend.SessionCreateResult, error) {
 	type winSpec struct {
 		label  string
-		layout P
+		layout backend.P
 	}
 	var specs []winSpec
 	for _, iw := range p.InitialWindows {
@@ -669,14 +661,14 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 		if err != nil {
 			return nil, err
 		}
-		specs = append(specs, winSpec{label: val(iw.WindowLabel), layout: layout})
+		specs = append(specs, winSpec{label: backend.Val(iw.WindowLabel), layout: layout})
 	}
 	if len(specs) == 0 {
-		specs = []winSpec{{layout: P{"block": map[string]any{"flavor": rex.ShellFlavor}}}}
+		specs = []winSpec{{layout: backend.P{"block": map[string]any{"flavor": rex.ShellFlavor}}}}
 	}
 
 	w, _ := b.current(ctx)
-	rawLabel := strings.TrimSpace(val(p.Label))
+	rawLabel := strings.TrimSpace(backend.Val(p.Label))
 
 	var machine, rexSessionVal, customLabel, sessKey string
 	var preSpawnAddr, preSpawnWinToken, preSpawnWinKey, preSpawnCWD string
@@ -846,7 +838,7 @@ func (b *Backend) SessionSetLabel(ctx context.Context, _ *server.Client, p *back
 	if err != nil {
 		return nil, err
 	}
-	lbl := val(p.Label)
+	lbl := backend.Val(p.Label)
 	var addrs []string
 	for _, win := range s.Windows {
 		addrs = append(addrs, blockAddrs(win.Blocks)...)
@@ -871,7 +863,7 @@ func (b *Backend) SessionMove(ctx context.Context, _ *server.Client, p *backend.
 		return err
 	}
 	before := ""
-	if bid := val(p.BeforeSessionID); bid != "" {
+	if bid := backend.Val(p.BeforeSessionID); bid != "" {
 		if before, err = b.hcID(bid, "session"); err != nil {
 			return err
 		}
@@ -959,7 +951,7 @@ func (b *Backend) SessionNewWindow(ctx context.Context, c *server.Client, p *bac
 	sp0 := b.leafSpawnSpec(ctx, layout, fallbackCWD, s.Machine)
 	winToken := "w-" + shortToken()
 	winKey := s.Machine + "\x00w:" + winToken
-	labels := sessionLabelsForNewTerminal(s, map[string]string{"rex.window": winToken}, val(p.WindowLabel))
+	labels := sessionLabelsForNewTerminal(s, map[string]string{"rex.window": winToken}, backend.Val(p.WindowLabel))
 
 	addr, retCWD, err := b.spawnTerminalFull(ctx, s.Machine, sp0, labels)
 	if err != nil {
@@ -983,7 +975,7 @@ func (b *Backend) SessionNewWindow(ctx context.Context, c *server.Client, p *bac
 	b.ClaimCreated(c, p.SessionID, blocks...)
 	b.scheduleDocSave()
 	return &backend.SessionNewWindowResult{
-		WindowID: ptr(b.IDs.Rex("window", winKey)),
+		WindowID: backend.Ptr(b.IDs.Rex("window", winKey)),
 		BlockIDs: blocks,
 		Revision: b.rev(sk),
 	}, nil
@@ -994,7 +986,7 @@ func (b *Backend) SessionCloseWindow(ctx context.Context, _ *server.Client, p *b
 	if err != nil {
 		return nil, err
 	}
-	win, err := b.resolveWindowInSession(w, sk, val(p.WindowID))
+	win, err := b.resolveWindowInSession(w, sk, backend.Val(p.WindowID))
 	if err != nil {
 		return nil, err
 	}
@@ -1018,11 +1010,11 @@ func (b *Backend) SessionSetWindowLabel(ctx context.Context, _ *server.Client, p
 	if err != nil {
 		return nil, err
 	}
-	win, err := b.resolveWindowInSession(w, sk, val(p.WindowID))
+	win, err := b.resolveWindowInSession(w, sk, backend.Val(p.WindowID))
 	if err != nil {
 		return nil, err
 	}
-	if err := b.labelAll(ctx, blockAddrs(win.Blocks), "rex.window_label="+val(p.Label)); err != nil {
+	if err := b.labelAll(ctx, blockAddrs(win.Blocks), "rex.window_label="+backend.Val(p.Label)); err != nil {
 		return nil, hcError(err)
 	}
 	return revision(b.settle(ctx, sk)), nil
@@ -1033,7 +1025,7 @@ func (b *Backend) SessionFocusWindow(ctx context.Context, _ *server.Client, p *b
 	if err != nil {
 		return nil, err
 	}
-	wid := val(p.WindowID)
+	wid := backend.Val(p.WindowID)
 	wk, err := b.hcID(wid, "window")
 	if err != nil {
 		return nil, err
@@ -1109,11 +1101,11 @@ func (b *Backend) focusWindowCycle(ctx context.Context, sid string, wrap bool, d
 }
 
 func (b *Backend) SessionFocusNextWindow(ctx context.Context, _ *server.Client, p *backend.SessionFocusNextWindowParams) (*backend.SessionFocusNextWindowResult, error) {
-	return b.focusWindowCycle(ctx, p.SessionID, val(p.Wrap), 1)
+	return b.focusWindowCycle(ctx, p.SessionID, backend.Val(p.Wrap), 1)
 }
 
 func (b *Backend) SessionFocusPreviousWindow(ctx context.Context, _ *server.Client, p *backend.SessionFocusPreviousWindowParams) (*backend.SessionFocusPreviousWindowResult, error) {
-	return b.focusWindowCycle(ctx, p.SessionID, val(p.Wrap), -1)
+	return b.focusWindowCycle(ctx, p.SessionID, backend.Val(p.Wrap), -1)
 }
 
 func (b *Backend) SessionMoveWindow(ctx context.Context, _ *server.Client, p *backend.SessionMoveWindowParams) (*backend.SessionMoveWindowResult, error) {
@@ -1121,13 +1113,13 @@ func (b *Backend) SessionMoveWindow(ctx context.Context, _ *server.Client, p *ba
 	if err != nil {
 		return nil, err
 	}
-	win, err := b.resolveWindowInSession(w, sk, val(p.WindowID))
+	win, err := b.resolveWindowInSession(w, sk, backend.Val(p.WindowID))
 	if err != nil {
 		return nil, err
 	}
 	wk := win.Key
 	before := ""
-	if bid := val(p.BeforeWindowID); bid != "" {
+	if bid := backend.Val(p.BeforeWindowID); bid != "" {
 		if before, err = b.hcID(bid, "window"); err != nil {
 			return nil, err
 		}
@@ -1180,7 +1172,7 @@ func (b *Backend) SessionTransferWindow(ctx context.Context, _ *server.Client, p
 		return nil, rex.NewError(rex.CodeConflict, "cannot transfer window across hc machines", 409)
 	}
 	beforeWK := ""
-	if bid := val(p.BeforeWindowID); bid != "" {
+	if bid := backend.Val(p.BeforeWindowID); bid != "" {
 		if beforeWK, err = b.hcID(bid, "window"); err != nil {
 			return nil, err
 		}
@@ -1227,7 +1219,7 @@ func (b *Backend) SessionTransferWindow(ctx context.Context, _ *server.Client, p
 	} else if ord := b.winOrd[toSK]; len(ord) > 0 && !slices.Contains(ord, wk) {
 		b.winOrd[toSK] = append(slices.Clone(ord), wk)
 	}
-	if val(p.Focus) {
+	if backend.Val(p.Focus) {
 		b.active[toSK] = wk
 	}
 	b.mu.Unlock()
@@ -1258,10 +1250,10 @@ func (b *Backend) SessionTransferWindow(ctx context.Context, _ *server.Client, p
 // Blocks.
 
 func (b *Backend) SessionNewSplit(ctx context.Context, c *server.Client, p *backend.SessionNewSplitParams) (*backend.SessionNewSplitResult, error) {
-	if val(p.AnchorID) != "" && val(p.WindowID) != "" {
+	if backend.Val(p.AnchorID) != "" && backend.Val(p.WindowID) != "" {
 		return nil, badRequest("send anchor_id or window_id, not both")
 	}
-	if strings.HasPrefix(val(p.AnchorID), "split:") {
+	if strings.HasPrefix(backend.Val(p.AnchorID), "split:") {
 		return nil, notSupported("split anchor is not supported")
 	}
 	if p.Direction != "horizontal" && p.Direction != "vertical" {
@@ -1311,7 +1303,7 @@ func (b *Backend) SessionNewSplit(ctx context.Context, c *server.Client, p *back
 	b.mu.Lock()
 	ws := b.ensureWindowStateLocked(wk)
 	ws.Tree, _ = insertSplit(ws.Tree, anchor.Addr, newAddr, p.Direction, p.Side, ratio)
-	if val(p.Focus) {
+	if backend.Val(p.Focus) {
 		ws.focusAddrLocked(newAddr)
 	}
 	b.markBornLocked(sk, wk, newAddr)
@@ -1343,7 +1335,7 @@ func (b *Backend) SessionNewSplit(ctx context.Context, c *server.Client, p *back
 	}
 	b.mu.Unlock()
 	return &backend.SessionNewSplitResult{
-		AnchorID: ptr(b.IDs.Rex("block", anchor.Addr)),
+		AnchorID: backend.Ptr(b.IDs.Rex("block", anchor.Addr)),
 		BlockIDs: blocks,
 		SplitIDs: splitIDs,
 		Revision: rev,
@@ -1438,7 +1430,7 @@ func (b *Backend) labelAll(ctx context.Context, addrs []string, kvs ...string) e
 }
 
 func (b *Backend) BlockClose(ctx context.Context, _ *server.Client, p *backend.BlockCloseParams) (*backend.BlockCloseResult, error) {
-	if val(p.BlockID) != "" && val(p.WindowID) != "" {
+	if backend.Val(p.BlockID) != "" && backend.Val(p.WindowID) != "" {
 		return nil, badRequest("send block_id or window_id, not both")
 	}
 	blk, w, err := b.blockOrFocused(ctx, p.SessionID, p.BlockID, p.WindowID)
@@ -1448,7 +1440,7 @@ func (b *Backend) BlockClose(ctx context.Context, _ *server.Client, p *backend.B
 	sk := w.SessOf[blk.Addr]
 	wk := w.WinOf[blk.Addr]
 	win := w.ByWin[wk]
-	if val(p.KeepLast) && win != nil && len(win.Blocks) <= 1 {
+	if backend.Val(p.KeepLast) && win != nil && len(win.Blocks) <= 1 {
 		return nil, rex.NewError(rex.CodeConflict, "cannot close last block in window when keep_last is true", 409)
 	}
 	if err := b.pinWindowSiblings(ctx, win, blk.Addr); err != nil {
@@ -1470,7 +1462,7 @@ func (b *Backend) BlockClose(ctx context.Context, _ *server.Client, p *backend.B
 }
 
 func (b *Backend) SessionSetBlockLabel(ctx context.Context, _ *server.Client, p *backend.SessionSetBlockLabelParams) (*backend.SessionSetBlockLabelResult, error) {
-	if val(p.BlockID) == "" {
+	if backend.Val(p.BlockID) == "" {
 		return nil, badRequest("block_id is required")
 	}
 	blk, w, err := b.blockOrFocused(ctx, p.SessionID, p.BlockID, nil)
@@ -1478,7 +1470,7 @@ func (b *Backend) SessionSetBlockLabel(ctx context.Context, _ *server.Client, p 
 		return nil, err
 	}
 	sk := w.SessOf[blk.Addr]
-	lbl := strings.TrimSpace(val(p.Label))
+	lbl := strings.TrimSpace(backend.Val(p.Label))
 	if err := b.HC.SetLabels(ctx, blk.Addr, "rex.label="+lbl); err != nil {
 		return nil, hcError(err)
 	}
@@ -1490,12 +1482,12 @@ func (b *Backend) placement(w *World, blk ResolvedBlock) backend.SessionDescribe
 	return backend.SessionDescribeBlockResultBlockInfo{
 		BlockID:     &bid,
 		Label:       blk.Label,
-		CreatorName: ptr(rex.TerminalCreator),
-		Flavor:      ptr(rex.ShellFlavor),
-		HostID:      ptr(b.IDs.HostID),
+		CreatorName: backend.Ptr(rex.TerminalCreator),
+		Flavor:      backend.Ptr(rex.ShellFlavor),
+		HostID:      backend.Ptr(b.IDs.HostID),
 		Placement:   "placed",
-		WindowID:    ptr(b.IDs.Rex("window", w.WinOf[blk.Addr])),
-		Owner:       optional(b.Owner(bid)),
+		WindowID:    backend.Ptr(b.IDs.Rex("window", w.WinOf[blk.Addr])),
+		Owner:       backend.Optional(b.Owner(bid)),
 	}
 }
 
@@ -1514,7 +1506,7 @@ func (b *Backend) SessionListBlocks(ctx context.Context, _ *server.Client, p *ba
 }
 
 func (b *Backend) SessionDescribeBlock(ctx context.Context, _ *server.Client, p *backend.SessionDescribeBlockParams) (*backend.SessionDescribeBlockResult, error) {
-	addr, w, err := b.checkBlockInSession(ctx, p.SessionID, val(p.BlockID))
+	addr, w, err := b.checkBlockInSession(ctx, p.SessionID, backend.Val(p.BlockID))
 	if err != nil {
 		return nil, err
 	}
@@ -1529,7 +1521,7 @@ func (b *Backend) SessionDetachBlock(ctx context.Context, _ *server.Client, p *b
 	if _, err := b.hcID(p.SessionID, "session"); err != nil {
 		return nil, err
 	}
-	if val(p.BlockID) == "" {
+	if backend.Val(p.BlockID) == "" {
 		return nil, badRequest("block_id is required")
 	}
 	if _, _, err := b.checkBlockInSession(ctx, p.SessionID, *p.BlockID); err != nil {
@@ -1539,7 +1531,7 @@ func (b *Backend) SessionDetachBlock(ctx context.Context, _ *server.Client, p *b
 }
 
 func (b *Backend) SessionZoomBlock(ctx context.Context, _ *server.Client, p *backend.SessionZoomBlockParams) (*backend.SessionZoomBlockResult, error) {
-	if val(p.BlockID) != "" && val(p.WindowID) != "" {
+	if backend.Val(p.BlockID) != "" && backend.Val(p.WindowID) != "" {
 		return nil, badRequest("send block_id or window_id, not both")
 	}
 	blk, w, err := b.blockOrFocused(ctx, p.SessionID, p.BlockID, p.WindowID)
@@ -1549,7 +1541,7 @@ func (b *Backend) SessionZoomBlock(ctx context.Context, _ *server.Client, p *bac
 	sk, wk := w.SessOf[blk.Addr], w.WinOf[blk.Addr]
 	b.mu.Lock()
 	ws := b.ensureWindowStateLocked(wk)
-	winChanged := val(p.BlockID) != "" && b.active[sk] != wk
+	winChanged := backend.Val(p.BlockID) != "" && b.active[sk] != wk
 	if winChanged {
 		b.active[sk] = wk
 		b.emittedActive[sk] = wk
@@ -1594,18 +1586,18 @@ func (b *Backend) SessionZoomBlock(ctx context.Context, _ *server.Client, p *bac
 		rev = b.bump(sk)
 	}
 	return &backend.SessionZoomBlockResult{
-		BlockID:  ptr(b.IDs.Rex("block", blk.Addr)),
+		BlockID:  backend.Ptr(b.IDs.Rex("block", blk.Addr)),
 		Zoomed:   zoomed,
 		Revision: rev,
 	}, nil
 }
 
 func (b *Backend) SessionSwapBlocks(ctx context.Context, _ *server.Client, p *backend.SessionSwapBlocksParams) (*backend.SessionSwapBlocksResult, error) {
-	a, _, err := b.checkBlockInSession(ctx, p.SessionID, val(p.BlockID))
+	a, _, err := b.checkBlockInSession(ctx, p.SessionID, backend.Val(p.BlockID))
 	if err != nil {
 		return nil, err
 	}
-	o, w, err := b.checkBlockInSession(ctx, p.SessionID, val(p.OtherBlockID))
+	o, w, err := b.checkBlockInSession(ctx, p.SessionID, backend.Val(p.OtherBlockID))
 	if err != nil {
 		return nil, err
 	}
@@ -1630,11 +1622,11 @@ func (b *Backend) SessionSwapBlocks(ctx context.Context, _ *server.Client, p *ba
 }
 
 func (b *Backend) SessionResizePane(ctx context.Context, _ *server.Client, p *backend.SessionResizePaneParams) (*backend.SessionResizePaneResult, error) {
-	before, _, err := b.checkBlockInSession(ctx, p.SessionID, val(p.BeforeBlockID))
+	before, _, err := b.checkBlockInSession(ctx, p.SessionID, backend.Val(p.BeforeBlockID))
 	if err != nil {
 		return nil, err
 	}
-	after, w, err := b.checkBlockInSession(ctx, p.SessionID, val(p.AfterBlockID))
+	after, w, err := b.checkBlockInSession(ctx, p.SessionID, backend.Val(p.AfterBlockID))
 	if err != nil {
 		return nil, err
 	}
@@ -1658,22 +1650,22 @@ func (b *Backend) SessionResizePane(ctx context.Context, _ *server.Client, p *ba
 }
 
 func (b *Backend) SessionMoveBlock(ctx context.Context, _ *server.Client, p *backend.SessionMoveBlockParams) (*backend.SessionMoveBlockResult, error) {
-	blkAddr, _, err := b.checkBlockInSession(ctx, p.SessionID, val(p.BlockID))
+	blkAddr, _, err := b.checkBlockInSession(ctx, p.SessionID, backend.Val(p.BlockID))
 	if err != nil {
 		return nil, err
 	}
-	anchorAddr, w, err := b.checkBlockInSession(ctx, p.SessionID, val(p.AnchorBlockID))
+	anchorAddr, w, err := b.checkBlockInSession(ctx, p.SessionID, backend.Val(p.AnchorBlockID))
 	if err != nil {
 		return nil, err
 	}
 	if blkAddr == anchorAddr {
 		return nil, badRequest("cannot move a block onto itself")
 	}
-	dir := cmp.Or(val(p.Direction), "horizontal")
+	dir := cmp.Or(backend.Val(p.Direction), "horizontal")
 	if dir != "horizontal" && dir != "vertical" {
 		return nil, badRequest(`direction must be "horizontal" or "vertical"`)
 	}
-	side := cmp.Or(val(p.Side), "after")
+	side := cmp.Or(backend.Val(p.Side), "after")
 	if side != "before" && side != "after" {
 		return nil, badRequest(`side must be "before" or "after"`)
 	}
@@ -1733,8 +1725,8 @@ func (b *Backend) SessionMoveBlock(ctx context.Context, _ *server.Client, p *bac
 
 		b.scheduleDocSave()
 		return &backend.SessionMoveBlockResult{
-			CreatedSplitID: optional(createdSplitID),
-			RemovedSplitID: optional(removedSplitID),
+			CreatedSplitID: backend.Optional(createdSplitID),
+			RemovedSplitID: backend.Optional(removedSplitID),
 			Revision:       b.bump(sk),
 		}, nil
 	}
@@ -1801,8 +1793,8 @@ func (b *Backend) SessionMoveBlock(ctx context.Context, _ *server.Client, p *bac
 
 	b.scheduleDocSave()
 	return &backend.SessionMoveBlockResult{
-		CreatedSplitID: optional(createdSplitID),
-		RemovedSplitID: optional(removedSplitID),
+		CreatedSplitID: backend.Optional(createdSplitID),
+		RemovedSplitID: backend.Optional(removedSplitID),
 		Revision:       b.settle(ctx, sk),
 	}, nil
 }
@@ -1861,7 +1853,7 @@ func (b *Backend) SessionNewLayer(ctx context.Context, c *server.Client, p *back
 	if len(s.Windows) == 0 {
 		return nil, rex.NewError(rex.CodeSessionNotFound, "unknown session", 404)
 	}
-	win, err := b.resolveWindowInSession(w, sk, val(p.WindowID))
+	win, err := b.resolveWindowInSession(w, sk, backend.Val(p.WindowID))
 	if err != nil {
 		return nil, err
 	}
@@ -1874,7 +1866,7 @@ func (b *Backend) SessionNewLayer(ctx context.Context, c *server.Client, p *back
 	if err != nil {
 		return nil, err
 	}
-	if layout.obj("split") != nil {
+	if layout.Obj("split") != nil {
 		return nil, badRequest("floating layer layout must be a single block, not a split")
 	}
 	fallbackCWD := ""
@@ -1895,7 +1887,7 @@ func (b *Backend) SessionNewLayer(ctx context.Context, c *server.Client, p *back
 	ws := b.ensureWindowStateLocked(wk)
 	ws.Floats = append(ws.Floats, backend.Float{LayerID: lid, PaneID: addr, Bounds: bounds})
 	winChanged := false
-	if val(p.Focus) {
+	if backend.Val(p.Focus) {
 		ws.focusAddrLocked(addr)
 		if b.active[sk] != wk {
 			b.active[sk] = wk
@@ -1954,7 +1946,7 @@ func (b *Backend) SessionResizeLayer(ctx context.Context, _ *server.Client, p *b
 		return nil, err
 	}
 	b.mu.Lock()
-	_, ws, idx := b.findLayerLocked(sk, val(p.LayerID))
+	_, ws, idx := b.findLayerLocked(sk, backend.Val(p.LayerID))
 	if idx < 0 {
 		b.mu.Unlock()
 		return nil, rex.NewError(rex.CodeNotFound, "layer not found", 404)
@@ -2035,11 +2027,11 @@ func (b *Backend) restackLayer(sid, id, rel string, raise bool) (*backend.Sessio
 }
 
 func (b *Backend) SessionRaiseLayer(_ context.Context, _ *server.Client, p *backend.SessionRaiseLayerParams) (*backend.SessionRaiseLayerResult, error) {
-	return b.restackLayer(p.SessionID, val(p.LayerID), val(p.RelativeLayerID), true)
+	return b.restackLayer(p.SessionID, backend.Val(p.LayerID), backend.Val(p.RelativeLayerID), true)
 }
 
 func (b *Backend) SessionLowerLayer(_ context.Context, _ *server.Client, p *backend.SessionLowerLayerParams) (*backend.SessionLowerLayerResult, error) {
-	return b.restackLayer(p.SessionID, val(p.LayerID), val(p.RelativeLayerID), false)
+	return b.restackLayer(p.SessionID, backend.Val(p.LayerID), backend.Val(p.RelativeLayerID), false)
 }
 
 func (b *Backend) SessionCloseLayer(ctx context.Context, _ *server.Client, p *backend.SessionCloseLayerParams) (*backend.SessionCloseLayerResult, error) {
@@ -2052,7 +2044,7 @@ func (b *Backend) SessionCloseLayer(ctx context.Context, _ *server.Client, p *ba
 		return nil, hcError(err)
 	}
 	b.mu.Lock()
-	wk, ws, idx := b.findLayerLocked(sk, val(p.LayerID))
+	wk, ws, idx := b.findLayerLocked(sk, backend.Val(p.LayerID))
 	if idx < 0 {
 		b.mu.Unlock()
 		return nil, rex.NewError(rex.CodeNotFound, "layer not found", 404)
@@ -2079,7 +2071,7 @@ func (b *Backend) SessionSetLayerState(ctx context.Context, _ *server.Client, p 
 	if p.State != "normal" && p.State != "minimized" {
 		return nil, badRequest(`state must be "normal" or "minimized"`)
 	}
-	focus := val(p.Focus)
+	focus := backend.Val(p.Focus)
 	if p.State == "minimized" && focus {
 		return nil, badRequest("cannot focus a minimized layer")
 	}
@@ -2088,7 +2080,7 @@ func (b *Backend) SessionSetLayerState(ctx context.Context, _ *server.Client, p 
 		return nil, hcError(err)
 	}
 	b.mu.Lock()
-	wk, ws, idx := b.findLayerLocked(sk, val(p.LayerID))
+	wk, ws, idx := b.findLayerLocked(sk, backend.Val(p.LayerID))
 	if idx < 0 {
 		b.mu.Unlock()
 		return nil, rex.NewError(rex.CodeNotFound, "layer not found", 404)
@@ -2216,11 +2208,11 @@ func (b *Backend) focusPaneCycle(ctx context.Context, sid string, wrap bool, del
 }
 
 func (b *Backend) SessionFocusNextPane(ctx context.Context, _ *server.Client, p *backend.SessionFocusNextPaneParams) (*backend.SessionFocusNextPaneResult, error) {
-	return b.focusPaneCycle(ctx, p.SessionID, val(p.Wrap), 1)
+	return b.focusPaneCycle(ctx, p.SessionID, backend.Val(p.Wrap), 1)
 }
 
 func (b *Backend) SessionFocusPreviousPane(ctx context.Context, _ *server.Client, p *backend.SessionFocusPreviousPaneParams) (*backend.SessionFocusPreviousPaneResult, error) {
-	return b.focusPaneCycle(ctx, p.SessionID, val(p.Wrap), -1)
+	return b.focusPaneCycle(ctx, p.SessionID, backend.Val(p.Wrap), -1)
 }
 
 func (b *Backend) SessionFocusDirection(ctx context.Context, _ *server.Client, p *backend.SessionFocusDirectionParams) (*backend.SessionFocusDirectionResult, error) {
@@ -2237,7 +2229,7 @@ func (b *Backend) SessionFocusDirection(ctx context.Context, _ *server.Client, p
 	b.mu.Lock()
 	wk := cmp.Or(b.active[sk], s.Windows[0].Key)
 	ws := b.ensureWindowStateLocked(wk)
-	target := ws.neighborInDirection(ws.Focused, p.Direction, val(p.Wrap))
+	target := ws.neighborInDirection(ws.Focused, p.Direction, backend.Val(p.Wrap))
 	changed := false
 	if target != "" && target != ws.Focused {
 		changed = ws.focusAddrLocked(target)
@@ -2280,7 +2272,7 @@ func reorderList(order []string, id, before string) ([]string, bool) {
 // Server stop.
 
 func (b *Backend) ServerStop(_ context.Context, _ *server.Client, p *backend.ServerStopParams) error {
-	if val(p.IfIdle) {
+	if backend.Val(p.IfIdle) {
 		b.mu.Lock()
 		sessions := len(b.sigs)
 		b.mu.Unlock()

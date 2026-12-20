@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/pkg/rex"
 	"github.com/elonnzhang/herdrex/pkg/rex/client"
 )
@@ -157,12 +158,12 @@ func TestShellDragByClient(t *testing.T) {
 		t.Fatal(err)
 	}
 	sid := b.IDs.Rex("session", "w1")
-	call(t, a, "session.attach", P{"session_id": sid}, nil)
+	call(t, a, "session.attach", backend.P{"session_id": sid}, nil)
 	other := attached(t, b, sid)
 	b.hubs["w1:p1"] = &hub{control: true, size: cells(120, 24)}
 	mouse := func(c *client.Conn, action string, col int) {
 		t.Helper()
-		if err := event(t, b, c, "mouse", P{"action": action, "button": "left", "buttons": P{"left": true}, "x": col, "y": 0}); err != nil {
+		if err := event(t, b, c, "mouse", backend.P{"action": action, "button": "left", "buttons": backend.P{"left": true}, "x": col, "y": 0}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -189,10 +190,10 @@ func TestDragEndsAtRelease(t *testing.T) {
 	if err := b.Refresh(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	call(t, conn, "session.attach", P{"session_id": b.IDs.Rex("session", "w1")}, nil)
+	call(t, conn, "session.attach", backend.P{"session_id": b.IDs.Rex("session", "w1")}, nil)
 	mouse := func(action string, col int) {
 		t.Helper()
-		if err := event(t, b, conn, "mouse", P{"action": action, "button": "left", "buttons": P{"left": true}, "x": col, "y": 0}); err != nil {
+		if err := event(t, b, conn, "mouse", backend.P{"action": action, "button": "left", "buttons": backend.P{"left": true}, "x": col, "y": 0}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -243,17 +244,17 @@ func TestDragAcrossScroll(t *testing.T) {
 		t.Fatal(err)
 	}
 	sid := b.IDs.Rex("session", "w1")
-	call(t, a, "session.attach", P{"session_id": sid}, nil)
+	call(t, a, "session.attach", backend.P{"session_id": sid}, nil)
 	other := attached(t, b, sid)
 	mouse := func(action string, row int) {
 		t.Helper()
-		if err := event(t, b, a, "mouse", P{"action": action, "button": "left", "buttons": P{"left": true}, "x": 0, "y": row}); err != nil {
+		if err := event(t, b, a, "mouse", backend.P{"action": action, "button": "left", "buttons": backend.P{"left": true}, "x": 0, "y": row}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	mouse("press", 1) // top 90
 	mouse("motion", 10)
-	if err := event(t, b, other, "wheel", P{"delta_mode": "line", "delta_y": -5}); err != nil {
+	if err := event(t, b, other, "wheel", backend.P{"delta_mode": "line", "delta_y": -5}); err != nil {
 		t.Fatal(err)
 	}
 	mouse("release", 10) // top 85

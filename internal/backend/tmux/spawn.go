@@ -9,34 +9,35 @@ import (
 	"os"
 	"strings"
 
+	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/pkg/rex"
 	tmuxctl "github.com/elonnzhang/herdrex/pkg/tmux"
 )
 
-func checkLayout(n P) error {
-	if blk := n.obj("block"); blk != nil {
-		if f := blk.str("flavor"); f != "" && f != rex.ShellFlavor {
+func checkLayout(n backend.P) error {
+	if blk := n.Obj("block"); blk != nil {
+		if f := blk.Str("flavor"); f != "" && f != rex.ShellFlavor {
 			return rex.NewError("not_found", "no creator provides flavor "+f, 404)
 		}
 		return nil
 	}
-	sp := n.obj("split")
+	sp := n.Obj("split")
 	if sp == nil {
 		return rex.NewError("bad_request", "layout node needs block or split", 400)
 	}
-	if d := sp.str("direction"); d != "horizontal" && d != "vertical" {
+	if d := sp.Str("direction"); d != "horizontal" && d != "vertical" {
 		return rex.NewError("bad_request", `split direction must be "horizontal" or "vertical"`, 400)
 	}
 	if r, ok := sp["ratio"].(float64); ok && (r <= 0 || r >= 1) {
 		return rex.NewError("bad_request", "ratio must be between 0 and 1", 400)
 	}
-	if sp.obj("before") == nil || sp.obj("after") == nil {
+	if sp.Obj("before") == nil || sp.Obj("after") == nil {
 		return rex.NewError("bad_request", "split needs before and after", 400)
 	}
-	if err := checkLayout(sp.obj("before")); err != nil {
+	if err := checkLayout(sp.Obj("before")); err != nil {
 		return err
 	}
-	return checkLayout(sp.obj("after"))
+	return checkLayout(sp.Obj("after"))
 }
 
 type spawnSpec struct {
@@ -48,14 +49,14 @@ type spawnSpec struct {
 	initialInput string
 }
 
-func firstBlockNode(n P) P {
-	for n != nil && n.obj("split") != nil {
-		n = n.obj("split").obj("before")
+func firstBlockNode(n backend.P) backend.P {
+	for n != nil && n.Obj("split") != nil {
+		n = n.Obj("split").Obj("before")
 	}
 	if n == nil {
 		return nil
 	}
-	return n.obj("block")
+	return n.Obj("block")
 }
 
 const defaultRemotePATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -69,15 +70,15 @@ func cleanOptionVal(s string) string {
 	}, s))
 }
 
-func (b *Backend) leafSpawnSpec(n P, fallbackCWD string) spawnSpec {
+func (b *Backend) leafSpawnSpec(n backend.P, fallbackCWD string) spawnSpec {
 	var spec spawnSpec
 	blk := firstBlockNode(n)
-	opts := blk.obj("options")
+	opts := blk.Obj("options")
 	if opts == nil {
 		spec.cwd = fallbackCWD
 		return spec
 	}
-	cwd := opts.str("cwd")
+	cwd := opts.Str("cwd")
 	if u, err := url.Parse(cwd); err == nil && u.Scheme == "file" {
 		cwd = u.Path
 	}
@@ -148,7 +149,7 @@ func (b *Backend) leafSpawnSpec(n P, fallbackCWD string) spawnSpec {
 		}
 	}
 	if len(spec.argv) == 0 && spec.line == "" {
-		if sh := strings.TrimSpace(opts.str("shell")); sh != "" && sh != "none" {
+		if sh := strings.TrimSpace(opts.Str("shell")); sh != "" && sh != "none" {
 			spec.argv = append(spec.argv, sh)
 			if rawArgs, _ := opts["args"].([]any); len(rawArgs) > 0 {
 				for _, item := range rawArgs {
@@ -159,10 +160,10 @@ func (b *Backend) leafSpawnSpec(n P, fallbackCWD string) spawnSpec {
 			}
 		}
 	}
-	if theme := opts.obj("theme"); len(theme) > 0 {
+	if theme := opts.Obj("theme"); len(theme) > 0 {
 		spec.theme = theme
 	}
-	spec.initialInput = opts.str("initial_input")
+	spec.initialInput = opts.Str("initial_input")
 	return spec
 }
 
@@ -222,10 +223,10 @@ func spawnParams(spec spawnSpec) tmuxctl.SpawnParams {
 // layout order and the pairs of panes each split separates; on an error,
 // those it made so far, so that the caller can undo them: the second pane of
 // each pair is one it split off.
-func (b *Backend) fillLayout(ctx context.Context, addr string, n P, fallbackCWD string) ([]string, [][2]string, error) {
-	if blk := n.obj("block"); blk != nil {
+func (b *Backend) fillLayout(ctx context.Context, addr string, n backend.P, fallbackCWD string) ([]string, [][2]string, error) {
+	if blk := n.Obj("block"); blk != nil {
 		blockID := b.IDs.Rex("block", addr)
-		if l := cleanOptionVal(blk.str("label")); l != "" {
+		if l := cleanOptionVal(blk.Str("label")); l != "" {
 			if err := b.D.SetOption(ctx, "pane", addr, "@rex_label", l); err != nil {
 				return nil, nil, tmuxError(err)
 			}
@@ -243,25 +244,25 @@ func (b *Backend) fillLayout(ctx context.Context, addr string, n P, fallbackCWD 
 		}
 		return []string{blockID}, nil, nil
 	}
-	sp := n.obj("split")
+	sp := n.Obj("split")
 	ratio := 0.5
 	if r, ok := sp["ratio"].(float64); ok && r > 0 && r < 1 {
 		ratio = r
 	}
-	p := spawnParams(b.leafSpawnSpec(sp.obj("after"), fallbackCWD))
+	p := spawnParams(b.leafSpawnSpec(sp.Obj("after"), fallbackCWD))
 	p.TargetPane = addr
-	p.Horizontal = sp.str("direction") == "horizontal"
+	p.Horizontal = sp.Str("direction") == "horizontal"
 	p.Percent = splitPercent(ratio, "after")
 	res, err := b.D.SplitWindow(ctx, p)
 	if err != nil {
 		return nil, nil, tmuxError(err)
 	}
 	pairs := [][2]string{{addr, res.PaneID}}
-	first, p1, err := b.fillLayout(ctx, addr, sp.obj("before"), fallbackCWD)
+	first, p1, err := b.fillLayout(ctx, addr, sp.Obj("before"), fallbackCWD)
 	if err != nil {
 		return first, append(pairs, p1...), err
 	}
-	second, p2, err := b.fillLayout(ctx, res.PaneID, sp.obj("after"), fallbackCWD)
+	second, p2, err := b.fillLayout(ctx, res.PaneID, sp.Obj("after"), fallbackCWD)
 	pairs = append(pairs, p1...)
 	pairs = append(pairs, p2...)
 	return append(first, second...), pairs, err

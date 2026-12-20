@@ -4,16 +4,17 @@ import (
 	"context"
 	"strings"
 
+	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/pkg/herdr/jsonapi"
 	"github.com/elonnzhang/herdrex/pkg/rex"
 	rexsvr "github.com/elonnzhang/herdrex/pkg/rex/server"
 )
 
-func hNewBlock(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) {
-	if _, err := b.liveSession(ctx, p.str("session_id")); err != nil {
+func hNewBlock(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
+	if _, err := b.liveSession(ctx, p.Str("session_id")); err != nil {
 		return nil, err
 	}
-	flavor := p.str("flavor")
+	flavor := p.Str("flavor")
 	if flavor == "" {
 		return nil, rex.NewError(rex.CodeBadRequest, "flavor is required", 400)
 	}
@@ -23,25 +24,25 @@ func hNewBlock(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, err
 	return nil, rex.NewError(rex.CodeNotFound, "no creator provides flavor "+flavor, 404)
 }
 
-func hDetachBlock(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) {
-	sid := p.str("session_id")
+func hDetachBlock(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
+	sid := p.Str("session_id")
 	if _, err := b.liveSession(ctx, sid); err != nil {
 		return nil, err
 	}
-	if p.str("block_id") == "" {
+	if p.Str("block_id") == "" {
 		return nil, rex.NewError(rex.CodeBadRequest, "block_id is required", 400)
 	}
-	pane, err := b.herdrID(p.str("block_id"), "block")
+	pane, err := b.herdrID(p.Str("block_id"), "block")
 	if err != nil {
 		return nil, err
 	}
-	if _, err := b.checkBlockInSession(ctx, sid, p.str("block_id"), pane); err != nil {
+	if _, err := b.checkBlockInSession(ctx, sid, p.Str("block_id"), pane); err != nil {
 		return nil, err
 	}
 	return nil, rex.NewError(rex.CodeNotSupported, "Herdr cannot detach a block from its window", 400)
 }
 
-func hServerStop(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) {
+func hServerStop(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
 	if ifIdle, _ := p["if_idle"].(bool); ifIdle {
 		b.mu.Lock()
 		sessions := len(b.sigs)
@@ -55,14 +56,14 @@ func hServerStop(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, e
 
 // hTransferWindow answers session.transfer_window. Herdr can move a pane to
 // another workspace, but not a tab with its layout, so the bridge refuses.
-func hTransferWindow(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) {
-	if p.str("session_id") != "" && p.str("session_id") == p.str("to_session_id") {
+func hTransferWindow(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
+	if p.Str("session_id") != "" && p.Str("session_id") == p.Str("to_session_id") {
 		return nil, rex.NewError(rex.CodeBadRequest, "to_session_id must differ from session_id", 400)
 	}
 	return nil, rex.NewError(rex.CodeNotSupported, "Herdr cannot move a tab to another workspace", 400)
 }
 
-func intArg(args P, key string) (int, bool, error) {
+func intArg(args backend.P, key string) (int, bool, error) {
 	raw, ok := args[key]
 	if !ok || raw == nil {
 		return 0, false, nil

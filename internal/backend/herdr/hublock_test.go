@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/pkg/rex/client"
 )
 
@@ -13,7 +14,7 @@ func TestSlowPaneBlocksOnlyItself(t *testing.T) {
 	const slow = 1500 * time.Millisecond
 	sizeOfOther := func(t *testing.T, b *Backend, conn *client.Conn, sid string) time.Duration {
 		start := time.Now()
-		call(t, conn, "block.method", P{"session_id": sid, "block_id": b.IDs.Rex("block", "w1:p2"), "method": "size"}, nil)
+		call(t, conn, "block.method", backend.P{"session_id": sid, "block_id": b.IDs.Rex("block", "w1:p2"), "method": "size"}, nil)
 		return time.Since(start)
 	}
 	t.Run("first frame", func(t *testing.T) {

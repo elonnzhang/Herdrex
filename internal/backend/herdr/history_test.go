@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/pkg/rex/client"
 	"github.com/elonnzhang/herdrex/pkg/rex/termstream"
 )
@@ -225,7 +226,7 @@ func TestShellHistory(t *testing.T) {
 	// A clear through the bridge erases the client's history at once, and a
 	// stream joining then gets none.
 	f.edit(func(s *fakeState) { s.screens["w1:p1"].rows = []string{"$ "} })
-	call(t, conn, "block.method", P{"session_id": sid, "block_id": block, "method": "clear"}, nil)
+	call(t, conn, "block.method", backend.P{"session_id": sid, "block_id": block, "method": "clear"}, nil)
 	if got, reset = historyOf(t, stream); got != nil || !reset {
 		t.Fatalf("history after block clear = %q (reset %v), want only a reset", got, reset)
 	}
@@ -262,7 +263,7 @@ func TestClearDuringRead(t *testing.T) {
 		t.Fatal("no history read")
 	}
 	f.edit(func(s *fakeState) { s.screens["w1:p1"].rows = []string{"$ "} })
-	call(t, conn, "block.method", P{"session_id": sid, "block_id": block, "method": "clear"}, nil)
+	call(t, conn, "block.method", backend.P{"session_id": sid, "block_id": block, "method": "clear"}, nil)
 	if got, reset := historyOf(t, stream); got != nil || !reset {
 		t.Fatalf("history after clear = %q (reset %v), want only a reset", got, reset)
 	}

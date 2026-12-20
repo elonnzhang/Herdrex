@@ -483,7 +483,7 @@ func TestClientOpsHelpConfigAndUnsupportedMethods(t *testing.T) {
 		s.addTab("w1", "w1:t1", "w1:p1")
 	})
 	b := registered(f.api)
-	b.Listeners = []backend.Listener{{Endpoint: "127.0.0.1:7388", Transport: "tcp", Primary: ptr(true)}}
+	b.Listeners = []backend.Listener{{Endpoint: "127.0.0.1:7388", Transport: "tcp", Primary: backend.Ptr(true)}}
 	if err := b.Refresh(t.Context()); err != nil {
 		t.Fatal(err)
 	}

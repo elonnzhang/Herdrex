@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 
+	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/pkg/herdr/jsonapi"
 	"github.com/elonnzhang/herdrex/pkg/rex"
 	rexsvr "github.com/elonnzhang/herdrex/pkg/rex/server"
@@ -68,8 +69,8 @@ func step(i, d, n int, wrap bool) int {
 
 // focusPane moves focus through the active window's blocks in layout order.
 func focusPane(d int) handler {
-	return func(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) {
-		ws, tab, _, err := b.activeTab(ctx, p.str("session_id"))
+	return func(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
+		ws, tab, _, err := b.activeTab(ctx, p.Str("session_id"))
 		if err != nil {
 			return nil, err
 		}
@@ -99,8 +100,8 @@ func focusPane(d int) handler {
 
 // focusWindow moves to the next or previous window of the session.
 func focusWindow(d int) handler {
-	return func(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) {
-		ws, tab, s, err := b.activeTab(ctx, p.str("session_id"))
+	return func(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
+		ws, tab, s, err := b.activeTab(ctx, p.Str("session_id"))
 		if err != nil {
 			return nil, err
 		}
@@ -127,12 +128,12 @@ func focusWindow(d int) handler {
 // hFocusDirection uses Herdr's neighbor search. With wrap, a move off the
 // edge goes to the farthest block on the other side that shares a row or
 // column with the focused one.
-func hFocusDirection(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) {
-	dir := p.str("direction")
+func hFocusDirection(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
+	dir := p.Str("direction")
 	if dir != "left" && dir != "right" && dir != "up" && dir != "down" {
 		return nil, rex.NewError("bad_request", `direction must be "left", "right", "up" or "down"`, 400)
 	}
-	ws, tab, s, err := b.activeTab(ctx, p.str("session_id"))
+	ws, tab, s, err := b.activeTab(ctx, p.Str("session_id"))
 	if err != nil {
 		return nil, err
 	}
@@ -231,13 +232,13 @@ func insertIndex(order []string, _, before string) (int, bool) {
 	return 0, false
 }
 
-func hMove(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) {
-	ws, err := b.herdrID(p.str("session_id"), "session")
+func hMove(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
+	ws, err := b.herdrID(p.Str("session_id"), "session")
 	if err != nil {
 		return nil, err
 	}
 	before := ""
-	if id := p.str("before_session_id"); id != "" {
+	if id := p.Str("before_session_id"); id != "" {
 		if before, err = b.herdrID(id, "session"); err != nil {
 			return nil, err
 		}
@@ -248,7 +249,7 @@ func hMove(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) 
 	}
 	i, ok := insertIndex(workspaceOrder(s), ws, before)
 	if !ok {
-		return nil, rex.NewError("session_not_found", "unknown session "+p.str("before_session_id"), 404)
+		return nil, rex.NewError("session_not_found", "unknown session "+p.Str("before_session_id"), 404)
 	}
 	if err := b.call(ctx, "workspace.move", map[string]any{"workspace_id": ws, "insert_index": i}, nil); err != nil {
 		return nil, err
@@ -257,18 +258,18 @@ func hMove(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) 
 	return map[string]any{}, nil
 }
 
-func hMoveWindow(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) {
-	ws, tab, s, err := b.activeTab(ctx, p.str("session_id"))
+func hMoveWindow(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
+	ws, tab, s, err := b.activeTab(ctx, p.Str("session_id"))
 	if err != nil {
 		return nil, err
 	}
-	if id := p.str("window_id"); id != "" {
+	if id := p.Str("window_id"); id != "" {
 		if tab, err = b.herdrID(id, "window"); err != nil {
 			return nil, err
 		}
 	}
 	before := ""
-	if id := p.str("before_window_id"); id != "" {
+	if id := p.Str("before_window_id"); id != "" {
 		if before, err = b.herdrID(id, "window"); err != nil {
 			return nil, err
 		}

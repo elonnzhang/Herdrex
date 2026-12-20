@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/pkg/herdr/jsonapi"
 )
 
@@ -51,7 +52,7 @@ func TestDiffOrder(t *testing.T) {
 			f := newFakeHerdr(t)
 			f.edit(setup)
 			b, conn := newRexBridge(t, f)
-			call(t, conn, "session.attach", P{"session_id": b.IDs.Rex("session", "w1")}, nil)
+			call(t, conn, "session.attach", backend.P{"session_id": b.IDs.Rex("session", "w1")}, nil)
 			drain(t, conn)
 			if tc.exited != "" {
 				b.paneExited(json.RawMessage(`{"pane_id":"` + tc.exited + `"}`))
@@ -82,7 +83,7 @@ func TestDestroyClosesBlocks(t *testing.T) {
 		s.addTab("w2", "w2:t1", "w2:p1")
 	})
 	b, conn := newRexBridge(t, f)
-	call(t, conn, "session.attach_all", P{"event_scope": "all"}, nil)
+	call(t, conn, "session.attach_all", backend.P{"event_scope": "all"}, nil)
 	drain(t, conn)
 	f.edit(func(s *fakeState) {
 		s.snap.Workspaces = s.snap.Workspaces[1:]

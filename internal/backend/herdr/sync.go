@@ -265,7 +265,7 @@ func (b *Backend) processChanged(ctx context.Context, sid, block, pane string) i
 	}
 	pid, name, argv0 := 0, "", ""
 	if fg := res.Foreground; fg != nil {
-		pid, name, argv0 = int(fg.PID), fg.Name, val(fg.Argv0)
+		pid, name, argv0 = int(fg.PID), fg.Name, backend.Val(fg.Argv0)
 	}
 	b.mu.Lock()
 	last, seen := b.procs[block]

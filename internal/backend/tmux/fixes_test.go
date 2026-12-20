@@ -42,11 +42,11 @@ func TestEmptyOutputIsNoResize(t *testing.T) {
 }
 
 func TestMouseModeEncoding(t *testing.T) {
-	press := encodeMouseEvent(P{"action": "down", "button": "left", "x": float64(4), "y": float64(2)})
-	hover := encodeMouseEvent(P{"action": "move", "x": float64(4), "y": float64(2)})
-	drag := encodeMouseEvent(P{"action": "drag", "button": "left", "x": float64(4), "y": float64(2)})
-	release := encodeMouseEvent(P{"action": "up", "button": "left", "x": float64(4), "y": float64(2)})
-	far := encodeMouseEvent(P{"action": "down", "button": "left", "x": float64(300), "y": float64(2)})
+	press := encodeMouseEvent(backend.P{"action": "down", "button": "left", "x": float64(4), "y": float64(2)})
+	hover := encodeMouseEvent(backend.P{"action": "move", "x": float64(4), "y": float64(2)})
+	drag := encodeMouseEvent(backend.P{"action": "drag", "button": "left", "x": float64(4), "y": float64(2)})
+	release := encodeMouseEvent(backend.P{"action": "up", "button": "left", "x": float64(4), "y": float64(2)})
+	far := encodeMouseEvent(backend.P{"action": "down", "button": "left", "x": float64(300), "y": float64(2)})
 
 	var m mouseModeTracker
 	m.feed([]byte("\x1b[?1000h"))

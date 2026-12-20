@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 
+	"github.com/elonnzhang/herdrex/internal/backend"
 	rexsvr "github.com/elonnzhang/herdrex/pkg/rex/server"
 )
 
@@ -11,19 +12,12 @@ import (
 // answer with maps. params and typed turn the generated types into a P and
 // a handler's answer into a generated result.
 
-type handler func(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error)
-
-// P is a request payload with typed accessors.
-type P map[string]any
-
-func (p P) str(k string) string  { s, _ := p[k].(string); return s }
-func (p P) num(k string) float64 { f, _ := p[k].(float64); return f }
-func (p P) obj(k string) P       { m, _ := p[k].(map[string]any); return P(m) }
+type handler func(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error)
 
 // params is p, a generated params value, as a P. Optional fields the caller
 // left out stay out.
-func params(p any) P {
-	out := P{}
+func params(p any) backend.P {
+	out := backend.P{}
 	if p == nil {
 		return out
 	}
@@ -65,5 +59,3 @@ func run(ctx context.Context, b *Backend, c *rexsvr.Client, h handler, p any) er
 	_, err := h(ctx, b, c, params(p))
 	return err
 }
-
-func ptr[T any](v T) *T { return &v }

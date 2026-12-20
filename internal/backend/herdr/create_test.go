@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"slices"
 	"testing"
+
+	"github.com/elonnzhang/herdrex/internal/backend"
 )
 
 // session.create sends, after session_created, the new session's root block
@@ -19,12 +21,12 @@ func TestCreateSessionEvents(t *testing.T) {
 	var me struct {
 		ClientID string `json:"client_id"`
 	}
-	call(t, conn, "session.attach", P{"session_id": b.IDs.Rex("session", "w1")}, &me)
+	call(t, conn, "session.attach", backend.P{"session_id": b.IDs.Rex("session", "w1")}, &me)
 	drain(t, conn)
 	var r struct {
 		SessionID string `json:"session_id"`
 	}
-	call(t, conn, "session.create", P{"label": "two"}, &r)
+	call(t, conn, "session.create", backend.P{"label": "two"}, &r)
 	evs := drain(t, conn)
 	want := []string{"session_created", "block_created", "block_event/process_changed", "session_view_changed", "block_owner_changed", "session_view_changed"}
 	if got := names(evs); !slices.Equal(got, want) {

@@ -250,16 +250,16 @@ func (b *Backend) attach(ctx context.Context, c *rexsvr.Client, ids []string) ([
 	return out, nil
 }
 
-func hAttachAll(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) {
-	if err := b.Srv.AttachAll(c, p.str("event_scope")); err != nil {
+func hAttachAll(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
+	if err := b.Srv.AttachAll(c, p.Str("event_scope")); err != nil {
 		return nil, err
 	}
 	ss, err := b.sessions(ctx)
 	return map[string]any{"sessions": ss}, err
 }
 
-func hAttach(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) {
-	sid := p.str("session_id")
+func hAttach(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
+	sid := p.Str("session_id")
 	if _, err := b.herdrID(sid, "session"); err != nil {
 		return nil, err
 	}
@@ -273,12 +273,12 @@ func hAttach(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error
 	return map[string]any{"client_id": c.ID, "view": r[0]["view"]}, nil
 }
 
-func hBootstrap(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) {
+func hBootstrap(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
 	requests, err := bootstrapRequests(p["data_tickets"])
 	if err != nil {
 		return nil, err
 	}
-	if err := b.Srv.AttachAll(c, p.str("event_scope")); err != nil {
+	if err := b.Srv.AttachAll(c, p.Str("event_scope")); err != nil {
 		return nil, err
 	}
 	ss, err := b.sessions(ctx)
@@ -306,7 +306,7 @@ func hBootstrap(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, er
 		b.bootstrapTickets(ctx, c, out, a, requests)
 		return out, nil
 	}
-	pick, found := p.str("preferred_session_id"), false
+	pick, found := p.Str("preferred_session_id"), false
 	for _, s := range ss {
 		if s["session_id"] == pick {
 			found = true
@@ -329,7 +329,7 @@ func hBootstrap(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, er
 	return out, nil
 }
 
-func hList(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) {
+func hList(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
 	ss, err := b.sessions(ctx)
 	return map[string]any{"sessions": ss}, err
 }

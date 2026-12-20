@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/pkg/rex"
 	"github.com/elonnzhang/herdrex/pkg/rex/client"
 )
@@ -20,7 +21,7 @@ func newRexBridge(t *testing.T, f *fakeHerdr) (*Backend, *client.Conn) {
 		t.Fatal(err)
 	}
 	conn, _ := rexTestClient(t, b)
-	call(t, conn, "session.attach_all", P{"event_scope": "all"}, nil)
+	call(t, conn, "session.attach_all", backend.P{"event_scope": "all"}, nil)
 	return b, conn
 }
 

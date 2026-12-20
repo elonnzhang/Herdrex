@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"testing"
 
+	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/pkg/rex/client"
 )
 
@@ -29,7 +30,7 @@ func TestScrollbackMouseModes(t *testing.T) {
 	check(stream, "hi", "\x1b[?1002l", "\x1b[?1003l", "\x1b[?1006l")
 	ft.write(mouseOn)
 	check(stream, "\x1b[?1003h", "\x1b[?1003h")
-	if err := event(t, b, conn, "wheel", P{"delta_y": -1, "delta_mode": "line"}); err != nil {
+	if err := event(t, b, conn, "wheel", backend.P{"delta_y": -1, "delta_mode": "line"}); err != nil {
 		t.Fatal(err)
 	}
 	if m := nextMsg(t, ft); m.tag != 16 { // AttachMouse

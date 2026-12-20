@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/pkg/rex"
 )
 
@@ -18,7 +19,7 @@ func TestNewLayer(t *testing.T) {
 	})
 	b, conn := newRexBridge(t, f)
 	sid := b.IDs.Rex("session", "w1")
-	call(t, conn, "session.attach", P{"session_id": sid}, nil)
+	call(t, conn, "session.attach", backend.P{"session_id": sid}, nil)
 	drain(t, conn)
 
 	var r struct {
@@ -26,7 +27,7 @@ func TestNewLayer(t *testing.T) {
 		BlockIDs []string `json:"block_ids"`
 		Revision int      `json:"revision"`
 	}
-	call(t, conn, "session.new_layer", P{
+	call(t, conn, "session.new_layer", backend.P{
 		"session_id": sid, "bounds": map[string]any{"x": 0.2, "y": 0.2, "w": 0.6, "h": 0.6}, "focus": true,
 		"layout": map[string]any{"block": map[string]any{"flavor": rex.ShellFlavor, "label": "scratch"}},
 	}, &r)
@@ -42,7 +43,7 @@ func TestNewLayer(t *testing.T) {
 	}
 
 	var v rex.View
-	call(t, conn, "session.view", P{"session_id": sid}, &v)
+	call(t, conn, "session.view", backend.P{"session_id": sid}, &v)
 	ls := v.Windows[0].Layers
 	if len(ls) != 2 || ls[0].Layout == nil || ls[0].Layout.BlockID != b.IDs.Rex("block", "w1:p1") {
 		t.Fatalf("layers = %+v, want the tiled pane and the new layer", ls)
@@ -53,7 +54,7 @@ func TestNewLayer(t *testing.T) {
 	}
 
 	// A second layer splits a tiled pane, not the floating one.
-	call(t, conn, "session.new_layer", P{
+	call(t, conn, "session.new_layer", backend.P{
 		"session_id": sid, "bounds": []float64{0.1, 0.1, 0.3, 0.3},
 		"layout": map[string]any{"block": map[string]any{"flavor": rex.ShellFlavor}},
 	}, nil)
@@ -63,7 +64,7 @@ func TestNewLayer(t *testing.T) {
 	if len(splits) != 2 || splits[1]["target_pane_id"] != "w1:p1" {
 		t.Errorf("second pane.split = %v, want a split of the tiled w1:p1", splits[len(splits)-1])
 	}
-	call(t, conn, "session.view", P{"session_id": sid}, &v)
+	call(t, conn, "session.view", backend.P{"session_id": sid}, &v)
 	if len(v.Windows[0].Layers) != 3 {
 		t.Errorf("layers = %+v, want the tiled one and two floating", v.Windows[0].Layers)
 	}
@@ -81,22 +82,22 @@ func TestNewLayerErrors(t *testing.T) {
 	bounds := []float64{0.1, 0.1, 0.5, 0.5}
 	for _, tc := range []struct {
 		name    string
-		payload P
+		payload backend.P
 		code    string
 		message string
 	}{
-		{"bounds outside", P{"bounds": []float64{0.5, 0.5, 0.6, 0.4}, "layout": shell}, "bad_request",
+		{"bounds outside", backend.P{"bounds": []float64{0.5, 0.5, 0.6, 0.4}, "layout": shell}, "bad_request",
 			"input: validating: bounds must be a finite normalized rectangle with positive size contained within the unit square"},
-		{"no layout", P{"bounds": bounds}, "bad_request",
+		{"no layout", backend.P{"bounds": bounds}, "bad_request",
 			"layout is required"},
-		{"null layout", P{"bounds": bounds, "layout": nil}, "bad_request", "input: validating: layout is required"},
-		{"empty layout", P{"bounds": bounds, "layout": map[string]any{}}, "bad_request",
+		{"null layout", backend.P{"bounds": bounds, "layout": nil}, "bad_request", "input: validating: layout is required"},
+		{"empty layout", backend.P{"bounds": bounds, "layout": map[string]any{}}, "bad_request",
 			"input: validating: layout must contain exactly one of block or split"},
-		{"split", P{"bounds": bounds, "layout": map[string]any{"split": map[string]any{"direction": "horizontal", "before": shell, "after": shell}}},
+		{"split", backend.P{"bounds": bounds, "layout": map[string]any{"split": map[string]any{"direction": "horizontal", "before": shell, "after": shell}}},
 			"bad_request", "herdrex floats one block per layer: layout must be a single block"},
-		{"flavor", P{"bounds": bounds, "layout": map[string]any{"block": map[string]any{"flavor": "nope.flavor"}}}, "not_found",
+		{"flavor", backend.P{"bounds": bounds, "layout": map[string]any{"block": map[string]any{"flavor": "nope.flavor"}}}, "not_found",
 			`block flavor not found: "nope.flavor"`},
-		{"window", P{"bounds": bounds, "layout": shell, "window_id": b.IDs.Rex("session", "w1")}, "not_found", ""},
+		{"window", backend.P{"bounds": bounds, "layout": shell, "window_id": b.IDs.Rex("session", "w1")}, "not_found", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.payload["session_id"] = sid

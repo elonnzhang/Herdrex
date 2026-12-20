@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/pkg/rex"
 )
 
@@ -33,7 +34,7 @@ func TestViewBetweenRefreshes(t *testing.T) {
 			rex.View
 			Nested *rex.View `json:"view"`
 		}
-		call(t, conn, method, P{"session_id": sid}, &r)
+		call(t, conn, method, backend.P{"session_id": sid}, &r)
 		v := &r.View
 		if r.Nested != nil {
 			v = r.Nested
@@ -54,7 +55,7 @@ func TestViewBetweenRefreshes(t *testing.T) {
 	f.edit(func(s *fakeState) { s.layoutErr = "internal_error" })
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	if err := conn.Call(ctx, "session.view", P{"session_id": sid}, nil); err == nil {
+	if err := conn.Call(ctx, "session.view", backend.P{"session_id": sid}, nil); err == nil {
 		t.Error("session.view hid a layout.export failure")
 	}
 }

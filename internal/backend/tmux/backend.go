@@ -407,20 +407,20 @@ func (b *Backend) stateLocked(key string) *windowState {
 
 func (b *Backend) buildViewLocked(w *World, s *ResolvedSession) backend.View {
 	wins := make([]backend.WindowInfo, 0, len(s.Windows))
-	creator, flavor, host := ptr(rex.TerminalCreator), ptr(rex.ShellFlavor), ptr(b.IDs.HostID)
+	creator, flavor, host := backend.Ptr(rex.TerminalCreator), backend.Ptr(rex.ShellFlavor), backend.Ptr(b.IDs.HostID)
 	for _, win := range s.Windows {
 		wins = append(wins, b.stateLocked(win.Key).buildWindow(b.IDs, win, b.Owner, creator, flavor, host))
 	}
 	var activeID *string
 	if ak := b.active[s.Key]; ak != "" && w.ByWin[ak] != nil && w.ByWin[ak].SessionKey == s.Key {
-		activeID = ptr(b.IDs.Rex("window", ak))
+		activeID = backend.Ptr(b.IDs.Rex("window", ak))
 	} else if len(wins) > 0 {
 		activeID = wins[0].WindowID
 	}
 	return backend.View{
 		Revision:       b.revs[s.Key],
-		SessionID:      ptr(b.IDs.Rex("session", s.Key)),
-		Label:          ptr(s.Label),
+		SessionID:      backend.Ptr(b.IDs.Rex("session", s.Key)),
+		Label:          backend.Ptr(s.Label),
 		ActiveWindowID: activeID,
 		Windows:        wins,
 	}
@@ -988,7 +988,7 @@ func (b *Backend) ServerStatus(ctx context.Context, _ *server.Client) (*backend.
 	return &backend.ServerStatusResult{
 		PID:            int64(os.Getpid()),
 		InstanceID:     b.InstanceID(),
-		HostID:         ptr(b.IDs.HostID),
+		HostID:         backend.Ptr(b.IDs.HostID),
 		StartedAt:      b.epoch.UTC().Format(time.RFC3339),
 		SessionCount:   int64(n),
 		Tailscale:      &backend.Tailscale{State: "disabled"},
@@ -1054,7 +1054,7 @@ func (b *Backend) attach(ctx context.Context, c *server.Client, ids []string) ([
 		}
 		b.Srv.Attach(c, sid)
 		out = append(out, backend.AttachedSession{
-			Session: backend.SessionInfo{SessionID: sid, Label: val(v.Label)},
+			Session: backend.SessionInfo{SessionID: sid, Label: backend.Val(v.Label)},
 			View:    *v,
 		})
 	}
@@ -1146,13 +1146,13 @@ func (b *Backend) BlockEvent(ctx context.Context, _ *server.Client, p *backend.B
 	if err != nil {
 		return err
 	}
-	payload := payloadOf(p.Event.Payload)
+	payload := backend.PayloadOf(p.Event.Payload)
 	switch p.Event.Type {
 	case "paste":
-		return b.writeTerminalPaste(ctx, addr, payload.str("text"))
+		return b.writeTerminalPaste(ctx, addr, payload.Str("text"))
 	case "key":
 		k := payload
-		if inner := k.obj("key"); inner != nil {
+		if inner := k.Obj("key"); inner != nil {
 			k = inner
 		}
 		return b.writeTerminalInput(ctx, addr, encodeRexKey(k))
@@ -1176,8 +1176,8 @@ func (b *Backend) BlockEvent(ctx context.Context, _ *server.Client, p *backend.B
 	return badRequest("unsupported block event type " + p.Event.Type)
 }
 
-func keyParams(k backend.Key) P {
-	return P{
+func keyParams(k backend.Key) backend.P {
+	return backend.P{
 		"key": k.Key, "mods": k.Mods, "consumed_mods": k.ConsumedMods, "text": k.Text,
 		"unshifted_codepoint": float64(k.UnshiftedCodepoint), "composing": k.Composing, "action": k.Action,
 	}

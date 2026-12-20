@@ -71,10 +71,10 @@ func (b *Backend) paneOf(ctx context.Context, pane string) (jsonapi.Pane, error)
 }
 
 // blockOrFocused resolves block_id, or the focused pane of the session when it is left out.
-func (b *Backend) blockOrFocused(ctx context.Context, p P) (jsonapi.Pane, error) {
-	if id := p.str("block_id"); id != "" {
+func (b *Backend) blockOrFocused(ctx context.Context, p backend.P) (jsonapi.Pane, error) {
+	if id := p.Str("block_id"); id != "" {
 		ws := ""
-		if sid := p.str("session_id"); sid != "" {
+		if sid := p.Str("session_id"); sid != "" {
 			var err error
 			ws, err = b.herdrID(sid, "session")
 			if err != nil {
@@ -94,7 +94,7 @@ func (b *Backend) blockOrFocused(ctx context.Context, p P) (jsonapi.Pane, error)
 		}
 		return x, nil
 	}
-	ws, err := b.herdrID(p.str("session_id"), "session")
+	ws, err := b.herdrID(p.Str("session_id"), "session")
 	if err != nil {
 		return jsonapi.Pane{}, err
 	}
@@ -108,7 +108,7 @@ func (b *Backend) blockOrFocused(ctx context.Context, p P) (jsonapi.Pane, error)
 			tab = w.ActiveTabID
 		}
 	}
-	if wid := p.str("window_id"); wid != "" {
+	if wid := p.Str("window_id"); wid != "" {
 		if tab, err = b.herdrID(wid, "window"); err != nil {
 			return jsonapi.Pane{}, err
 		}
@@ -128,10 +128,10 @@ func (b *Backend) blockOrFocused(ctx context.Context, p P) (jsonapi.Pane, error)
 	return jsonapi.Pane{}, rex.NewError("conflict", "session has no focused block", 409)
 }
 
-func hCreate(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) {
+func hCreate(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
 	type winSpec struct {
 		label  string
-		layout P
+		layout backend.P
 	}
 	var specs []winSpec
 	if raw, ok := p["initial_windows"]; ok && raw != nil {
@@ -144,19 +144,19 @@ func hCreate(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error
 			if !ok {
 				return nil, rex.NewError(rex.CodeBadRequest, "initial_windows entries must be objects", 400)
 			}
-			wm := P(m)
-			layout := wm.obj("layout")
+			wm := backend.P(m)
+			layout := wm.Obj("layout")
 			if layout == nil {
 				return nil, rex.NewError(rex.CodeBadRequest, "initial_windows layout is required", 400)
 			}
 			if err := checkLayout(layout); err != nil {
 				return nil, err
 			}
-			specs = append(specs, winSpec{label: wm.str("window_label"), layout: layout})
+			specs = append(specs, winSpec{label: wm.Str("window_label"), layout: layout})
 		}
 	}
 	params := map[string]any{"focus": false}
-	if l := p.str("label"); l != "" {
+	if l := p.Str("label"); l != "" {
 		params["label"] = l
 	}
 	if len(specs) > 0 {
@@ -253,8 +253,8 @@ func hCreate(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error
 	}, nil
 }
 
-func hDestroy(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) {
-	w, err := b.herdrID(p.str("session_id"), "session")
+func hDestroy(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
+	w, err := b.herdrID(p.Str("session_id"), "session")
 	if err != nil {
 		return nil, err
 	}
@@ -265,22 +265,22 @@ func hDestroy(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, erro
 	return map[string]any{}, nil
 }
 
-func hSetLabel(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) {
-	w, err := b.herdrID(p.str("session_id"), "session")
+func hSetLabel(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
+	w, err := b.herdrID(p.Str("session_id"), "session")
 	if err != nil {
 		return nil, err
 	}
-	return b.revised(ctx, w, "workspace.rename", map[string]any{"workspace_id": w, "label": p.str("label")})
+	return b.revised(ctx, w, "workspace.rename", map[string]any{"workspace_id": w, "label": p.Str("label")})
 }
 
-func hNewWindow(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) {
-	w, err := b.herdrID(p.str("session_id"), "session")
+func hNewWindow(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
+	w, err := b.herdrID(p.Str("session_id"), "session")
 	if err != nil {
 		return nil, err
 	}
-	layout := p.obj("layout")
+	layout := p.Obj("layout")
 	if layout == nil {
-		layout = P{"block": map[string]any{"flavor": rex.ShellFlavor}}
+		layout = backend.P{"block": map[string]any{"flavor": rex.ShellFlavor}}
 	}
 	if err := checkLayout(layout); err != nil {
 		return nil, err
@@ -290,7 +290,7 @@ func hNewWindow(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, er
 		focus = f
 	}
 	params := map[string]any{"workspace_id": w, "focus": focus}
-	if l := p.str("window_label"); l != "" {
+	if l := p.Str("window_label"); l != "" {
 		params["label"] = l
 	}
 	if cwd := leafCWD(layout); cwd != "" {
@@ -321,13 +321,13 @@ func hNewWindow(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, er
 
 // checkLayout validates a Rex layout tree: block nodes need the terminal
 // flavor and supported options, split nodes need a direction and both sides.
-func checkLayout(n P) error {
-	if blk := n.obj("block"); blk != nil {
-		if f := blk.str("flavor"); f != "" && f != rex.ShellFlavor {
+func checkLayout(n backend.P) error {
+	if blk := n.Obj("block"); blk != nil {
+		if f := blk.Str("flavor"); f != "" && f != rex.ShellFlavor {
 			return rex.NewError("not_found", "no creator provides flavor "+f, 404)
 		}
-		if opts := blk.obj("options"); opts != nil {
-			if opts.str("command") != "" {
+		if opts := blk.Obj("options"); opts != nil {
+			if opts.Str("command") != "" {
 				return rex.NewError(rex.CodeNotSupported, "Herdr panes always start the user's shell; command option is not supported", 400)
 			}
 			if cmd, _ := opts["command"].([]any); len(cmd) > 0 {
@@ -336,38 +336,38 @@ func checkLayout(n P) error {
 			if args, _ := opts["args"].([]any); len(args) > 0 {
 				return rex.NewError(rex.CodeNotSupported, "Herdr panes always start the user's shell; args option is not supported", 400)
 			}
-			if opts.str("shell") != "" {
+			if opts.Str("shell") != "" {
 				return rex.NewError(rex.CodeNotSupported, "Herdr panes always start the user's shell; shell option is not supported", 400)
 			}
 		}
 		return nil
 	}
-	sp := n.obj("split")
+	sp := n.Obj("split")
 	if sp == nil {
 		return rex.NewError("bad_request", "layout node needs block or split", 400)
 	}
-	if d := sp.str("direction"); d != "horizontal" && d != "vertical" {
+	if d := sp.Str("direction"); d != "horizontal" && d != "vertical" {
 		return rex.NewError("bad_request", `split direction must be "horizontal" or "vertical"`, 400)
 	}
 	if r, ok := sp["ratio"].(float64); ok && (r <= 0 || r >= 1) {
 		return rex.NewError("bad_request", "ratio must be between 0 and 1", 400)
 	}
-	if sp.obj("before") == nil || sp.obj("after") == nil {
+	if sp.Obj("before") == nil || sp.Obj("after") == nil {
 		return rex.NewError("bad_request", "split needs before and after", 400)
 	}
-	if err := checkLayout(sp.obj("before")); err != nil {
+	if err := checkLayout(sp.Obj("before")); err != nil {
 		return err
 	}
-	return checkLayout(sp.obj("after"))
+	return checkLayout(sp.Obj("after"))
 }
 
 // leafCWD is the cwd option of the layout's first block. A file URL, the
 // form pwd reports, is turned back into a path.
-func leafCWD(n P) string {
-	for n.obj("split") != nil {
-		n = n.obj("split").obj("before")
+func leafCWD(n backend.P) string {
+	for n.Obj("split") != nil {
+		n = n.Obj("split").Obj("before")
 	}
-	cwd := n.obj("block").obj("options").str("cwd")
+	cwd := n.Obj("block").Obj("options").Str("cwd")
 	if u, err := url.Parse(cwd); err == nil && u.Scheme == "file" {
 		return u.Path
 	}
@@ -378,11 +378,11 @@ const defaultRemotePATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sb
 
 // leafEnv extracts env and path_prepend options of the layout's first block
 // into a Herdr env map, or nil when none were given.
-func (b *Backend) leafEnv(n P) map[string]any {
-	for n.obj("split") != nil {
-		n = n.obj("split").obj("before")
+func (b *Backend) leafEnv(n backend.P) map[string]any {
+	for n.Obj("split") != nil {
+		n = n.Obj("split").Obj("before")
 	}
-	opts := n.obj("block").obj("options")
+	opts := n.Obj("block").Obj("options")
 	if opts == nil {
 		return nil
 	}
@@ -456,22 +456,22 @@ func (b *Backend) rollbackBlocks(blocks []string) {
 // fillTracked builds a checked layout in the space of pane, recording every
 // newly split Herdr pane in createdPanes and every touched Rex block ID in
 // createdBlocks so callers can roll back on mid-flight error.
-func (b *Backend) fillTracked(ctx context.Context, c *rexsvr.Client, pane string, n P, createdPanes, createdBlocks *[]string) ([]string, error) {
-	if blk := n.obj("block"); blk != nil {
-		if l := strings.TrimSpace(blk.str("label")); l != "" {
+func (b *Backend) fillTracked(ctx context.Context, c *rexsvr.Client, pane string, n backend.P, createdPanes, createdBlocks *[]string) ([]string, error) {
+	if blk := n.Obj("block"); blk != nil {
+		if l := strings.TrimSpace(blk.Str("label")); l != "" {
 			if err := b.call(ctx, "pane.rename", map[string]any{"pane_id": pane, "label": l}, nil); err != nil {
 				return nil, err
 			}
 		}
 		blockID := b.IDs.Rex("block", pane)
 		*createdBlocks = append(*createdBlocks, blockID)
-		if opts := blk.obj("options"); opts != nil {
-			if theme := opts.obj("theme"); len(theme) > 0 {
+		if opts := blk.Obj("options"); opts != nil {
+			if theme := opts.Obj("theme"); len(theme) > 0 {
 				b.mu.Lock()
 				b.themes[blockID] = theme
 				b.mu.Unlock()
 			}
-			if sz := opts.obj("size"); c != nil && len(sz) > 0 {
+			if sz := opts.Obj("size"); c != nil && len(sz) > 0 {
 				cols, okc := sz["columns"].(float64)
 				rows, okr := sz["rows"].(float64)
 				if okc && okr && cols >= 1 && rows >= 1 && cols <= 65535 && rows <= 65535 {
@@ -485,7 +485,7 @@ func (b *Backend) fillTracked(ctx context.Context, c *rexsvr.Client, pane string
 					b.WantSize(c, blockID, s)
 				}
 			}
-			if initIn := opts.str("initial_input"); initIn != "" {
+			if initIn := opts.Str("initial_input"); initIn != "" {
 				if err := b.call(ctx, "pane.send_text", map[string]any{"pane_id": pane, "text": initIn}, nil); err != nil {
 					return nil, err
 				}
@@ -493,21 +493,21 @@ func (b *Backend) fillTracked(ctx context.Context, c *rexsvr.Client, pane string
 		}
 		return []string{blockID}, nil
 	}
-	sp := n.obj("split")
+	sp := n.Obj("split")
 	ratio := 0.5
 	if r, ok := sp["ratio"].(float64); ok {
 		ratio = r
 	}
-	other, err := b.splitPane(ctx, pane, sp.str("direction"), ratio, leafCWD(sp.obj("after")), b.leafEnv(sp.obj("after")), false)
+	other, err := b.splitPane(ctx, pane, sp.Str("direction"), ratio, leafCWD(sp.Obj("after")), b.leafEnv(sp.Obj("after")), false)
 	if err != nil {
 		return nil, err
 	}
 	*createdPanes = append(*createdPanes, other)
-	first, err := b.fillTracked(ctx, c, pane, sp.obj("before"), createdPanes, createdBlocks)
+	first, err := b.fillTracked(ctx, c, pane, sp.Obj("before"), createdPanes, createdBlocks)
 	if err != nil {
 		return nil, err
 	}
-	second, err := b.fillTracked(ctx, c, other, sp.obj("after"), createdPanes, createdBlocks)
+	second, err := b.fillTracked(ctx, c, other, sp.Obj("after"), createdPanes, createdBlocks)
 	return append(first, second...), err
 }
 
@@ -534,13 +534,13 @@ func (b *Backend) splitPane(ctx context.Context, pane, direction string, ratio f
 
 // tabOp runs a tab method on window_id, or on the active window when it is left out.
 func tabOp(method string, withLabel bool) handler {
-	return func(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) {
-		ws, err := b.herdrID(p.str("session_id"), "session")
+	return func(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
+		ws, err := b.herdrID(p.Str("session_id"), "session")
 		if err != nil {
 			return nil, err
 		}
 		var t string
-		if wid := p.str("window_id"); wid != "" {
+		if wid := p.Str("window_id"); wid != "" {
 			if t, err = b.herdrID(wid, "window"); err != nil {
 				return nil, err
 			}
@@ -557,13 +557,13 @@ func tabOp(method string, withLabel bool) handler {
 		}
 		params := map[string]any{"tab_id": t}
 		if withLabel {
-			params["label"] = p.str("label")
+			params["label"] = p.Str("label")
 		}
 		return b.revised(ctx, ws, method, params)
 	}
 }
 
-func hFocusBlock(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) {
+func hFocusBlock(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
 	x, err := b.blockOrFocused(ctx, p)
 	if err != nil {
 		return nil, err
@@ -618,20 +618,20 @@ func nodeAt(n *jsonapi.LayoutNode, pth []bool) *jsonapi.LayoutNode {
 // hNewSplit splits the anchor block and builds layout in the new part.
 // Herdr always puts the new pane right of or below the anchor, so side
 // "before" swaps the two panes before the layout is built.
-func hNewSplit(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) {
-	if p.str("anchor_id") != "" && p.str("window_id") != "" {
+func hNewSplit(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
+	if p.Str("anchor_id") != "" && p.Str("window_id") != "" {
 		return nil, rex.NewError("bad_request", "send anchor_id or window_id, not both", 400)
 	}
-	if a := p.str("anchor_id"); strings.HasPrefix(a, "split:") {
+	if a := p.Str("anchor_id"); strings.HasPrefix(a, "split:") {
 		return nil, rex.NewError(rex.CodeNotSupported, "Herdr can only split a block, not a split", 400)
 	}
-	if d := p.str("direction"); d != "horizontal" && d != "vertical" {
+	if d := p.Str("direction"); d != "horizontal" && d != "vertical" {
 		return nil, rex.NewError("bad_request", `direction must be "horizontal" or "vertical"`, 400)
 	}
-	if s := p.str("side"); s != "before" && s != "after" {
+	if s := p.Str("side"); s != "before" && s != "after" {
 		return nil, rex.NewError("bad_request", `side must be "before" or "after"`, 400)
 	}
-	layout := p.obj("layout")
+	layout := p.Obj("layout")
 	if layout == nil {
 		return nil, rex.NewError("bad_request", "layout is required", 400)
 	}
@@ -645,9 +645,9 @@ func hNewSplit(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, err
 		}
 		ratio = r
 	}
-	anchor, err := b.blockOrFocused(ctx, P{
-		"block_id": p.str("anchor_id"), "session_id": p.str("session_id"),
-		"window_id": p.str("window_id"),
+	anchor, err := b.blockOrFocused(ctx, backend.P{
+		"block_id": p.Str("anchor_id"), "session_id": p.Str("session_id"),
+		"window_id": p.Str("window_id"),
 	})
 	if err != nil {
 		return nil, err
@@ -668,7 +668,7 @@ func hNewSplit(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, err
 			}
 		}
 	}
-	pane, err := b.splitPane(ctx, anchor.ID, p.str("direction"), ratio, leafCWD(layout), b.leafEnv(layout), focus)
+	pane, err := b.splitPane(ctx, anchor.ID, p.Str("direction"), ratio, leafCWD(layout), b.leafEnv(layout), focus)
 	if err != nil {
 		return nil, err
 	}
@@ -680,7 +680,7 @@ func hNewSplit(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, err
 		}
 		b.rollbackBlocks(createdBlocks)
 	}
-	if p.str("side") == "before" {
+	if p.Str("side") == "before" {
 		src, dst := anchor.ID, pane
 		if focus {
 			src, dst = pane, anchor.ID
@@ -706,7 +706,7 @@ func hNewSplit(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, err
 			rollback()
 			return nil, err
 		}
-	} else if p.str("side") == "before" && beforeLayout.Focused != "" && beforeLayout.Focused != anchor.ID {
+	} else if p.Str("side") == "before" && beforeLayout.Focused != "" && beforeLayout.Focused != anchor.ID {
 		if err := b.focusPaneWithZoom(ctx, anchor.TabID, beforeLayout.Focused, beforeLayout); err != nil {
 			rollback()
 			return nil, err
@@ -719,12 +719,12 @@ func hNewSplit(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, err
 	}
 	splitIDs := []string{}
 	herdrDir := "down"
-	if p.str("direction") == "horizontal" {
+	if p.Str("direction") == "horizontal" {
 		herdrDir = "right"
 	}
 	firstPane, _ := b.IDs.Native(blocks[0])
 	beforeP, afterP := anchor.ID, firstPane
-	if p.str("side") == "before" {
+	if p.Str("side") == "before" {
 		beforeP, afterP = firstPane, anchor.ID
 	}
 	if pth, ok := splitPath(l, herdrDir, beforeP, afterP); ok {
@@ -736,11 +736,11 @@ func hNewSplit(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, err
 	}, nil
 }
 
-func hBlockClose(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) {
-	if p.str("block_id") != "" && p.str("window_id") != "" {
+func hBlockClose(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
+	if p.Str("block_id") != "" && p.Str("window_id") != "" {
 		return nil, rex.NewError(rex.CodeBadRequest, "send block_id or window_id, not both", 400)
 	}
-	ws, err := b.herdrID(p.str("session_id"), "session")
+	ws, err := b.herdrID(p.Str("session_id"), "session")
 	if err != nil {
 		return nil, err
 	}
@@ -777,8 +777,8 @@ func hBlockClose(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, e
 	return map[string]any{"block_id": b.IDs.Rex("block", x.ID), "revision": b.settle(ctx, x.WorkspaceID)}, nil
 }
 
-func hSetBlockLabel(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) {
-	if p.str("block_id") == "" {
+func hSetBlockLabel(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
+	if p.Str("block_id") == "" {
 		return nil, rex.NewError("bad_request", "block_id is required", 400)
 	}
 	x, err := b.blockOrFocused(ctx, p)
@@ -786,17 +786,17 @@ func hSetBlockLabel(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any
 		return nil, err
 	}
 	params := map[string]any{"pane_id": x.ID}
-	if l := strings.TrimSpace(p.str("label")); l != "" { // no label clears Herdr's manual label
+	if l := strings.TrimSpace(p.Str("label")); l != "" { // no label clears Herdr's manual label
 		params["label"] = l
 	}
 	return b.revised(ctx, x.WorkspaceID, "pane.rename", params)
 }
 
-func hZoom(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) {
-	if p.str("block_id") != "" && p.str("window_id") != "" {
+func hZoom(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
+	if p.Str("block_id") != "" && p.Str("window_id") != "" {
 		return nil, rex.NewError(rex.CodeBadRequest, "send block_id or window_id, not both", 400)
 	}
-	ws, err := b.herdrID(p.str("session_id"), "session")
+	ws, err := b.herdrID(p.Str("session_id"), "session")
 	if err != nil {
 		return nil, err
 	}
@@ -812,7 +812,7 @@ func hZoom(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) 
 		return nil, err
 	}
 	focusChanged := false
-	if p.str("block_id") != "" {
+	if p.Str("block_id") != "" {
 		if s, err := b.current(ctx); err == nil {
 			if w := workspace(s, ws); w != nil && w.ActiveTabID != x.TabID {
 				if err := b.call(ctx, "tab.focus", map[string]any{"tab_id": x.TabID}, nil); err != nil {
@@ -895,12 +895,12 @@ func hZoom(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) 
 	}, nil
 }
 
-func hSwap(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) {
-	a, err := b.herdrID(p.str("block_id"), "block")
+func hSwap(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
+	a, err := b.herdrID(p.Str("block_id"), "block")
 	if err != nil {
 		return nil, err
 	}
-	o, err := b.herdrID(p.str("other_block_id"), "block")
+	o, err := b.herdrID(p.Str("other_block_id"), "block")
 	if err != nil {
 		return nil, err
 	}
@@ -984,8 +984,8 @@ func (b *Backend) placement(p jsonapi.Pane) map[string]any {
 	return m
 }
 
-func hListBlocks(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) {
-	w, err := b.liveSession(ctx, p.str("session_id"))
+func hListBlocks(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
+	w, err := b.liveSession(ctx, p.Str("session_id"))
 	if err != nil {
 		return nil, err
 	}
@@ -1002,8 +1002,8 @@ func hListBlocks(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, e
 	return map[string]any{"blocks": out}, nil
 }
 
-func hDescribeBlock(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) {
-	pane, err := b.herdrID(p.str("block_id"), "block")
+func hDescribeBlock(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
+	pane, err := b.herdrID(p.Str("block_id"), "block")
 	if err != nil {
 		return nil, err
 	}
@@ -1048,16 +1048,16 @@ func splitPath(n *jsonapi.LayoutNode, dir, before, after string) ([]bool, bool) 
 
 // hResizePane moves a border between two blocks. Rex names the border by
 // the blocks on each side. Herdr names it by a path in the layout tree.
-func hResizePane(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) {
-	before, err := b.herdrID(p.str("before_block_id"), "block")
+func hResizePane(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
+	before, err := b.herdrID(p.Str("before_block_id"), "block")
 	if err != nil {
 		return nil, err
 	}
-	after, err := b.herdrID(p.str("after_block_id"), "block")
+	after, err := b.herdrID(p.Str("after_block_id"), "block")
 	if err != nil {
 		return nil, err
 	}
-	ratio := p.num("ratio")
+	ratio := p.Num("ratio")
 	if before == after || ratio <= 0 || ratio >= 1 {
 		return nil, rex.NewError("bad_request", "need two different blocks and 0 < ratio < 1", 400)
 	}
@@ -1074,7 +1074,7 @@ func hResizePane(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, e
 		return nil, err
 	}
 	dir := "down"
-	if p.str("direction") == "horizontal" {
+	if p.Str("direction") == "horizontal" {
 		dir = "right"
 	}
 	pth, ok := splitPath(root, dir, before, after)

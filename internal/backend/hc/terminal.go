@@ -21,7 +21,7 @@ func (b *Backend) TerminalFormat(ctx context.Context, _ *server.Client, t backen
 	if err != nil {
 		return nil, err
 	}
-	format := val(p.Format)
+	format := backend.Val(p.Format)
 	switch format {
 	case "", "text", "vt", "html":
 	default:
@@ -54,7 +54,7 @@ func (b *Backend) TerminalPwd(ctx context.Context, _ *server.Client, t backend.B
 		return nil, err
 	}
 	if d := pwdOf(term); d != "" {
-		return &backend.TerminalPwdResult{Pwd: ptr(b.pwdURL(term.MachineName(), d))}, nil
+		return &backend.TerminalPwdResult{Pwd: backend.Ptr(b.pwdURL(term.MachineName(), d))}, nil
 	}
 	return &backend.TerminalPwdResult{}, nil
 }
@@ -92,7 +92,7 @@ func (b *Backend) TerminalProcess(ctx context.Context, _ *server.Client, t backe
 	res := &backend.TerminalProcessResult{}
 	if term.MachineName() == "" {
 		// The home hc's machine has; a remote machine's is not known here.
-		res.Home = optional(b.homeDir())
+		res.Home = backend.Optional(b.homeDir())
 	}
 	if term.PID > 0 {
 		child := &backend.Child{
@@ -100,10 +100,10 @@ func (b *Backend) TerminalProcess(ctx context.Context, _ *server.Client, t backe
 			UserID: uid,
 			User:   uname,
 			Name:   cmp.Or(foregroundOrCmd(term), "shell"),
-			Cwd:    optional(term.CWD),
+			Cwd:    backend.Optional(term.CWD),
 		}
 		if len(term.Argv) > 0 {
-			child.Argv0 = ptr(term.Argv[0])
+			child.Argv0 = backend.Ptr(term.Argv[0])
 		}
 		res.Child = child
 	}
@@ -163,7 +163,7 @@ func (b *Backend) TerminalSetTheme(ctx context.Context, _ *server.Client, t back
 		return err
 	}
 	var theme map[string]any
-	if err := convert(p, &theme); err != nil {
+	if err := backend.Convert(p, &theme); err != nil {
 		return err
 	}
 	b.mu.Lock()

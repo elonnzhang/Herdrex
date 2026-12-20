@@ -449,7 +449,7 @@ func (c *Common) applyOwnerSize(ctx context.Context, t BlockTarget, caller *serv
 	if caller != nil {
 		if p := caller.Principal(); p != nil {
 			payload.Principal = new(Principal)
-			if err := convert(p, payload.Principal); err != nil {
+			if err := Convert(p, payload.Principal); err != nil {
 				return err
 			}
 		}

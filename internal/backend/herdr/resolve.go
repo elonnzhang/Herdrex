@@ -9,6 +9,7 @@ import (
 	"strings"
 	"uuid"
 
+	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/pkg/herdr/jsonapi"
 	"github.com/elonnzhang/herdrex/pkg/rex"
 	rexsvr "github.com/elonnzhang/herdrex/pkg/rex/server"
@@ -33,7 +34,7 @@ type resolver struct {
 
 type found = map[string]any
 
-func hResolve(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) {
+func hResolve(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
 	kinds, err := targetKinds(p["kinds"])
 	if err != nil {
 		return nil, err
@@ -73,16 +74,16 @@ func hResolve(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, erro
 
 // newResolver checks scope and context and sets up the search. A scope that
 // matches nothing or several things comes back as a status and reason.
-func newResolver(ctx context.Context, b *Backend, p P, kinds []string) (*resolver, string, string, []found, error) {
+func newResolver(ctx context.Context, b *Backend, p backend.P, kinds []string) (*resolver, string, string, []found, error) {
 	scope, hasScope := p["scope"].(map[string]any)
 	if _, ok := p["scope"]; ok && p["scope"] != nil {
 		hasScope = true
 	}
-	sc := P(scope)
+	sc := backend.P(scope)
 	if hasScope && has(kinds, "session") {
 		return nil, "", "", nil, rex.NewError("bad_request", "session target requests do not accept a scope", 400)
 	}
-	if sc.str("window") != "" && (len(kinds) != 1 || kinds[0] != "block") {
+	if sc.Str("window") != "" && (len(kinds) != 1 || kinds[0] != "block") {
 		k := kinds[0]
 		if k == "block" {
 			k = kinds[1]
@@ -90,23 +91,23 @@ func newResolver(ctx context.Context, b *Backend, p P, kinds []string) (*resolve
 		return nil, "", "", nil, rex.NewError("bad_request", k+" target requests do not accept a window scope", 400)
 	}
 	for _, k := range []string{"session", "window"} {
-		if hasControl(sc.str(k)) {
-			return nil, "", "", nil, rex.NewError("bad_request", fmt.Sprintf("scope.%s: target %q contains a control character", k, sc.str(k)), 400)
+		if hasControl(sc.Str(k)) {
+			return nil, "", "", nil, rex.NewError("bad_request", fmt.Sprintf("scope.%s: target %q contains a control character", k, sc.Str(k)), 400)
 		}
 	}
 	s, err := b.fresh(ctx)
 	if err != nil {
 		return nil, "", "", nil, err
 	}
-	r := &resolver{b: b, s: s, kinds: kinds, ctxCli: p.obj("context").str("client_id")}
-	cx := p.obj("context")
-	if paneID := cx.str("block_id"); paneID != "" {
+	r := &resolver{b: b, s: s, kinds: kinds, ctxCli: p.Obj("context").Str("client_id")}
+	cx := p.Obj("context")
+	if paneID := cx.Str("block_id"); paneID != "" {
 		if pane, _ := r.blockByID(paneID); pane != nil {
 			r.ctxBlock, r.ctxSID = pane.ID, pane.WorkspaceID
 		}
 	}
 	if r.ctxSID == "" {
-		if ws, ok := b.IDs.Native(cx.str("session_id")); ok && r.workspace(ws) != nil {
+		if ws, ok := b.IDs.Native(cx.Str("session_id")); ok && r.workspace(ws) != nil {
 			r.ctxSID = ws
 		}
 	}
@@ -117,7 +118,7 @@ func newResolver(ctx context.Context, b *Backend, p P, kinds []string) (*resolve
 	fail := func(status, reason string, cands []found) (*resolver, string, string, []found, error) {
 		return nil, status, reason, cands, nil
 	}
-	switch q := sc.str("session"); {
+	switch q := sc.Str("session"); {
 	case q != "":
 		m, why := r.sessionMatches(q)
 		if why != "" {
@@ -146,7 +147,7 @@ func newResolver(ctx context.Context, b *Backend, p P, kinds []string) (*resolve
 	default:
 		r.searched = s.Workspaces
 	}
-	if q := sc.str("window"); q != "" {
+	if q := sc.Str("window"); q != "" {
 		m := r.find(q, []string{"window"})
 		switch len(m) {
 		case 0:
@@ -598,12 +599,12 @@ func (r *resolver) sessionMatches(q string) ([]jsonapi.Workspace, string) {
 // last six hex digits of an ID) that start with the prefix, grouped by kind
 // in the order of kinds; within a kind labels sorted ignoring case, then
 // positions in order, then short IDs sorted.
-func hComplete(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) {
+func hComplete(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
 	kinds, err := targetKinds(p["kinds"])
 	if err != nil {
 		return nil, err
 	}
-	raw := p.str("prefix")
+	raw := p.Str("prefix")
 	if hasControl(raw) {
 		return nil, rex.NewError("bad_request", fmt.Sprintf("target %q contains a control character", raw), 400)
 	}

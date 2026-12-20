@@ -494,41 +494,24 @@ func (ws *windowState) reconcileAt(w *ResolvedWindow, asked time.Duration, addrB
 	}
 }
 
-func ptr[T any](v T) *T { return &v }
-
-func val[T any](p *T) T {
-	if p == nil {
-		var zero T
-		return zero
-	}
-	return *p
-}
-
-func optional(s string) *string {
-	if s == "" {
-		return nil
-	}
-	return &s
-}
-
 // buildWindow converts ResolvedWindow + windowState into a backend.WindowInfo.
 func (ws *windowState) buildWindow(ids *backend.IDs, w *ResolvedWindow, ownerOf func(string) string) backend.WindowInfo {
 	floating := make(map[string]bool, len(ws.Floats))
 	for _, f := range ws.Floats {
 		floating[f.PaneID] = true
 	}
-	creator, flavor, host := ptr(rex.TerminalCreator), ptr(rex.ShellFlavor), ptr(ids.HostID)
+	creator, flavor, host := backend.Ptr(rex.TerminalCreator), backend.Ptr(rex.ShellFlavor), backend.Ptr(ids.HostID)
 	byAddr := make(map[string]backend.BlockInfo, len(w.Blocks))
 	tiledBlocks := make([]backend.BlockInfo, 0, len(w.Blocks))
 	for _, blk := range w.Blocks {
 		bid := ids.Rex("block", blk.Addr)
 		rb := backend.BlockInfo{
-			BlockID:     ptr(bid),
-			Label:       optional(blk.Label),
+			BlockID:     backend.Ptr(bid),
+			Label:       backend.Optional(blk.Label),
 			CreatorName: creator,
 			Flavor:      flavor,
 			HostID:      host,
-			Owner:       optional(ownerOf(bid)),
+			Owner:       backend.Optional(ownerOf(bid)),
 		}
 		byAddr[blk.Addr] = rb
 		if !floating[blk.Addr] {
@@ -548,10 +531,10 @@ func (ws *windowState) buildWindow(ids *backend.IDs, w *ResolvedWindow, ownerOf 
 		}
 	}
 	rw := backend.WindowInfo{
-		WindowID: ptr(ids.Rex("window", w.Key)),
-		Label:    optional(w.Label),
+		WindowID: backend.Ptr(ids.Rex("window", w.Key)),
+		Label:    backend.Optional(w.Label),
 		Layers: []backend.LayerInfo{{
-			LayerID: ptr(ids.Rex("layer", w.Key)),
+			LayerID: backend.Ptr(ids.Rex("layer", w.Key)),
 			Kind:    "tiled",
 			Bounds:  []float64{0, 0, 1, 1},
 			Layout:  toLayout(ids, ws.Tree, [4]float64{0, 0, 1, 1}, w.Key+"/", excluded),
@@ -565,14 +548,14 @@ func (ws *windowState) buildWindow(ids *backend.IDs, w *ResolvedWindow, ownerOf 
 		}
 		bounds := []float64{f.Bounds[0], f.Bounds[1], f.Bounds[2], f.Bounds[3]}
 		layer := backend.LayerInfo{
-			LayerID: ptr(f.LayerID),
+			LayerID: backend.Ptr(f.LayerID),
 			Kind:    "floating",
 			Bounds:  bounds,
 			Layout:  &backend.Layout{Rect: bounds, BlockID: rb.BlockID},
 			Blocks:  []backend.BlockInfo{rb},
 		}
 		if f.Minimized {
-			layer.State = ptr("minimized")
+			layer.State = backend.Ptr("minimized")
 		}
 		rw.Layers = append(rw.Layers, layer)
 	}
@@ -661,7 +644,7 @@ func toLayout(ids *backend.IDs, n *layoutNode, r [4]float64, path string, floati
 	}
 	rect := []float64{r[0], r[1], r[2], r[3]}
 	if n.isLeaf() {
-		return &backend.Layout{Rect: rect, BlockID: ptr(ids.Rex("block", n.Addr))}
+		return &backend.Layout{Rect: rect, BlockID: backend.Ptr(ids.Rex("block", n.Addr))}
 	}
 	if treeAllFloating(n.Before, floating) {
 		return toLayout(ids, n.After, r, path+"1", floating)
@@ -687,7 +670,7 @@ func toLayout(ids *backend.IDs, n *layoutNode, r [4]float64, path string, floati
 	return &backend.Layout{
 		Rect: rect,
 		Split: &backend.Split{
-			SplitID:   ptr(ids.Rex("split", path)),
+			SplitID:   backend.Ptr(ids.Rex("split", path)),
 			Direction: dir,
 			Ratio:     ratio,
 			Before:    toLayout(ids, n.Before, r1, path+"0", floating),

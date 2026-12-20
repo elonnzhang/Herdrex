@@ -25,7 +25,7 @@ func eventErr(kind, msg string) error {
 }
 
 // numField reads an optional number, failing the way Go's JSON decoder does.
-func numField(p P, kind, typ, k string) (float64, error) {
+func numField(p backend.P, kind, typ, k string) (float64, error) {
 	v, ok := p[k]
 	if !ok || v == nil {
 		return 0, nil
@@ -84,7 +84,7 @@ var wheelButtons = map[string]term.MouseKind{
 // mouseEvent sends a press, release or motion to a program that asked for
 // mouse reports. Herdr knows three buttons; events for the others are
 // dropped. Otherwise a left-button drag selects text, as on the real server.
-func (b *Backend) mouseEvent(ctx context.Context, c *rexsvr.Client, pane string, p P) error {
+func (b *Backend) mouseEvent(ctx context.Context, c *rexsvr.Client, pane string, p backend.P) error {
 	x, err := numField(p, "mouse", "MouseEvent", "x")
 	if err != nil {
 		return err
@@ -93,20 +93,20 @@ func (b *Backend) mouseEvent(ctx context.Context, c *rexsvr.Client, pane string,
 	if err != nil {
 		return err
 	}
-	m := term.Mouse{Column: cell(x), Row: cell(y), Mods: mouseMods(p.str("mods"))}
-	button, known := mouseButtons[p.str("button")]
-	switch a := p.str("action"); a {
+	m := term.Mouse{Column: cell(x), Row: cell(y), Mods: mouseMods(p.Str("mods"))}
+	button, known := mouseButtons[p.Str("button")]
+	switch a := p.Str("action"); a {
 	case "press", "release":
 		m.Kind, m.Button = term.MouseDown, button
 		if a == "release" {
 			m.Kind = term.MouseUp
-		} else if k, ok := wheelButtons[p.str("button")]; ok {
+		} else if k, ok := wheelButtons[p.Str("button")]; ok {
 			m.Kind, known = k, true
 		}
 	case "motion":
 		m.Kind, known = term.MouseMoved, true
 		for _, name := range []string{"left", "middle", "right"} {
-			if held, _ := p.obj("buttons")[name].(bool); held {
+			if held, _ := p.Obj("buttons")[name].(bool); held {
 				m.Kind, m.Button = term.MouseDrag, mouseButtons[name]
 				break
 			}
@@ -245,7 +245,7 @@ func (b *Backend) scrollInfo(ctx context.Context, pane string) (*scrollInfo, err
 
 // wheelEvent turns deltas into whole lines, keeping the remainder of pixel
 // and fractional deltas for the next event.
-func (b *Backend) wheelEvent(ctx context.Context, pane string, p P) error {
+func (b *Backend) wheelEvent(ctx context.Context, pane string, p backend.P) error {
 	var d [4]float64
 	for i, k := range []string{"delta_x", "delta_y", "x", "y"} {
 		v, err := numField(p, "wheel", "WheelEvent", k)
@@ -259,7 +259,7 @@ func (b *Backend) wheelEvent(ctx context.Context, pane string, p P) error {
 		h = nil
 	}
 	unit := 1.0
-	switch mode := p.str("delta_mode"); mode {
+	switch mode := p.Str("delta_mode"); mode {
 	case "line":
 	case "", "pixel":
 		unit = 16
@@ -288,7 +288,7 @@ func (b *Backend) wheelEvent(ctx context.Context, pane string, p P) error {
 	}
 	b.wheel[pane] = acc - lines
 	b.mu.Unlock()
-	m := term.Mouse{Column: cell(d[2]), Row: cell(d[3]), Mods: mouseMods(p.str("mods"))}
+	m := term.Mouse{Column: cell(d[2]), Row: cell(d[3]), Mods: mouseMods(p.Str("mods"))}
 	if h == nil || !h.reportsMouse() {
 		// Herdr would turn a wheel on the alternate screen into arrow keys;
 		// the real server sends the program nothing, so only scroll back.

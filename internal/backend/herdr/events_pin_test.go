@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/internal/backend/eventpin"
 	"github.com/elonnzhang/herdrex/pkg/herdr/jsonapi"
 )
@@ -126,7 +127,7 @@ func TestSelectionEventsPin(t *testing.T) {
 		t.Fatal(err)
 	}
 	sid := b.IDs.Rex("session", "w1")
-	call(t, conn, "session.attach", P{"session_id": sid}, nil)
+	call(t, conn, "session.attach", backend.P{"session_id": sid}, nil)
 	// selection_copied goes only to the client that selected.
 	r := eventpin.Listen(t, b.Srv, conn, sid, b.IDs.Native)
 	drag := func(name string) {

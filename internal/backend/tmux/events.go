@@ -410,9 +410,9 @@ func statusRecordOf(s statusState) backend.TerminalProgramStatusResultRecord {
 	rec := backend.TerminalProgramStatusResultRecord{
 		State:     string(r.State),
 		UpdatedAt: s.at.UTC().Format(time.RFC3339Nano),
-		App:       optional(r.App),
-		Title:     optional(r.Title),
-		Msg:       optional(r.Message),
+		App:       backend.Optional(r.App),
+		Title:     backend.Optional(r.Title),
+		Msg:       backend.Optional(r.Message),
 	}
 	if r.Kind != programstatus.KindNone {
 		rec.Kind = new(string(r.Kind))

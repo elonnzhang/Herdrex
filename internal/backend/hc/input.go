@@ -2,12 +2,12 @@ package hc
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/pkg/rex"
 )
 
@@ -65,12 +65,12 @@ func encodePasteFor(text string, bracketed bool) []byte {
 
 // encodeRexKey converts a Rex key event object into raw VT/xterm bytes to send
 // immediately via hc KindData frames (0 ms latency, bypassing terminal.keys).
-func encodeRexKey(k P) []byte {
-	if composing, _ := k["composing"].(bool); composing || k.str("action") == "release" {
+func encodeRexKey(k backend.P) []byte {
+	if composing, _ := k["composing"].(bool); composing || k.Str("action") == "release" {
 		return nil
 	}
 	mods := map[string]bool{}
-	for m := range strings.SplitSeq(k.str("mods"), "+") {
+	for m := range strings.SplitSeq(k.Str("mods"), "+") {
 		if m != "" {
 			mods[m] = true
 		}
@@ -78,13 +78,13 @@ func encodeRexKey(k P) []byte {
 	if mods["super"] {
 		return nil
 	}
-	for m := range strings.SplitSeq(k.str("consumed_mods"), "+") {
+	for m := range strings.SplitSeq(k.Str("consumed_mods"), "+") {
 		if m == "ctrl" || m == "alt" {
 			delete(mods, m)
 		}
 	}
-	name := k.str("key")
-	text := k.str("text")
+	name := k.Str("key")
+	text := k.Str("text")
 	hasCtrl, hasAlt, hasShift := mods["ctrl"], mods["alt"], mods["shift"]
 
 	// Standard xterm modifier parameter: 1 + shift(1) + alt(2) + ctrl(4).
@@ -205,7 +205,7 @@ func encodeRexKey(k P) []byte {
 
 	// Single character with Ctrl and/or Alt.
 	var r rune
-	if cp := int(k.num("unshifted_codepoint")); cp > 0 {
+	if cp := int(k.Num("unshifted_codepoint")); cp > 0 {
 		r = rune(cp)
 	} else if len(text) == 1 {
 		r = rune(text[0])
@@ -321,7 +321,7 @@ func encodeKeyChord(chord string) []byte {
 			modList = append(modList, m)
 		}
 	}
-	k := P{
+	k := backend.P{
 		"key":  name,
 		"mods": strings.Join(modList, "+"),
 	}
@@ -339,19 +339,19 @@ func encodeKeyChord(chord string) []byte {
 	return encodeRexKey(k)
 }
 
-func mouseCoords(p P) (col, row int) {
+func mouseCoords(p backend.P) (col, row int) {
 	var x, y float64
 	if _, ok := p["x"]; ok {
-		x = p.num("x")
+		x = p.Num("x")
 	} else if _, ok := p["column"]; ok {
-		x = p.num("column")
+		x = p.Num("column")
 	} else if _, ok := p["col"]; ok {
-		x = p.num("col")
+		x = p.Num("col")
 	}
 	if _, ok := p["y"]; ok {
-		y = p.num("y")
+		y = p.Num("y")
 	} else if _, ok := p["row"]; ok {
-		y = p.num("row")
+		y = p.Num("row")
 	}
 	return max(1, int(x)+1), max(1, int(y)+1)
 }
@@ -370,8 +370,8 @@ func mouseModBits(mods string) int {
 	return bits
 }
 
-func motionDragButton(p P) (int, bool) {
-	if m := p.obj("buttons"); m != nil {
+func motionDragButton(p backend.P) (int, bool) {
+	if m := p.Obj("buttons"); m != nil {
 		for idx, name := range []string{"left", "middle", "right"} {
 			if held, _ := m[name].(bool); held {
 				return idx, true
@@ -400,7 +400,7 @@ func motionDragButton(p P) (int, bool) {
 			return 2, true
 		}
 	}
-	switch p.str("button") {
+	switch p.Str("button") {
 	case "left":
 		return 0, true
 	case "middle":
@@ -412,12 +412,12 @@ func motionDragButton(p P) (int, bool) {
 }
 
 // encodeMouseEvent encodes a Rex mouse event into SGR 1006 escape bytes.
-func encodeMouseEvent(p P) []byte {
-	action := p.str("action")
+func encodeMouseEvent(p backend.P) []byte {
+	action := p.Str("action")
 	col, row := mouseCoords(p)
-	modBits := mouseModBits(p.str("mods"))
+	modBits := mouseModBits(p.Str("mods"))
 
-	buttonName := p.str("button")
+	buttonName := p.Str("button")
 	btn := -1
 	isWheel := false
 	switch buttonName {
@@ -468,14 +468,14 @@ func encodeMouseEvent(p P) []byte {
 }
 
 // encodeWheelEvent encodes a Rex wheel event into SGR 1006 mouse wheel bytes.
-func encodeWheelEvent(p P) ([]byte, error) {
-	switch mode := p.str("delta_mode"); mode {
+func encodeWheelEvent(p backend.P) ([]byte, error) {
+	switch mode := p.Str("delta_mode"); mode {
 	case "", "pixel", "pixels", "line", "lines", "page", "pages":
 	default:
 		return nil, rex.NewError(rex.CodeBadRequest, fmt.Sprintf("unknown wheel delta_mode %q", mode), 400)
 	}
-	dx := p.num("delta_x")
-	dy := p.num("delta_y")
+	dx := p.Num("delta_x")
+	dy := p.Num("delta_y")
 	if dx == 0 && dy == 0 {
 		return nil, nil
 	}
@@ -491,7 +491,7 @@ func encodeWheelEvent(p P) ([]byte, error) {
 	default:
 		btn = 67 // wheel right
 	}
-	btn |= mouseModBits(p.str("mods"))
+	btn |= mouseModBits(p.Str("mods"))
 	return fmt.Appendf(nil, "\x1b[<%d;%d;%dM", btn, col, row), nil
 }
 
@@ -587,23 +587,6 @@ func (m *mouseModeTracker) feed(data []byte) (changed bool, enabled bool) {
 	}
 	after := m.enabled()
 	return before != after, after
-}
-
-// P is a JSON object with typed accessors, for event payloads and untyped
-// layout trees whose shape Rex leaves open.
-type P map[string]any
-
-func (p P) str(k string) string  { s, _ := p[k].(string); return s }
-func (p P) num(k string) float64 { f, _ := p[k].(float64); return f }
-func (p P) obj(k string) P       { m, _ := p[k].(map[string]any); return P(m) }
-
-// payloadOf reads an event payload as an object.
-func payloadOf(raw []byte) P {
-	var p P
-	if len(raw) > 0 {
-		_ = json.Unmarshal(raw, &p)
-	}
-	return p
 }
 
 // unwrapBracketedPaste returns the inner text of data when data is a single

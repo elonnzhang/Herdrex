@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/pkg/rex"
 )
 
@@ -18,13 +19,13 @@ func TestBootstrapTicketsVisibleOnly(t *testing.T) {
 		s.addTab("w1", "w1:t2", "w1:p3")
 	})
 	b, _ := newRexBridge(t, f)
-	request := P{"creator_name": rex.TerminalCreator, "data_ref_id": "terminal"}
+	request := backend.P{"creator_name": rex.TerminalCreator, "data_ref_id": "terminal"}
 	bootstrap := func() []string {
 		conn, _ := rexTestClient(t, b)
 		var r struct {
 			Tickets []bootstrapTicket `json:"data_tickets"`
 		}
-		call(t, conn, "session.bootstrap", P{"event_scope": "session", "data_tickets": []any{request}}, &r)
+		call(t, conn, "session.bootstrap", backend.P{"event_scope": "session", "data_tickets": []any{request}}, &r)
 		var out []string
 		for _, x := range r.Tickets {
 			pane, _ := b.IDs.Native(x.BlockID)

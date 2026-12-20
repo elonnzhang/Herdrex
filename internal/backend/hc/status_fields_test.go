@@ -46,8 +46,8 @@ func TestStatusRecordFields(t *testing.T) {
 		t.Fatalf("program_status = %+v, want one record", st)
 	}
 	r := st.Records[0]
-	if r.State != "blocked" || val(r.App) != "claude-code" || val(r.EffectiveApp) != "claude-code" || val(r.Kind) != "permission" || val(r.Msg) != "trust this folder" {
-		t.Errorf("record = state %q app %q effective_app %q kind %q msg %q", r.State, val(r.App), val(r.EffectiveApp), val(r.Kind), val(r.Msg))
+	if r.State != "blocked" || backend.Val(r.App) != "claude-code" || backend.Val(r.EffectiveApp) != "claude-code" || backend.Val(r.Kind) != "permission" || backend.Val(r.Msg) != "trust this folder" {
+		t.Errorf("record = state %q app %q effective_app %q kind %q msg %q", r.State, backend.Val(r.App), backend.Val(r.EffectiveApp), backend.Val(r.Kind), backend.Val(r.Msg))
 	}
 	if r.Owner == nil || r.Owner.PID != 41 || r.Owner.Name != "2.1.353" {
 		t.Errorf("owner = %+v, want pid 41 name 2.1.353", r.Owner)
@@ -63,7 +63,7 @@ func TestStatusRecordFields(t *testing.T) {
 	if err := c.Call(ctx, "block.method", map[string]any{"session_id": sid, "block_id": block, "method": "program_status"}, &st); err != nil {
 		t.Fatal(err)
 	}
-	if len(st.Records) != 1 || val(st.Records[0].Kind) != "question" || val(st.Records[0].Msg) != "pick one" {
+	if len(st.Records) != 1 || backend.Val(st.Records[0].Kind) != "question" || backend.Val(st.Records[0].Msg) != "pick one" {
 		t.Errorf("program_status after a new message = %+v", st)
 	}
 }

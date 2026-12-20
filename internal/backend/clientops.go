@@ -74,11 +74,11 @@ func (c *Common) ClientInspect(_ context.Context, _ *server.Client, p *ClientIns
 		return nil, rex.NewError(rex.CodeNotFound, "client not found: "+p.ClientID, 404)
 	}
 	res := &ClientInspectResult{}
-	if err := convert(target.Describe(""), &res.Client); err != nil {
+	if err := Convert(target.Describe(""), &res.Client); err != nil {
 		return nil, err
 	}
 	if acts := target.Actions(); len(acts) > 0 {
-		if err := convert(acts, &res.Actions); err != nil {
+		if err := Convert(acts, &res.Actions); err != nil {
 			return nil, err
 		}
 	}
@@ -276,7 +276,7 @@ func (c *Common) ClientKeymap(_ context.Context, caller *server.Client, p *Clien
 			}
 			declared[a.Name] = true
 			var m map[string]any
-			if err := convert(a, &m); err != nil {
+			if err := Convert(a, &m); err != nil {
 				return nil, err
 			}
 			acts = append(acts, m)
@@ -450,16 +450,6 @@ func (c *Common) ClientAction(ctx context.Context, caller *server.Client, p *Cli
 		}
 	}
 	return res, nil
-}
-
-// convert copies in to out through JSON, for values that pkg/rex/server
-// keeps as maps.
-func convert(in, out any) error {
-	b, err := json.Marshal(in)
-	if err != nil {
-		return err
-	}
-	return json.Unmarshal(b, out)
 }
 
 func isObject(raw json.RawMessage) bool {

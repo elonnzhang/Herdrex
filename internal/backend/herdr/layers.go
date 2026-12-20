@@ -314,7 +314,7 @@ func (b *Backend) currentRev(ws string) int {
 
 // boundsArg reads bounds as [x, y, w, h] or {x, y, w, h}. Like Rex, the
 // rectangle must have positive size and fit inside the window.
-func boundsArg(p P) ([4]float64, error) {
+func boundsArg(p backend.P) ([4]float64, error) {
 	var r [4]float64
 	ok := false
 	switch v := p["bounds"].(type) {
@@ -346,8 +346,8 @@ func boundsArg(p P) ([4]float64, error) {
 	return r, nil
 }
 
-func hFloatBlock(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) {
-	if _, err := b.herdrID(p.str("session_id"), "session"); err != nil {
+func hFloatBlock(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
+	if _, err := b.herdrID(p.Str("session_id"), "session"); err != nil {
 		return nil, err
 	}
 	bounds, err := boundsArg(p)
@@ -400,7 +400,7 @@ func hFloatBlock(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, e
 // layoutBlock reads new_layer's layout, which can only be one terminal
 // block, since a layer holds one. Messages for a malformed layout are the
 // real server's.
-func layoutBlock(p P) (P, error) {
+func layoutBlock(p backend.P) (backend.P, error) {
 	raw, ok := p["layout"]
 	if !ok {
 		return nil, rex.NewError("bad_request", `validating input: validating root: required: missing properties: ["layout"]`, 400)
@@ -417,10 +417,10 @@ func layoutBlock(p P) (P, error) {
 	case isSplit:
 		return nil, rex.NewError("bad_request", "herdrex floats one block per layer: layout must be a single block", 400)
 	}
-	if f := P(blk).str("flavor"); f != "" && f != rex.ShellFlavor {
+	if f := backend.P(blk).Str("flavor"); f != "" && f != rex.ShellFlavor {
 		return nil, rex.NewError("not_found", `block flavor not found: "`+f+`"`, 404)
 	}
-	return P(n), nil
+	return backend.P(n), nil
 }
 
 // windowArg is the tab of window_id in workspace ws, or its active tab.
@@ -449,8 +449,8 @@ func (b *Backend) windowArg(ctx context.Context, ws, windowID string) (string, *
 // the window, as float_block does. The pane is split off a tiled pane of the
 // tab (the focused one when it is tiled), so it is a Herdr pane like any
 // other and runs where Herdr runs; Herdr's own layout shows it tiled.
-func hNewLayer(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) {
-	ws, err := b.herdrID(p.str("session_id"), "session")
+func hNewLayer(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
+	ws, err := b.herdrID(p.Str("session_id"), "session")
 	if err != nil {
 		return nil, err
 	}
@@ -462,7 +462,7 @@ func hNewLayer(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, err
 	if err != nil {
 		return nil, err
 	}
-	tab, s, err := b.windowArg(ctx, ws, p.str("window_id"))
+	tab, s, err := b.windowArg(ctx, ws, p.Str("window_id"))
 	if err != nil {
 		return nil, err
 	}
@@ -565,11 +565,11 @@ func hNewLayer(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, err
 
 // layerArg finds a floating layer of the session by the payload key. A tiled
 // layer, which is a Herdr tab, fails with bad_request in Rex's words for op.
-func (b *Backend) layerArg(ctx context.Context, p P, key, op string) (ws, tab string, err error) {
-	if ws, err = b.herdrID(p.str("session_id"), "session"); err != nil {
+func (b *Backend) layerArg(ctx context.Context, p backend.P, key, op string) (ws, tab string, err error) {
+	if ws, err = b.herdrID(p.Str("session_id"), "session"); err != nil {
 		return
 	}
-	id := p.str(key)
+	id := p.Str(key)
 	lookup := func(s *jsonapi.Snapshot) (string, bool, error) {
 		if s == nil {
 			return "", false, nil
@@ -614,7 +614,7 @@ func tabIn(s *jsonapi.Snapshot, tab, ws string) bool {
 	return false
 }
 
-func hResizeLayer(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) {
+func hResizeLayer(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
 	ws, tab, err := b.layerArg(ctx, p, "layer_id", "resize")
 	if err != nil {
 		return nil, err
@@ -626,7 +626,7 @@ func hResizeLayer(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, 
 	changed := false
 	b.mu.Lock()
 	for i, f := range b.floats[tab] {
-		if f.LayerID == p.str("layer_id") && f.Bounds != bounds {
+		if f.LayerID == p.Str("layer_id") && f.Bounds != bounds {
 			b.floats[tab][i].Bounds, changed = bounds, true
 		}
 	}
@@ -640,12 +640,12 @@ func hResizeLayer(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, 
 // restack moves a floating layer to the front (raise) or back, or just
 // above or below relative_layer_id.
 func restack(raise bool) handler {
-	return func(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) {
+	return func(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
 		ws, tab, err := b.layerArg(ctx, p, "layer_id", "raise or lower")
 		if err != nil {
 			return nil, err
 		}
-		id, rel := p.str("layer_id"), p.str("relative_layer_id")
+		id, rel := p.Str("layer_id"), p.Str("relative_layer_id")
 		if rel != "" {
 			if rel == id {
 				return nil, rex.NewError("bad_request", "relative_layer_id is the layer itself", 400)
@@ -763,20 +763,20 @@ func (b *Backend) movePane(ctx context.Context, pane string, dest map[string]any
 // Rex.app docks a floating block. Herdr's pane.move refuses a move within
 // the same tab, so such a move goes through a new tab and back. A floating
 // block leaves its layer.
-func hMoveBlock(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) {
-	ws, err := b.herdrID(p.str("session_id"), "session")
+func hMoveBlock(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
+	ws, err := b.herdrID(p.Str("session_id"), "session")
 	if err != nil {
 		return nil, err
 	}
 	dir := "right"
-	switch p.str("direction") {
+	switch p.Str("direction") {
 	case "", "horizontal":
 	case "vertical":
 		dir = "down"
 	default:
 		return nil, rex.NewError("bad_request", `direction must be "horizontal" or "vertical"`, 400)
 	}
-	side := p.str("side")
+	side := p.Str("side")
 	if side != "" && side != "before" && side != "after" {
 		return nil, rex.NewError("bad_request", `side must be "before" or "after"`, 400)
 	}
@@ -784,14 +784,14 @@ func hMoveBlock(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, er
 	if r, ok := p["ratio"].(float64); ok {
 		ratio = r
 	}
-	if p.str("block_id") == p.str("anchor_block_id") || ratio <= 0 || ratio >= 1 {
+	if p.Str("block_id") == p.Str("anchor_block_id") || ratio <= 0 || ratio >= 1 {
 		return nil, rex.NewError("bad_request", "need two different blocks and 0 < ratio < 1", 400)
 	}
-	x, err := b.blockOrFocused(ctx, P{"block_id": p.str("block_id"), "session_id": p.str("session_id")})
+	x, err := b.blockOrFocused(ctx, backend.P{"block_id": p.Str("block_id"), "session_id": p.Str("session_id")})
 	if err != nil {
 		return nil, err
 	}
-	a, err := b.blockOrFocused(ctx, P{"block_id": p.str("anchor_block_id"), "session_id": p.str("session_id")})
+	a, err := b.blockOrFocused(ctx, backend.P{"block_id": p.Str("anchor_block_id"), "session_id": p.Str("session_id")})
 	if err != nil {
 		return nil, err
 	}
@@ -949,13 +949,13 @@ func (b *Backend) afterPaneClosed(ctx context.Context, tab, pane string, wasFloa
 
 // hCloseLayer closes the layer's block. Refresh drops the layer once the
 // pane is gone.
-func hCloseLayer(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) {
+func hCloseLayer(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
 	ws, tab, err := b.layerArg(ctx, p, "layer_id", "close")
 	if err != nil {
 		return nil, err
 	}
 	for _, f := range b.tabFloats(tab) {
-		if f.LayerID == p.str("layer_id") {
+		if f.LayerID == p.Str("layer_id") {
 			b.mu.Lock()
 			prevTZ := b.tiledZoom[tab]
 			b.mu.Unlock()
@@ -972,15 +972,15 @@ func hCloseLayer(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, e
 // the real server's checks and messages. A minimized layer keeps its bounds
 // and place in the stack. Minimizing the focused layer moves Herdr's focus to
 // the first visible tiled pane; focus raises the layer and focuses its pane.
-func hSetLayerState(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) {
-	state, focus := p.str("state"), p["focus"] == true
+func hSetLayerState(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
+	state, focus := p.Str("state"), p["focus"] == true
 	if state != "normal" && state != "minimized" {
 		return nil, rex.NewError("bad_request", "input: validating: state must be 'normal' or 'minimized'", 400)
 	}
 	if focus && state != "normal" {
 		return nil, rex.NewError("bad_request", "input: validating: focus needs state to be 'normal'", 400)
 	}
-	id := p.str("layer_id")
+	id := p.Str("layer_id")
 	ws, tab, err := b.layerArg(ctx, p, "layer_id", "change")
 	if re, ok := err.(*rex.Error); ok && re.Code == "bad_request" { // the tiled layer
 		if state == "minimized" {

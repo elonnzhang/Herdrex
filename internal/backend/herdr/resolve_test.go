@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/elonnzhang/herdrex/internal/backend"
 )
 
 func twoWorkspaceHerdr(t *testing.T) *fakeHerdr {
@@ -83,8 +85,8 @@ func TestBlockSessionTarget(t *testing.T) {
 	b, conn := newRexBridge(t, f)
 	s1, s2 := b.IDs.Rex("session", "w1"), b.IDs.Rex("session", "w2")
 	block, stale := b.IDs.Rex("block", "w2:p1"), b.IDs.Rex("block", "closed")
-	blockCtx, conflict := P{"block_id": block}, P{"session_id": s1, "block_id": block}
-	blockScope := P{"session": block}
+	blockCtx, conflict := backend.P{"block_id": block}, backend.P{"session_id": s1, "block_id": block}
+	blockScope := backend.P{"session": block}
 	type target struct {
 		Kind      string `json:"kind"`
 		SessionID string `json:"session_id"`
@@ -97,11 +99,11 @@ func TestBlockSessionTarget(t *testing.T) {
 	upper := "block:" + strings.ToUpper(strings.TrimPrefix(block, "block:"))
 	otherWindow := target{Kind: "window", SessionID: s2, WindowID: b.IDs.Rex("window", "w2:t2")}
 	background := target{Kind: "block", SessionID: s2, BlockID: b.IDs.Rex("block", "w2:p3"), WindowID: otherWindow.WindowID}
-	backgroundCtx := P{"block_id": background.BlockID}
+	backgroundCtx := backend.P{"block_id": background.BlockID}
 	for _, tc := range []struct {
 		name, query string
 		kinds       []string
-		ctx, scope  P
+		ctx, scope  backend.P
 		want        target
 		why         string
 	}{
@@ -110,20 +112,20 @@ func TestBlockSessionTarget(t *testing.T) {
 		{"block still names itself", block, []string{"session", "block"}, nil, nil, block2, ""},
 		{"uppercase UUID identifies session", upper, []string{"session"}, nil, nil, session2, ""},
 		{"uppercase UUID identifies block", upper, []string{"session", "block"}, nil, nil, block2, ""},
-		{"uppercase block still respects scope", upper, []string{"block"}, nil, P{"session": s1}, target{}, ""},
+		{"uppercase block still respects scope", upper, []string{"block"}, nil, backend.P{"session": s1}, target{}, ""},
 		{"empty window selects caller window", "", []string{"window"}, backgroundCtx, nil, otherWindow, ""},
 		{"empty block selects caller pane", "", []string{"block"}, backgroundCtx, nil, background, ""},
-		{"window scope selects its focused pane", "", []string{"block"}, backgroundCtx, P{"window": window2.WindowID}, block2, ""},
+		{"window scope selects its focused pane", "", []string{"block"}, backgroundCtx, backend.P{"window": window2.WindowID}, block2, ""},
 		{"block alone supplies session", "", []string{"session"}, blockCtx, nil, session2, ""},
 		{"block overrides inherited session", "", []string{"session"}, conflict, nil, session2, ""},
-		{"closed block falls back", "", []string{"session"}, P{"session_id": s1, "block_id": stale}, nil, session1, ""},
-		{"window ordinal in block scope", "1", []string{"window"}, P{"session_id": s1}, blockScope, window2, ""},
+		{"closed block falls back", "", []string{"session"}, backend.P{"session_id": s1, "block_id": stale}, nil, session1, ""},
+		{"window ordinal in block scope", "1", []string{"window"}, backend.P{"session_id": s1}, blockScope, window2, ""},
 		{"closed block query", stale, []string{"session"}, nil, nil, target{}, `no open block has ID "` + stale + `"`},
 		{"malformed block query", "block:bad", []string{"session"}, nil, nil, target{}, `"block:bad" is not a valid block ID`},
-		{"closed block scope", "1", []string{"window"}, blockCtx, P{"session": stale}, target{}, `session scope: no open block has ID "` + stale + `"`},
+		{"closed block scope", "1", []string{"window"}, blockCtx, backend.P{"session": stale}, target{}, `session scope: no open block has ID "` + stale + `"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p := P{"queries": []string{tc.query}, "kinds": tc.kinds, "context": tc.ctx}
+			p := backend.P{"queries": []string{tc.query}, "kinds": tc.kinds, "context": tc.ctx}
 			if tc.scope != nil {
 				p["scope"] = tc.scope
 			}
@@ -145,16 +147,16 @@ func TestBlockSessionTarget(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name       string
-		ctx, scope P
+		ctx, scope backend.P
 	}{
-		{"complete in block scope", P{"session_id": s1}, blockScope},
+		{"complete in block scope", backend.P{"session_id": s1}, blockScope},
 		{"complete in block context", conflict, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var reply struct {
 				Completions []struct{ Target target }
 			}
-			call(t, conn, "target.complete", P{"kinds": []string{"window"}, "prefix": "w", "scope": tc.scope, "context": tc.ctx}, &reply)
+			call(t, conn, "target.complete", backend.P{"kinds": []string{"window"}, "prefix": "w", "scope": tc.scope, "context": tc.ctx}, &reply)
 			if len(reply.Completions) != 1 || reply.Completions[0].Target != window2 {
 				t.Errorf("got %+v, want only %+v", reply.Completions, window2)
 			}

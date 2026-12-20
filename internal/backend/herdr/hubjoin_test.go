@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/pkg/rex"
 	"github.com/elonnzhang/herdrex/pkg/rex/termstream"
 )
@@ -33,8 +34,8 @@ func TestHubJoinLeave(t *testing.T) {
 	default:
 	}
 
-	call(t, conn, "block.method", P{"session_id": sid, "block_id": block, "method": "resize",
-		"args": P{"columns": 100.0, "rows": 30.0}}, nil)
+	call(t, conn, "block.method", backend.P{"session_id": sid, "block_id": block, "method": "resize",
+		"args": backend.P{"columns": 100.0, "rows": 30.0}}, nil)
 	if m := nextMsg(t, ft); m.tag != tagResize || m.size != cells(100, 30) {
 		t.Fatalf("owner resize sent %+v, want Resize 100x30", m)
 	}

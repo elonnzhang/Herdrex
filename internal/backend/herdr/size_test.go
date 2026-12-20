@@ -41,7 +41,7 @@ func TestResizeRepaints(t *testing.T) {
 		t.Helper()
 		cell := int64(8)
 		if err := b.TerminalResize(context.Background(), c, backend.BlockTarget{BlockID: block},
-			&backend.TerminalResizeParams{Columns: int64(cols), Rows: int64(rows), CellWidthPx: &cell, CellHeightPx: ptr(int64(16))}); err != nil {
+			&backend.TerminalResizeParams{Columns: int64(cols), Rows: int64(rows), CellWidthPx: &cell, CellHeightPx: backend.Ptr(int64(16))}); err != nil {
 			t.Fatal(err)
 		}
 		conn.Detach() // marks the end of what the call sent

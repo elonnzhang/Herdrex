@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/pkg/herdr/jsonapi"
 	"github.com/elonnzhang/herdrex/pkg/util"
 )
@@ -29,7 +30,7 @@ func TestProcessChangedOnProgramStart(t *testing.T) {
 	b.ForegroundGroup = groups.read
 	b.ForegroundEvery = 20 * time.Millisecond
 	go b.WatchForegrounds(t.Context())
-	call(t, conn, "session.attach", P{"session_id": b.IDs.Rex("session", "w1")}, nil)
+	call(t, conn, "session.attach", backend.P{"session_id": b.IDs.Rex("session", "w1")}, nil)
 
 	f.edit(func(s *fakeState) {
 		s.procs["w1:p1"] = map[string]any{
@@ -74,7 +75,7 @@ func TestForegroundReadsFollowGroup(t *testing.T) {
 	b.ForegroundEvery = 10 * time.Millisecond
 	b.ForegroundFullEvery = time.Hour
 	go b.WatchForegrounds(t.Context())
-	call(t, conn, "session.attach", P{"session_id": b.IDs.Rex("session", "w1")}, nil)
+	call(t, conn, "session.attach", backend.P{"session_id": b.IDs.Rex("session", "w1")}, nil)
 	procReads := func() (n int) {
 		f.edit(func(s *fakeState) { n = s.procReads })
 		return n
@@ -144,7 +145,7 @@ func TestForegroundFullSweep(t *testing.T) {
 	b.ForegroundEvery = 10 * time.Millisecond
 	b.ForegroundFullEvery = 100 * time.Millisecond
 	go b.WatchForegrounds(t.Context())
-	call(t, conn, "session.attach", P{"session_id": b.IDs.Rex("session", "w1")}, nil)
+	call(t, conn, "session.attach", backend.P{"session_id": b.IDs.Rex("session", "w1")}, nil)
 	groups.waitReads(t, 3)
 
 	f.edit(func(s *fakeState) {
@@ -187,7 +188,7 @@ func TestForegroundGroupBeforeExec(t *testing.T) {
 	b.ForegroundEvery = 10 * time.Millisecond
 	b.ForegroundFullEvery = time.Hour
 	go b.WatchForegrounds(t.Context())
-	call(t, conn, "session.attach", P{"session_id": b.IDs.Rex("session", "w1")}, nil)
+	call(t, conn, "session.attach", backend.P{"session_id": b.IDs.Rex("session", "w1")}, nil)
 	groups.waitReads(t, 5)
 
 	// The first ask in group 101 finds the forked shell, before its exec;
@@ -290,7 +291,7 @@ func TestStatusRecordApp(t *testing.T) {
 		if rec == nil {
 			t.Fatalf("agent %q: no record", c.agent)
 		}
-		app, eff := val(rec.App), val(rec.EffectiveApp)
+		app, eff := backend.Val(rec.App), backend.Val(rec.EffectiveApp)
 		if app != c.app || eff != c.app {
 			t.Errorf("agent %q: app %q effective_app %q, want %q", c.agent, app, eff, c.app)
 		}
@@ -311,11 +312,11 @@ func TestProcessArgv0WithoutArgv(t *testing.T) {
 	})
 	b, conn := newRexBridge(t, f)
 	sid, block := b.IDs.Rex("session", "w1"), b.IDs.Rex("block", "w1:p1")
-	call(t, conn, "session.attach", P{"session_id": sid}, nil)
+	call(t, conn, "session.attach", backend.P{"session_id": sid}, nil)
 	var p struct {
 		Foreground map[string]any `json:"foreground"`
 	}
-	call(t, conn, "block.method", P{"session_id": sid, "block_id": block, "method": "process"}, &p)
+	call(t, conn, "block.method", backend.P{"session_id": sid, "block_id": block, "method": "process"}, &p)
 	if p.Foreground["argv0"] != "pi" || p.Foreground["name"] != "node" {
 		t.Fatalf("foreground = %v, want argv0 pi name node", p.Foreground)
 	}

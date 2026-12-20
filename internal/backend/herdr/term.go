@@ -70,13 +70,13 @@ func processInfo(ctx context.Context, b *Backend, pane string) (*backend.Termina
 	}
 	res := &backend.TerminalProcessResult{Home: &home}
 	for _, p := range r.Info.Procs {
-		proc := &backend.Child{PID: int64(p.PID), UserID: uid, User: name, Name: p.Name, Cwd: optional(p.CWD)}
+		proc := &backend.Child{PID: int64(p.PID), UserID: uid, User: name, Name: p.Name, Cwd: backend.Optional(p.CWD)}
 		// Herdr's argv0 field drops a login shell's dash, which argv[0]
 		// keeps; it is all there is when Herdr sends no argv, as for pi.
 		if len(p.Argv) > 0 {
 			proc.Argv0 = &p.Argv[0]
 		} else {
-			proc.Argv0 = optional(p.Argv0)
+			proc.Argv0 = backend.Optional(p.Argv0)
 		}
 		if p.PID == r.Info.FgPGID || res.Foreground == nil {
 			res.Foreground = proc
@@ -88,23 +88,16 @@ func processInfo(ctx context.Context, b *Backend, pane string) (*backend.Termina
 	return res, r.Info.ShellPID, nil
 }
 
-func optional(s string) *string {
-	if s == "" {
-		return nil
-	}
-	return &s
-}
-
 // hBlockEvent forwards keys, pastes, mouse and wheel events. Focus has no
 // Herdr counterpart for a single pane and is accepted without effect.
-func hBlockEvent(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) {
-	sid := p.str("session_id")
+func hBlockEvent(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
+	sid := p.Str("session_id")
 	if sid != "" {
 		if _, err := b.herdrID(sid, "session"); err != nil {
 			return nil, err
 		}
 	}
-	blockID := p.str("block_id")
+	blockID := p.Str("block_id")
 	pane, err := b.herdrID(blockID, "block")
 	if err != nil {
 		return nil, err
@@ -114,29 +107,29 @@ func hBlockEvent(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, e
 			return nil, err
 		}
 	}
-	ev := p.obj("event")
-	switch ev.str("type") {
+	ev := p.Obj("event")
+	switch ev.Str("type") {
 	case "paste":
 		b.unscroll(ctx, pane)
 		return nil, b.call(ctx, "pane.send_text",
 			map[string]any{
 				"pane_id": pane,
-				"text":    ev.obj("payload").str("text"),
+				"text":    ev.Obj("payload").Str("text"),
 			}, nil)
 	case "key":
-		k := ev.obj("payload")
-		if inner := k.obj("key"); inner != nil { // payload may wrap the key object
+		k := ev.Obj("payload")
+		if inner := k.Obj("key"); inner != nil { // payload may wrap the key object
 			k = inner
 		}
 		return nil, b.sendKey(ctx, pane, k)
 	case "mouse":
-		return nil, b.mouseEvent(ctx, c, pane, ev.obj("payload"))
+		return nil, b.mouseEvent(ctx, c, pane, ev.Obj("payload"))
 	case "wheel":
-		return nil, b.wheelEvent(ctx, pane, ev.obj("payload"))
+		return nil, b.wheelEvent(ctx, pane, ev.Obj("payload"))
 	case "focus":
 		return nil, nil
 	}
-	return nil, rex.NewError(rex.CodeBadRequest, "unsupported block event type "+ev.str("type"), 400)
+	return nil, rex.NewError(rex.CodeBadRequest, "unsupported block event type "+ev.Str("type"), 400)
 }
 
 const pasteStart, pasteEnd = "\x1b[200~", "\x1b[201~"

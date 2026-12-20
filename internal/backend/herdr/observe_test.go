@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"slices"
 	"testing"
+
+	"github.com/elonnzhang/herdrex/internal/backend"
 )
 
 // When another Herdr client controls the pane, the hub only observes: its
@@ -15,8 +17,8 @@ func TestObserverKeepsLayoutSize(t *testing.T) {
 	f.edit(func(s *fakeState) { s.external["w1:p1"] = true })
 	block := b.IDs.Rex("block", "w1:p1")
 	resize := func(cols, rows float64) {
-		call(t, conn, "block.method", P{"session_id": sid, "block_id": block, "method": "resize",
-			"args": P{"columns": cols, "rows": rows}}, nil)
+		call(t, conn, "block.method", backend.P{"session_id": sid, "block_id": block, "method": "resize",
+			"args": backend.P{"columns": cols, "rows": rows}}, nil)
 	}
 	resize(120, 40) // before the hub starts
 	s := openTerm(t, conn, sid, block)
@@ -44,7 +46,7 @@ func TestObserverKeepsLayoutSize(t *testing.T) {
 	var got struct {
 		Columns, Rows int
 	}
-	call(t, conn, "block.method", P{"session_id": sid, "block_id": block, "method": "size"}, &got)
+	call(t, conn, "block.method", backend.P{"session_id": sid, "block_id": block, "method": "size"}, &got)
 	if got.Columns != 80 || got.Rows != 24 {
 		t.Errorf("size %dx%d, want 80x24", got.Columns, got.Rows)
 	}

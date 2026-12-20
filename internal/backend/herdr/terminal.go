@@ -19,7 +19,7 @@ func (b *Backend) TerminalFormat(ctx context.Context, _ *rexsvr.Client, t backen
 	if err != nil {
 		return nil, err
 	}
-	reqFmt := val(p.Format)
+	reqFmt := backend.Val(p.Format)
 	herdrFmt := "text"
 	switch reqFmt {
 	case "", "text":
@@ -32,7 +32,7 @@ func (b *Backend) TerminalFormat(ctx context.Context, _ *rexsvr.Client, t backen
 		return nil, rex.NewError(rex.CodeBadRequest, "max_bytes must not be negative", 400)
 	}
 	src := "recent"
-	if val(p.Unwrap) {
+	if backend.Val(p.Unwrap) {
 		src = "recent_unwrapped"
 	}
 	r, err := b.H.PaneRead(ctx, jsonapi.PaneReadParams{PaneID: pane, Source: src, Format: herdrFmt, Lines: 1000})
@@ -43,7 +43,7 @@ func (b *Backend) TerminalFormat(ctx context.Context, _ *rexsvr.Client, t backen
 		return nil, err
 	}
 	content := strings.ToValidUTF8(r.Text, "\uFFFD")
-	if val(p.Trim) {
+	if backend.Val(p.Trim) {
 		content = backend.TrimTrailingSpaces(content)
 	}
 	if reqFmt == "html" {
@@ -174,12 +174,4 @@ func (b *Backend) TerminalInputMode(ctx context.Context, _ *rexsvr.Client, t bac
 
 func (b *Backend) BlockEvent(ctx context.Context, c *rexsvr.Client, p *backend.BlockEventParams) error {
 	return run(ctx, b, c, hBlockEvent, p)
-}
-
-func val[T any](p *T) T {
-	var zero T
-	if p == nil {
-		return zero
-	}
-	return *p
 }

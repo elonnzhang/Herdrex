@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/pkg/herdr/term"
 	"github.com/elonnzhang/herdrex/pkg/rex/client"
 	"github.com/elonnzhang/herdrex/pkg/rex/termstream"
@@ -23,7 +24,7 @@ func hubSetup(t *testing.T) (*fakeHerdr, *Backend, *client.Conn, string) {
 	})
 	b, conn := newRexBridge(t, f)
 	sid := b.IDs.Rex("session", "w1")
-	call(t, conn, "session.attach", P{"session_id": sid}, nil)
+	call(t, conn, "session.attach", backend.P{"session_id": sid}, nil)
 	return f, b, conn, sid
 }
 
@@ -31,7 +32,7 @@ func hubSetup(t *testing.T) (*fakeHerdr, *Backend, *client.Conn, string) {
 func attached(t *testing.T, b *Backend, sid string) *client.Conn {
 	t.Helper()
 	conn, _ := rexTestClient(t, b)
-	call(t, conn, "session.attach", P{"session_id": sid}, nil)
+	call(t, conn, "session.attach", backend.P{"session_id": sid}, nil)
 	return conn
 }
 

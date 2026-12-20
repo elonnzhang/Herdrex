@@ -50,9 +50,9 @@ func TestProgramStatusFields(t *testing.T) {
 		t.Fatalf("program_status = %+v, want one record", st)
 	}
 	r := st.Records[0]
-	if r.State != "blocked" || val(r.Kind) != "permission" || val(r.App) != "claude-code" || val(r.EffectiveApp) != "claude-code" || val(r.Msg) != "trust this folder" {
+	if r.State != "blocked" || backend.Val(r.Kind) != "permission" || backend.Val(r.App) != "claude-code" || backend.Val(r.EffectiveApp) != "claude-code" || backend.Val(r.Msg) != "trust this folder" {
 		t.Errorf("program_status record = state %q kind %q app %q effective_app %q msg %q",
-			r.State, val(r.Kind), val(r.App), val(r.EffectiveApp), val(r.Msg))
+			r.State, backend.Val(r.Kind), backend.Val(r.App), backend.Val(r.EffectiveApp), backend.Val(r.Msg))
 	}
 
 	// Rex sends an event for every report, even one that changes nothing.

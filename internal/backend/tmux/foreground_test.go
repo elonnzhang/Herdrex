@@ -47,7 +47,7 @@ func TestForegroundFromTerminal(t *testing.T) {
 	fake.SetForeground(main.PaneID, tmuxctl.Foreground{PID: 51543, Name: "2.1.353", Argv0: "claude"})
 	fake.SetPaneProcess(main.PaneID, 51540, "2.1.353")
 	p := process()
-	if p.Foreground == nil || p.Foreground.PID != 51543 || p.Foreground.Name != "2.1.353" || val(p.Foreground.Argv0) != "claude" {
+	if p.Foreground == nil || p.Foreground.PID != 51543 || p.Foreground.Name != "2.1.353" || backend.Val(p.Foreground.Argv0) != "claude" {
 		t.Fatalf("process foreground = %+v, want pid 51543 name 2.1.353 argv0 claude", p.Foreground)
 	}
 	waitForeground(t, f, "claude")
@@ -172,11 +172,11 @@ func TestForegroundWithoutPS(t *testing.T) {
 	var p backend.TerminalProcessResult
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		f.must(t, "block.method", map[string]any{"session_id": sid, "block_id": bid, "method": "process"}, &p)
-		if p.Foreground != nil && val(p.Foreground.Argv0) == "sleep" {
+		if p.Foreground != nil && backend.Val(p.Foreground.Argv0) == "sleep" {
 			break
 		}
 	}
-	if p.Foreground == nil || p.Foreground.Name != "sleep" || val(p.Foreground.Argv0) != "sleep" {
+	if p.Foreground == nil || p.Foreground.Name != "sleep" || backend.Val(p.Foreground.Argv0) != "sleep" {
 		t.Fatalf("process foreground = %+v, want name sleep argv0 sleep", p.Foreground)
 	}
 }

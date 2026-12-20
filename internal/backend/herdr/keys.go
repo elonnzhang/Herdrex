@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/elonnzhang/herdrex/internal/backend"
 	rexsvr "github.com/elonnzhang/herdrex/pkg/rex/server"
 )
 
@@ -27,25 +28,25 @@ var fnKey = regexp.MustCompile(`^f\d{1,2}$`)
 // key that ends it carries the composed text. Ctrl and alt make a chord only
 // when the layout did not use them for the text, so an Option key that types
 // a character on a Mac layout types that character.
-func (b *Backend) sendKey(ctx context.Context, pane string, k P) error {
-	if composing, _ := k["composing"].(bool); composing || k.str("action") == "release" {
+func (b *Backend) sendKey(ctx context.Context, pane string, k backend.P) error {
+	if composing, _ := k["composing"].(bool); composing || k.Str("action") == "release" {
 		return nil
 	}
 	mods := map[string]bool{}
-	for m := range strings.SplitSeq(k.str("mods"), "+") {
+	for m := range strings.SplitSeq(k.Str("mods"), "+") {
 		mods[m] = true
 	}
 	if mods["super"] {
 		return nil
 	}
-	for m := range strings.SplitSeq(k.str("consumed_mods"), "+") {
+	for m := range strings.SplitSeq(k.Str("consumed_mods"), "+") {
 		if m == "ctrl" || m == "alt" {
 			delete(mods, m)
 		}
 	}
 	b.unscroll(ctx, pane)
-	name := k.str("key")
-	text := k.str("text")
+	name := k.Str("key")
+	text := k.Str("text")
 	chord := mods["ctrl"] || mods["alt"]
 	if text != "" && !chord {
 		return b.call(ctx, "pane.send_text", map[string]any{"pane_id": pane, "text": text}, nil)
@@ -58,7 +59,7 @@ func (b *Backend) sendKey(ctx context.Context, pane string, k P) error {
 		base = name
 	}
 	if base == "" {
-		if cp := int(k.num("unshifted_codepoint")); cp > 0 {
+		if cp := int(k.Num("unshifted_codepoint")); cp > 0 {
 			base = string(rune(cp))
 		} else if after, ok := strings.CutPrefix(name, "key_"); ok {
 			base = after
@@ -169,10 +170,10 @@ func (b *Backend) sendKeyChord(ctx context.Context, pane, chord string) error {
 	return b.call(ctx, "pane.send_keys", map[string]any{"pane_id": pane, "keys": []string{key}}, nil)
 }
 
-func hClientKey(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, error) {
-	sid := p.str("session_id")
+func hClientKey(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
+	sid := p.Str("session_id")
 	pane := ""
-	if id := p.str("block_id"); id != "" {
+	if id := p.Str("block_id"); id != "" {
 		if sid != "" {
 			if _, err := b.herdrID(sid, "session"); err != nil {
 				return nil, err
@@ -206,12 +207,12 @@ func hClientKey(ctx context.Context, b *Backend, c *rexsvr.Client, p P) (any, er
 					return map[string]any{"handled": false}, err
 				}
 			case map[string]any:
-				if err := b.sendKey(ctx, pane, P(pk)); err != nil {
+				if err := b.sendKey(ctx, pane, backend.P(pk)); err != nil {
 					return map[string]any{"handled": false}, err
 				}
 			}
 		}
 	}
-	err := b.sendKey(ctx, pane, p.obj("key"))
+	err := b.sendKey(ctx, pane, p.Obj("key"))
 	return map[string]any{"handled": false}, err
 }

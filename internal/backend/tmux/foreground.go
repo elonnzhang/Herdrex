@@ -110,7 +110,7 @@ func (b *Backend) foregroundOf(addr string, pane tmuxctl.Pane) tmuxctl.Foregroun
 // foreground is a foreground process in dir as process_changed and process
 // report it, without the user name.
 func (b *Backend) foreground(fg tmuxctl.Foreground, dir string) *backend.Child {
-	return &backend.Child{PID: int64(fg.PID), UserID: int64(b.localUID()), Name: fg.Name, Argv0: optional(fg.Argv0), Cwd: optional(dir)}
+	return &backend.Child{PID: int64(fg.PID), UserID: int64(b.localUID()), Name: fg.Name, Argv0: backend.Optional(fg.Argv0), Cwd: backend.Optional(dir)}
 }
 
 // WatchForegrounds sends process_changed for the panes of attached sessions

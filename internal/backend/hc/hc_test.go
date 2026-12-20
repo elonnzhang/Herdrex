@@ -462,7 +462,7 @@ func TestBackendFloatingLayersSwapDocPersistenceAndHostIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(v.Windows) != 1 || len(v.Windows[0].Layers) != 2 || val(v.Windows[0].Layers[1].State) != "minimized" {
+	if len(v.Windows) != 1 || len(v.Windows[0].Layers) != 2 || backend.Val(v.Windows[0].Layers[1].State) != "minimized" {
 		t.Fatalf("expected persisted minimized floating layer after restart, got %+v", v.Windows)
 	}
 }

@@ -22,7 +22,7 @@ func (b *Backend) TerminalFormat(ctx context.Context, _ *server.Client, t backen
 	if err != nil {
 		return nil, err
 	}
-	format := val(p.Format)
+	format := backend.Val(p.Format)
 	switch format {
 	case "", "text", "vt", "html":
 	default:
@@ -56,7 +56,7 @@ func (b *Backend) TerminalPwd(ctx context.Context, _ *server.Client, t backend.B
 		return nil, err
 	}
 	if d := pwdOf(blk); d != "" {
-		return &backend.TerminalPwdResult{Pwd: ptr(b.pwdURL(d))}, nil
+		return &backend.TerminalPwdResult{Pwd: backend.Ptr(b.pwdURL(d))}, nil
 	}
 	return &backend.TerminalPwdResult{}, nil
 }
@@ -91,9 +91,9 @@ func (b *Backend) TerminalProcess(ctx context.Context, _ *server.Client, t backe
 		}
 	}
 	name := cmp.Or(pane.CurrentCommand, "shell")
-	res := &backend.TerminalProcessResult{Home: optional(b.homeDir())}
+	res := &backend.TerminalProcessResult{Home: backend.Optional(b.homeDir())}
 	if pane.PID > 0 {
-		child := &backend.Child{PID: int64(pane.PID), UserID: uid, User: uname, Name: name, Cwd: optional(pane.CurrentPath)}
+		child := &backend.Child{PID: int64(pane.PID), UserID: uid, User: uname, Name: name, Cwd: backend.Optional(pane.CurrentPath)}
 		if f := strings.Fields(pane.StartCommand); len(f) > 0 {
 			child.Argv0 = &f[0]
 		}
@@ -159,7 +159,7 @@ func (b *Backend) TerminalSetTheme(ctx context.Context, _ *server.Client, t back
 		return err
 	}
 	var theme map[string]any
-	if err := convert(p, &theme); err != nil {
+	if err := backend.Convert(p, &theme); err != nil {
 		return err
 	}
 	b.mu.Lock()
