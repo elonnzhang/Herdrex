@@ -1128,23 +1128,6 @@
         "payload": {
           "event": {
             "payload": {
-              "block_id": "block/%0",
-              "creator_name": "com.superlogical.terminal",
-              "name": "child_exited",
-              "payload": {
-                "exit_code": 0
-              }
-            },
-            "type": "block_event"
-          },
-          "session_id": "session/$0"
-        },
-        "type": "session_event"
-      },
-      {
-        "payload": {
-          "event": {
-            "payload": {
               "block_id": "block/%0"
             },
             "type": "block_closed"

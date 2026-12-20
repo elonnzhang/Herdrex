@@ -1182,24 +1182,6 @@
         "payload": {
           "event": {
             "payload": {
-              "block_id": "block/pin1",
-              "creator_name": "com.superlogical.terminal",
-              "name": "child_exited",
-              "payload": {
-                "error": "signal SIGTERM",
-                "exit_code": -1
-              }
-            },
-            "type": "block_event"
-          },
-          "session_id": "session/\u0000dir:sub"
-        },
-        "type": "session_event"
-      },
-      {
-        "payload": {
-          "event": {
-            "payload": {
               "block_id": "block/pin1"
             },
             "type": "block_closed"

@@ -673,6 +673,7 @@ func (b *Backend) SessionDestroy(ctx context.Context, _ *server.Client, p *backe
 	if err != nil {
 		return err
 	}
+	b.track.Destroying(p.SessionID)
 	for _, win := range s.Windows {
 		for _, blk := range win.Blocks {
 			_ = b.HC.Kill(ctx, blk.Addr)

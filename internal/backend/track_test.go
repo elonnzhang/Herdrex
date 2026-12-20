@@ -213,3 +213,26 @@ func TestTrackerChangesOnlyJoinedBlockState(t *testing.T) {
 	checkEvents(t, "title_changed", named(evs, "title_changed"), `{"title":"scentitle","owner":{"pid":20,"name":"zsh"}}`)
 	checkEvents(t, "pwd_changed", named(evs, "pwd_changed"), `{"pwd":"file://h/usr","owner":{"pid":20,"name":"zsh"}}`)
 }
+
+// A session destroyed on request closes its blocks without child_exited, as
+// native Rex sent only block_closed and session_destroyed for
+// session.destroy. A session whose programs exited on their own still says
+// how they exited.
+func TestTrackerDestroyedSessionNoChildExited(t *testing.T) {
+	r := newTrackRig(t)
+	tr := NewTracker(func(string) string { return "" }, TrackerOptions{})
+	b1 := ModelBlock{ID: "block:1", Foreground: shellAt(10, "/w")}
+	b2 := ModelBlock{ID: "block:2", Foreground: shellAt(20, "/w")}
+	two := NewModel([]ModelSession{
+		{ID: "session:1", ActiveWindow: "window:1", Windows: []ModelWindow{window("window:1", b1)}},
+		{ID: "session:2", ActiveWindow: "window:2", Windows: []ModelWindow{window("window:2", b2)}},
+	})
+	exited := func(string) (*ChildExited, bool) { return &ChildExited{ExitCode: -1, Error: Ptr("signal 1")}, true }
+	r.send(t, tr.Apply(two, exited))
+	tr.Destroying("session:1")
+	evs := r.send(t, tr.Apply(NewModel([]ModelSession{two.Sessions[1]}), exited))
+	checkEvents(t, "child_exited", named(evs, "child_exited"))
+	checkEvents(t, "block_closed", named(evs, "block_closed"), `{"block_id":"block:1"}`)
+	evs = r.send(t, tr.Apply(NewModel(nil), exited))
+	checkEvents(t, "child_exited", named(evs, "child_exited"), `{"exit_code":-1,"error":"signal 1"}`)
+}

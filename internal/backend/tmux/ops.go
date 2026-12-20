@@ -372,6 +372,7 @@ func (b *Backend) SessionDestroy(ctx context.Context, _ *server.Client, p *backe
 	if err != nil {
 		return err
 	}
+	b.track.Destroying(p.SessionID)
 	if err := b.D.KillSession(ctx, sk); err != nil {
 		return tmuxError(err)
 	}

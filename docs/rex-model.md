@@ -61,6 +61,8 @@ methods:
   owner from Common, and the session's revision.
 - `ProcessChanged(sid, block, fg)` reports a foreground process found
   outside a refresh, once per change, with the next generation.
+- `Destroying(sid)` marks a session that session.destroy is killing, so
+  its blocks close without child_exited.
 - `NoteActive`, `Rev`, `Alive`, `NextRev` and `Sessions` serve operations
   that announce an active window themselves or read revisions.
 
@@ -162,6 +164,10 @@ machine field. Nothing shared reads one.
   lock, and its `exited` only looks the answers up. Herdr sends child_exited
   when `pane_exited` comes, so its `exited` returns nil for a pane that
   exited.
+  A session destroyed on request sends no child_exited, as native Rex sends
+  only block_closed and session_destroyed for session.destroy: hc and tmux
+  call `Destroying` before they kill it, and the model that lacks it closes
+  its blocks without asking `exited`.
 - **Herdr's form (`TrackerOptions`).** `FullForm` names the creator, flavor
   and label in block_created and the creator, flavor and reason in
   block_closed, as native Rex does; tmux and hc send only the block id,

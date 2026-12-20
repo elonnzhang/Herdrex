@@ -26,6 +26,7 @@ type Tracker struct {
 	active  map[string]string // session id -> the window last announced active
 	order   []string          // the session order last announced
 	procs   map[string]proc   // block id -> the process last reported
+	killed  map[string]bool   // sessions destroyed on request, until they go
 }
 
 // proc is what process_changed last reported for a block.
@@ -68,6 +69,7 @@ func NewTracker(owner func(block string) string, opts TrackerOptions) *Tracker {
 		nextRev: max(time.Now().UnixMilli(), 1),
 		active:  map[string]string{},
 		procs:   map[string]proc{},
+		killed:  map[string]bool{},
 	}
 }
 
@@ -174,7 +176,7 @@ func (t *Tracker) Apply(m *Model, exited func(block string) (*ChildExited, bool)
 		for _, w := range s.Windows {
 			for i := range w.Blocks {
 				b := &w.Blocks[i]
-				if _, _, cur := m.Block(b.ID); cur == nil {
+				if _, _, cur := m.Block(b.ID); cur == nil && !t.killed[sid] {
 					if ce, ok := exited(b.ID); ok && ce != nil {
 						es.block(sid, b.ID, *ce)
 					}
@@ -202,6 +204,7 @@ func (t *Tracker) Apply(m *Model, exited func(block string) (*ChildExited, bool)
 	for _, s := range destroyed {
 		delete(t.revs, s.ID)
 		delete(t.active, s.ID)
+		delete(t.killed, s.ID)
 	}
 	return es
 }
@@ -426,6 +429,15 @@ func (t *Tracker) ProcessChanged(sid, block string, fg *Child) Events {
 	var es Events
 	t.processLocked(&es, sid, block, fg)
 	return es
+}
+
+// Destroying records that session sid is being destroyed on request, so
+// that the model that lacks it closes its blocks without child_exited, as
+// native Rex does for session.destroy.
+func (t *Tracker) Destroying(sid string) {
+	t.mu.Lock()
+	t.killed[sid] = true
+	t.mu.Unlock()
 }
 
 // Bump gives session sid of m, the backend's state now, a new revision after
