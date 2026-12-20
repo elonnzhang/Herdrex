@@ -52,8 +52,8 @@ type TrackerOptions struct {
 	FullForm bool
 	// ChangesOnly reports a block's terminal state only as it changes: the
 	// first model's blocks have no process reported yet, and a block that
-	// joins a session gets its block_created and, while at generation 1, its
-	// process_changed, but not its title, directory or program status. A
+	// joins a session gets its block_created and its process_changed, but
+	// not its title, directory or program status. A
 	// refresh compares each block's process with the one last reported, which
 	// ProcessChanged may have reported since the last model.
 	ChangesOnly bool
@@ -218,26 +218,20 @@ func sessionIDs(m *Model) []string {
 
 // createdLocked adds the events that introduce a block to a session: its
 // block_created, its process and, when known, its title, directory and
-// program status. A block that comes from another session keeps its
-// generation; the session it comes to hears of its process all the same.
+// program status. A block that comes from another session reports its
+// process there with the next generation, as native Rex does.
 func (t *Tracker) createdLocked(es *Events, sid string, b *ModelBlock) {
 	created := BlockCreated{BlockID: b.ID}
 	if t.opts.FullForm {
 		created.CreatorName, created.Flavor, created.Label = rex.TerminalCreator, rex.ShellFlavor, b.Label
 	}
 	es.session(sid, created)
-	gen := t.procs[b.ID].gen
-	if gen == 0 {
-		gen = 1
-		t.procs[b.ID] = procOf(gen, b.Foreground)
-	}
+	gen := t.procs[b.ID].gen + 1
+	t.procs[b.ID] = procOf(gen, b.Foreground)
+	es.block(sid, b.ID, ProcessChanged{Generation: gen, Foreground: b.Foreground})
 	if t.opts.ChangesOnly {
-		if gen == 1 {
-			es.block(sid, b.ID, ProcessChanged{Generation: gen, Foreground: b.Foreground})
-		}
 		return
 	}
-	es.block(sid, b.ID, ProcessChanged{Generation: gen, Foreground: b.Foreground})
 	if b.Title != "" {
 		es.block(sid, b.ID, TitleChanged{Title: b.Title})
 	}

@@ -165,16 +165,13 @@ machine field. Nothing shared reads one.
   order is untested against it. `ChangesOnly` reports a block's state only
   as it changes: a block of the first model has no process reported, so
   Herdr's first read is generation 1; a block that joins a session gets
-  only its block_created and, while at generation 1, its process_changed;
-  and a refresh compares a process with the one last reported, which
+  only its block_created and its process_changed; and a refresh compares a process with the one last reported, which
   `ProcessChanged` may have sent since.
 - **A moved block's process.** A session that a block joins hears of its
-  process even when the block has a generation already. Native Rex does
-  this: after session.transfer_window of a block at generation 3, the
-  session it joined got process_changed at generation 4 for the same
-  process. The tracker sends it with the generation the block has. Before
-  it moved to the tracker, hc sent it only while the block's generation
-  was 1, as Herdr still does under `ChangesOnly`.
+  process with the next generation, as native Rex does: after
+  session.transfer_window of a block at generation 3, the session it joined
+  got process_changed at generation 4 for the same process. This holds with
+  `ChangesOnly` too.
 - **Revisions.** tmux, hc and Herdr number revisions from the clock and
   raise them on every change. Herdr's bridge started each session at one
   shared number before it moved to the tracker.

@@ -208,7 +208,8 @@ func TestProcessChangedHasAUserID(t *testing.T) {
 			t.Fatalf("process_changed = %s; want %s", ev.payload, want)
 		}
 	}
-	for deadline := time.Now().Add(5 * time.Second); f.ev.count("block_event/process_changed", `"generation":2`) < 2; time.Sleep(10 * time.Millisecond) {
+	// Native Rex reports the moved block's process with the next generation.
+	for deadline := time.Now().Add(5 * time.Second); f.ev.count("block_event/process_changed", `"generation":3`) < 1; time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("the session the block moved to did not hear of its process")
 		}

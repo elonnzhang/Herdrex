@@ -1,0 +1,155 @@
+package backend
+
+import (
+	"context"
+	"encoding/json"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/elonnzhang/herdrex/pkg/rex"
+	rexcli "github.com/elonnzhang/herdrex/pkg/rex/client"
+	"github.com/elonnzhang/herdrex/pkg/rex/server"
+)
+
+// trackRig sends a Tracker's events through a Rex server to a client
+// attached to every session, and reads them back.
+type trackRig struct {
+	srv   *server.Server
+	conn  *rexcli.Conn
+	marks int
+}
+
+func newTrackRig(t *testing.T) *trackRig {
+	t.Helper()
+	srv := server.New()
+	srv.Handle("session.attach_all", func(_ context.Context, c *server.Client, _ json.RawMessage) (any, error) {
+		return map[string]any{}, srv.AttachAll(c, "all")
+	})
+	ts := httptest.NewServer(srv)
+	t.Cleanup(ts.Close)
+	c, err := rexcli.Dial(t.Context(), ts.URL, &rexcli.Options{Kind: "cli", Name: "tracktest"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	if err := c.Call(t.Context(), "session.attach_all", map[string]any{"event_scope": "all"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	r := &trackRig{srv: srv, conn: c}
+	r.send(t, nil)
+	return r
+}
+
+// sentEvent is one session event as a client reads it: a block event by its
+// name and payload, any other by its type and payload.
+type sentEvent struct {
+	Session, Type, Block string
+	Payload              json.RawMessage
+}
+
+// send sends es and returns the session events a client reads for them.
+func (r *trackRig) send(t *testing.T, es Events) []sentEvent {
+	t.Helper()
+	es.Send(r.srv)
+	r.marks++
+	r.srv.SessionEvent("session:mark", "mark", map[string]int{"n": r.marks})
+	var out []sentEvent
+	timeout := time.After(5 * time.Second)
+	for {
+		select {
+		case ev := <-r.conn.Events():
+			if ev.Type != "session_event" {
+				continue
+			}
+			var se rex.SessionEvent
+			if err := json.Unmarshal(ev.Payload, &se); err != nil {
+				t.Fatal(err)
+			}
+			switch se.Event.Type {
+			case "mark":
+				var m struct{ N int }
+				_ = json.Unmarshal(se.Event.Payload, &m)
+				if m.N == r.marks {
+					return out
+				}
+				continue
+			case "block_event":
+				var be rex.BlockEvent
+				if err := json.Unmarshal(se.Event.Payload, &be); err != nil {
+					t.Fatal(err)
+				}
+				out = append(out, sentEvent{se.SessionID, be.Name, be.BlockID, be.Payload})
+				continue
+			}
+			out = append(out, sentEvent{Session: se.SessionID, Type: se.Event.Type, Payload: se.Event.Payload})
+		case <-timeout:
+			t.Fatalf("mark %d never arrived", r.marks)
+		}
+	}
+}
+
+// named is the payloads of the events in evs of type or block event name,
+// as JSON.
+func named(evs []sentEvent, name string) []string {
+	var out []string
+	for _, e := range evs {
+		if e.Type == name {
+			out = append(out, string(e.Payload))
+		}
+	}
+	return out
+}
+
+func noExit(string) (*ChildExited, bool) { return nil, false }
+
+func shellAt(pid int64, cwd string) *Child {
+	return &Child{PID: pid, UserID: 501, Name: "zsh", Argv0: Ptr("-zsh"), Cwd: Ptr(cwd)}
+}
+
+func window(id string, blocks ...ModelBlock) ModelWindow {
+	bs := make([]BlockInfo, len(blocks))
+	for i, b := range blocks {
+		bs[i] = BlockInfo{BlockID: Ptr(b.ID)}
+	}
+	return ModelWindow{
+		View:   WindowInfo{WindowID: Ptr(id), Label: Ptr(id), Layers: []LayerInfo{{Blocks: bs}}},
+		Focus:  blocks[0].ID,
+		Blocks: blocks,
+	}
+}
+
+func checkEvents(t *testing.T, what string, got []string, want ...string) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("%s: got %d events %q, want %q", what, len(got), got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("%s %d:\n got %s\nwant %s", what, i, got[i], want[i])
+		}
+	}
+}
+
+// A block that moves to another session reports its process there with the
+// next generation, as native Rex does: after session.transfer_window of a
+// block at generation 3, the session it joined got generation 4.
+func TestTrackerMovedBlockNextGeneration(t *testing.T) {
+	r := newTrackRig(t)
+	tr := NewTracker(func(string) string { return "" }, TrackerOptions{})
+	b1 := ModelBlock{ID: "block:1", Foreground: shellAt(10, "/w")}
+	b3 := ModelBlock{ID: "block:3", Foreground: shellAt(30, "/w")}
+	b4 := ModelBlock{ID: "block:4", Foreground: shellAt(40, "/w")}
+	before := NewModel([]ModelSession{
+		{ID: "session:1", ActiveWindow: "window:1", Windows: []ModelWindow{window("window:1", b1), window("window:2", b3)}},
+		{ID: "session:2", ActiveWindow: "window:3", Windows: []ModelWindow{window("window:3", b4)}},
+	})
+	after := NewModel([]ModelSession{
+		{ID: "session:1", ActiveWindow: "window:1", Windows: []ModelWindow{window("window:1", b1)}},
+		{ID: "session:2", ActiveWindow: "window:3", Windows: []ModelWindow{window("window:3", b4), window("window:2", b3)}},
+	})
+	r.send(t, tr.Apply(before, noExit))
+	evs := r.send(t, tr.Apply(after, noExit))
+	checkEvents(t, "process_changed", named(evs, "process_changed"),
+		`{"generation":2,"foreground":{"pid":30,"user_id":501,"name":"zsh","argv0":"-zsh","cwd":"/w"}}`)
+}
