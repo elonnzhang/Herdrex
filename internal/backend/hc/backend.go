@@ -58,15 +58,16 @@ type Backend struct {
 	closed       bool
 	world        *World
 	track        *backend.Tracker
-	wins         map[string]*windowState  // windowKey -> sticky BSP + floats + focus
-	active       map[string]string        // sessionKey -> active windowKey
-	creatingSess map[string]int           // in-flight session.create reservations
-	addrBorn     map[string]time.Duration // "winKey\x00addr" -> spawn timestamp (refresh race guard)
-	winBorn      map[string]time.Duration // windowKey -> spawn timestamp
-	sessBorn     map[string]time.Duration // sessionKey -> spawn timestamp
-	customLabels map[string]string        // sessionKey -> persisted custom label
-	wantSessOrd  []string                 // user-requested session ordering (session.move)
-	winOrd       map[string][]string      // sessionKey -> custom window ordering
+	wins         map[string]*windowState    // windowKey -> sticky BSP + floats + focus
+	active       map[string]string          // sessionKey -> active windowKey
+	creatingSess map[string]int             // in-flight session.create reservations
+	emptySess    map[string]ResolvedSession // sessionKey -> a session whose last window moved away, kept with none
+	addrBorn     map[string]time.Duration   // "winKey\x00addr" -> spawn timestamp (refresh race guard)
+	winBorn      map[string]time.Duration   // windowKey -> spawn timestamp
+	sessBorn     map[string]time.Duration   // sessionKey -> spawn timestamp
+	customLabels map[string]string          // sessionKey -> persisted custom label
+	wantSessOrd  []string                   // user-requested session ordering (session.move)
+	winOrd       map[string][]string        // sessionKey -> custom window ordering
 	themes       map[string]map[string]any
 	statuses     map[string]statusState
 	sizes        map[string]backend.Size // block id -> size Common last applied
@@ -113,6 +114,7 @@ func New(hcClient *hcctl.Client, coreID, scopeMachine string) *Backend {
 		wins:         map[string]*windowState{},
 		active:       map[string]string{},
 		creatingSess: map[string]int{},
+		emptySess:    map[string]ResolvedSession{},
 		addrBorn:     map[string]time.Duration{},
 		winBorn:      map[string]time.Duration{},
 		sessBorn:     map[string]time.Duration{},
@@ -427,6 +429,7 @@ func (b *Backend) refreshAfter(ctx context.Context, t time.Duration) error {
 	exits := b.exits(ctx, prev, world)
 
 	b.mu.Lock()
+	b.keepEmptyLocked(world)
 	for sk, lbl := range b.customLabels {
 		if s := world.BySess[sk]; s != nil && lbl != "" {
 			s.Label = lbl
@@ -450,6 +453,26 @@ func (b *Backend) refreshAfter(ctx context.Context, t time.Duration) error {
 	}
 	b.forgetClosed(prev, world)
 	return nil
+}
+
+// keepEmptyLocked adds to w each session whose last window moved to another
+// session, with no windows, as native Rex keeps it until session.destroy. A
+// session that has terminals again needs keeping no more.
+func (b *Backend) keepEmptyLocked(w *World) {
+	added := false
+	for sk, s := range b.emptySess {
+		if w.BySess[sk] != nil {
+			delete(b.emptySess, sk)
+			continue
+		}
+		s.Windows = nil
+		w.BySess[sk] = &s
+		w.Sessions = append(w.Sessions, &s)
+		added = true
+	}
+	if added {
+		slices.SortStableFunc(w.Sessions, compareSessions)
+	}
 }
 
 // applyOrderingLocked respects user-reordered sessions (session.move) and

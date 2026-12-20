@@ -674,6 +674,9 @@ func (b *Backend) SessionDestroy(ctx context.Context, _ *server.Client, p *backe
 		return err
 	}
 	b.track.Destroying(p.SessionID)
+	b.mu.Lock()
+	delete(b.emptySess, sk)
+	b.mu.Unlock()
 	for _, win := range s.Windows {
 		for _, blk := range win.Blocks {
 			_ = b.HC.Kill(ctx, blk.Addr)
@@ -1071,6 +1074,9 @@ func (b *Backend) SessionTransferWindow(ctx context.Context, _ *server.Client, p
 	}
 	if backend.Val(p.Focus) {
 		b.active[toSK] = wk
+	}
+	if from := w.BySess[fromSK]; len(from.Windows) == 1 {
+		b.emptySess[fromSK] = *from
 	}
 	b.mu.Unlock()
 

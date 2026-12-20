@@ -195,7 +195,11 @@ machine field. Nothing shared reads one.
 - **tmux:** `Resolve` into its native index (`World`), floats and orphan
   docking, window sizes and native client arbitration, the ps foreground
   cache, OSC 7501 status and notifications, and the ops.
-- **hc:** `Resolve` into its native `World`, the layout tree and its
+- **hc:** `Resolve` into its native `World`, the sessions whose last
+  window session.transfer_window moved away (native Rex keeps such a
+  session, with no windows, until session.destroy; hc has no terminals to
+  derive it from, so herdrex keeps it in memory until it has terminals
+  again or is destroyed), the layout tree and its
   document, born times that keep new panes in place across a stale list,
   custom session labels, exit-code queries, the status diff and
   notifications, and the machine scope.

@@ -256,21 +256,7 @@ func Resolve(terminals []hcctl.Terminal, machines []hcctl.Machine, scope string,
 		sess.Windows = append(sess.Windows, w)
 	}
 
-	// Sort sessions: local machine first, then remote machines by name, then label/key.
-	slices.SortFunc(sessOrder, func(a, b string) int {
-		sa, sb := sessByKey[a], sessByKey[b]
-		if (sa.Machine == "") != (sb.Machine == "") {
-			if sa.Machine == "" {
-				return -1
-			}
-			return 1
-		}
-		return cmp.Or(
-			strings.Compare(sa.Machine, sb.Machine),
-			strings.Compare(strings.ToLower(sa.BaseName), strings.ToLower(sb.BaseName)),
-			strings.Compare(sa.Key, sb.Key),
-		)
-	})
+	slices.SortFunc(sessOrder, func(a, b string) int { return compareSessions(sessByKey[a], sessByKey[b]) })
 
 	world := &World{
 		Scope:    scope,
@@ -295,6 +281,22 @@ func Resolve(terminals []hcctl.Terminal, machines []hcctl.Machine, scope string,
 		}
 	}
 	return world
+}
+
+// compareSessions orders sessions: the local machine's first, then remote
+// machines' by name, then by name and key.
+func compareSessions(sa, sb *ResolvedSession) int {
+	if (sa.Machine == "") != (sb.Machine == "") {
+		if sa.Machine == "" {
+			return -1
+		}
+		return 1
+	}
+	return cmp.Or(
+		strings.Compare(sa.Machine, sb.Machine),
+		strings.Compare(strings.ToLower(sa.BaseName), strings.ToLower(sb.BaseName)),
+		strings.Compare(sa.Key, sb.Key),
+	)
 }
 
 func sessionKeyFromLabel(machine, label string) (sessKey, baseName string) {

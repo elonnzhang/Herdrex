@@ -124,9 +124,10 @@ type WindowClosed struct {
 	WindowID string `json:"window_id"`
 }
 
-// ActiveWindowChanged is sent when the session shows another window.
+// ActiveWindowChanged is sent when the session shows another window, or
+// with no window ID when its last window left.
 type ActiveWindowChanged struct {
-	WindowID string `json:"window_id"`
+	WindowID string `json:"window_id,omitempty"`
 }
 
 // SessionLabelChanged is sent when the session's label changes.

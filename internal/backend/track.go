@@ -397,6 +397,10 @@ func (t *Tracker) sessionDiffLocked(es *Events, ps, cs *ModelSession, m *Model, 
 	if a := cs.ActiveWindow; a != "" && inCur(a) && t.active[sid] != a {
 		t.active[sid] = a
 		active.session(sid, ActiveWindowChanged{WindowID: a})
+	} else if len(cs.Windows) == 0 && t.active[sid] != "" {
+		// The session's last window left: native Rex announces no window.
+		t.active[sid] = ""
+		active.session(sid, ActiveWindowChanged{})
 	}
 	order := []Events{created, windows, label, closed, windowsClosed, active}
 	if t.opts.FullForm {
