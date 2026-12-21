@@ -50,7 +50,20 @@ func TestDescribeChild(t *testing.T) {
 	if d.UID != os.Getuid() {
 		t.Errorf("uid = %d; want %d", d.UID, os.Getuid())
 	}
+	if d.Start == 0 {
+		t.Error("start = 0; want non-zero start time")
+	}
+	id, err := Identify(cmd.Process.Pid)
+	if err != nil {
+		t.Fatalf("Identify: %v", err)
+	}
+	if id != d.ID() {
+		t.Errorf("Identify = %+v; want %+v", id, d.ID())
+	}
 	if _, err := Describe(1 << 30); err == nil {
 		t.Error("Describe of no process: no error")
+	}
+	if _, err := Identify(1 << 30); err == nil {
+		t.Error("Identify of no process: no error")
 	}
 }

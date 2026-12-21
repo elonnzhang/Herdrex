@@ -147,10 +147,11 @@ machine field. Nothing shared reads one.
   Herdr's agent state), so they share only `StatusAttention`. Herdr leaves
   `Status` nil, since it never sent a block's status when the block came.
 - **When a process counts as changed.** The diff compares the foreground's
-  pid, name and directory. Native Rex reports a shell that only changed
-  directory again: after cd /usr it sent pwd_changed, then process_changed
-  with the next generation, the same pid and cwd /usr. Argv0 counts only against what was last reported, so a ps
-  read that adds an argv0 to the same process makes no event in a refresh.
+  pid, name, directory and executable paths. Native Rex reports a shell that
+  only changed directory again: after cd /usr it sent pwd_changed, then
+  process_changed with the next generation, the same pid and cwd /usr. Argv0
+  counts only against what was last reported, so a ps read that adds an argv0
+  to the same process makes no event in a refresh.
   Herdr's snapshot has no foreground. A refresh reads pane.process_info for
   each pane whose title or directory changed, before it takes its lock, and
   `Foreground` is the last read; `WatchForegrounds` reads the rest and calls
@@ -161,14 +162,16 @@ machine field. Nothing shared reads one.
   /opt/homebrew/Cellar/btop/1.4.8/bin/btop, /opt/homebrew/bin/btop and
   [zsh, login]. Rex starts login, and tmux, hc and Herdr start the shell,
   so their chains end at the shell, and a shell in the foreground has none.
-  `Procs` reads them for a process on this machine, once per pid, name and
-  root, and only a process that descends from the block's root and has the
-  name the backend gave gets them; so a backend's watcher reads them only
-  when it sees a new process. `ModelBlock.Ancestors` carries them; they
-  never make a process count as changed. A remote tmux, hc machine or Herdr
-  leaves all three out. An ancestor's `cwd`, which native Rex names, is left
-  out: macOS gives no other process's directory without libproc. Linux
-  keeps no invoked path, so it is left out there.
+  `Procs` reads them for a process on this machine, caching by pid and root
+  and verifying the start time, parent and kernel name of the process and its
+  ancestors before reusing a cached entry, and only a process that descends
+  from the block's root and has the name the backend gave gets them; so a
+  reused pid misses the cache while a refresh that finds the same process
+  avoids re-resolving paths or walking ancestors. `ModelBlock.Ancestors`
+  carries them; they never make a process count as changed. A remote tmux, hc
+  machine or Herdr leaves all three out. An ancestor's `cwd`, which native
+  Rex names, is left out: macOS gives no other process's directory without
+  libproc. Linux keeps no invoked path, so it is left out there.
 - **Who set a title or directory.** Native Rex names the process that set
   it as the `owner` of title_changed and pwd_changed: after a printf of a
   title and cd /usr in zsh, both named zsh's pid. No backend knows which

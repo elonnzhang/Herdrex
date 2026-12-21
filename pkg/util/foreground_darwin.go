@@ -51,6 +51,21 @@ func GroupLeader(pgid int) (Process, error) {
 	return Process{PID: pgid, Name: string(name), Argv0: argv0}, nil
 }
 
+func procID(k *unix.KinfoProc) ProcessID {
+	name, _, _ := bytes.Cut(k.Proc.P_comm[:], []byte{0})
+	start := int64(k.Proc.P_starttime.Sec)*1_000_000 + int64(k.Proc.P_starttime.Usec)
+	return ProcessID{Start: start, PPID: int(k.Eproc.Ppid), Name: string(name)}
+}
+
+// Identify reads the ProcessID of pid in-process.
+func Identify(pid int) (ProcessID, error) {
+	k, err := kinfo(pid)
+	if err != nil {
+		return ProcessID{}, err
+	}
+	return procID(k), nil
+}
+
 // Describe is what native Rex says of process pid besides its name, read
 // in-process. The exec path that kern.procargs2 gives is the path the
 // process was started through, and Path is the file it leads to.
@@ -59,8 +74,8 @@ func Describe(pid int) (ProcessInfo, error) {
 	if err != nil {
 		return ProcessInfo{}, err
 	}
-	name, _, _ := bytes.Cut(k.Proc.P_comm[:], []byte{0})
-	d := ProcessInfo{PPID: int(k.Eproc.Ppid), UID: int(k.Eproc.Ucred.Uid), Name: string(name)}
+	id := procID(k)
+	d := ProcessInfo{PPID: id.PPID, UID: int(k.Eproc.Ucred.Uid), Start: id.Start, Name: id.Name}
 	args, err := unix.SysctlRaw("kern.procargs2", pid)
 	if err != nil {
 		// Another user's process: Rex leaves the path out too.

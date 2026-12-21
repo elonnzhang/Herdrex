@@ -20,14 +20,23 @@ func TestProcsFill(t *testing.T) {
 		77:   {PPID: 1, UID: 501, Name: "orphan"},
 	}
 	reads := 0
-	p := &Procs{Describe: func(pid int) (util.ProcessInfo, error) {
-		reads++
-		d, ok := tree[pid]
-		if !ok {
-			return d, util.ErrNoForeground
-		}
-		return d, nil
-	}}
+	p := &Procs{
+		Identify: func(pid int) (util.ProcessID, error) {
+			d, ok := tree[pid]
+			if !ok {
+				return util.ProcessID{}, util.ErrNoForeground
+			}
+			return d.ID(), nil
+		},
+		Describe: func(pid int) (util.ProcessInfo, error) {
+			reads++
+			d, ok := tree[pid]
+			if !ok {
+				return d, util.ErrNoForeground
+			}
+			return d, nil
+		},
+	}
 	fg := &Child{PID: 2614, UserID: 501, Name: "btop"}
 	anc := p.Fill(fg, 2522)
 	raw, _ := json.Marshal(ProcessChanged{Generation: 4, Foreground: fg, Ancestors: anc})
@@ -60,3 +69,90 @@ func TestProcsFill(t *testing.T) {
 }
 
 func mustJSON(v any) []byte { b, _ := json.Marshal(v); return b }
+
+// When a PID is reused by another process with the same name (or an ancestor
+// changes), Procs invalidates the cached entry instead of returning stale
+// paths and ancestors.
+func TestProcsFillPIDReuse(t *testing.T) {
+	for _, withIdentify := range []bool{true, false} {
+		name := "describe_only"
+		if withIdentify {
+			name = "with_identify"
+		}
+		t.Run(name, func(t *testing.T) {
+			tree := map[int]util.ProcessInfo{
+				2522: {PPID: 1, UID: 0, Start: 800, Name: "login", Path: "/usr/bin/login"},
+				2523: {PPID: 2522, UID: 501, Start: 900, Name: "zsh", Path: "/bin/zsh", InvokedPath: "/bin/zsh"},
+				2600: {PPID: 2523, UID: 501, Start: 950, Name: "bash", Path: "/bin/bash", InvokedPath: "/bin/bash"},
+				2614: {PPID: 2523, UID: 501, Start: 1000, Name: "btop", Path: "/opt/homebrew/Cellar/btop/1.4.8/bin/btop", InvokedPath: "/opt/homebrew/bin/btop"},
+			}
+			describes := 0
+			p := &Procs{Describe: func(pid int) (util.ProcessInfo, error) {
+				describes++
+				d, ok := tree[pid]
+				if !ok {
+					return d, util.ErrNoForeground
+				}
+				return d, nil
+			}}
+			if withIdentify {
+				p.Identify = func(pid int) (util.ProcessID, error) {
+					d, ok := tree[pid]
+					if !ok {
+						return util.ProcessID{}, util.ErrNoForeground
+					}
+					return d.ID(), nil
+				}
+			}
+
+			// Initial read caches 2614 -> [2523, 2522].
+			fg := &Child{PID: 2614, Name: "btop"}
+			anc := p.Fill(fg, 2522)
+			if Val(fg.Path) != "/opt/homebrew/Cellar/btop/1.4.8/bin/btop" || Val(fg.InvokedPath) != "/opt/homebrew/bin/btop" || len(anc) != 2 {
+				t.Fatalf("initial = %+v, ancestors %+v", fg, anc)
+			}
+			if withIdentify {
+				n := describes
+				p.Fill(&Child{PID: 2614, Name: "btop"}, 2522)
+				if describes != n {
+					t.Fatalf("cache hit called Describe %d times, want 0", describes-n)
+				}
+			}
+
+			// PID 2614 reused with same name "btop", new start time, new paths and new parent 2600.
+			tree[2614] = util.ProcessInfo{PPID: 2600, UID: 501, Start: 2000, Name: "btop", Path: "/opt/homebrew/Cellar/btop/1.4.9/bin/btop", InvokedPath: "/usr/local/bin/btop"}
+			fg = &Child{PID: 2614, Name: "btop", Cwd: Ptr("/usr")}
+			anc = p.Fill(fg, 2522)
+			if Val(fg.Path) != "/opt/homebrew/Cellar/btop/1.4.9/bin/btop" || Val(fg.InvokedPath) != "/usr/local/bin/btop" {
+				t.Fatalf("reused pid paths = %q / %q, want 1.4.9 / /usr/local/bin/btop", Val(fg.Path), Val(fg.InvokedPath))
+			}
+			if len(anc) != 3 || anc[0].PID != 2600 || anc[1].PID != 2523 || anc[2].PID != 2522 {
+				t.Fatalf("reused pid ancestors = %+v, want [2600 2523 2522]", anc)
+			}
+
+			// Intermediate ancestor 2600 reparented to 1 breaks descent from 2522.
+			a2600 := tree[2600]
+			a2600.PPID = 1
+			tree[2600] = a2600
+			fg = &Child{PID: 2614, Name: "btop"}
+			if anc := p.Fill(fg, 2522); anc != nil || fg.Path != nil || fg.InvokedPath != nil {
+				t.Fatalf("reparented ancestor: fg = %+v, ancestors %+v, want empty", fg, anc)
+			}
+
+			// PID 2614 reused by an unrelated process with the same name outside the terminal.
+			tree[2614] = util.ProcessInfo{PPID: 1, UID: 501, Start: 3000, Name: "btop", Path: "/usr/local/bin/btop"}
+			fg = &Child{PID: 2614, Name: "btop"}
+			if anc := p.Fill(fg, 2522); anc != nil || fg.Path != nil || fg.InvokedPath != nil {
+				t.Fatalf("unrelated reused pid: fg = %+v, ancestors %+v, want empty", fg, anc)
+			}
+
+			// Negative cache entry also invalidates when PID 2614 is later reused inside the terminal.
+			tree[2614] = util.ProcessInfo{PPID: 2523, UID: 501, Start: 4000, Name: "btop", Path: "/usr/local/bin/btop"}
+			fg = &Child{PID: 2614, Name: "btop"}
+			anc = p.Fill(fg, 2522)
+			if Val(fg.Path) != "/usr/local/bin/btop" || len(anc) != 2 || anc[0].PID != 2523 || anc[1].PID != 2522 {
+				t.Fatalf("reused after negative cache: fg = %+v, ancestors %+v", fg, anc)
+			}
+		})
+	}
+}

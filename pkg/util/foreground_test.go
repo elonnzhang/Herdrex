@@ -67,6 +67,32 @@ func TestParseStat(t *testing.T) {
 	}
 }
 
+func TestParseStatID(t *testing.T) {
+	line := "4242 (a) b c) S 2523 4242 4242 34817 5678 4194304 120 0 0 0 0 0 0 0 20 0 1 0 9876543210 1000 10\n"
+	got, err := parseStatID([]byte(line))
+	want := ProcessID{Start: 9876543210, PPID: 2523, Name: "a) b c"}
+	if err != nil || got != want {
+		t.Fatalf("parseStatID = %+v, %v, want %+v", got, err, want)
+	}
+	// Large uint64 starttime still parses cleanly.
+	big := "4242 (node) S 10 4242 4242 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 18446744073709551615 0 0\n"
+	if got, err := parseStatID([]byte(big)); err != nil || got.Start != -1 || got.PPID != 10 || got.Name != "node" {
+		t.Fatalf("parseStatID(big) = %+v, %v", got, err)
+	}
+	for _, bad := range []string{
+		"",
+		"12 (sh",
+		"12 (sh) S 1 12",
+		"12 (sh) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18",
+		"12 (sh) S bad 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19",
+		"12 (sh) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 bad",
+	} {
+		if _, err := parseStatID([]byte(bad)); err == nil {
+			t.Errorf("parseStatID(%q) gave no error", bad)
+		}
+	}
+}
+
 // The foreground of a tmux pane, read from its pane_pid alone, is the
 // program the pane runs, with its name and argv0, as ps reports it.
 func TestForegroundOfTmuxPane(t *testing.T) {

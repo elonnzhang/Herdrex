@@ -278,3 +278,35 @@ func TestTrackerProcessAncestors(t *testing.T) {
 	checkEvents(t, "process_changed", named(evs, "process_changed"),
 		`{"generation":3,"foreground":{"pid":2614,"user_id":501,"name":"btop"},"ancestors":[{"pid":2523,"user_id":501,"name":"zsh"},{"pid":2522,"user_id":0,"name":"login"}]}`)
 }
+
+// A reused PID with the same name, argv0 and directory still emits
+// process_changed when its executable path or invoked path changed.
+func TestTrackerProcessSamePIDNewPath(t *testing.T) {
+	for _, opts := range []TrackerOptions{{}, {BridgeOrder: true, ChangesOnly: true}} {
+		r := newTrackRig(t)
+		tr := NewTracker(func(string) string { return "" }, opts)
+		fg := func(path, invoked string) *Child {
+			return &Child{
+				PID: 2614, UserID: 501, Name: "btop", Argv0: Ptr("btop"), Cwd: Ptr("/w"),
+				Path: Ptr(path), InvokedPath: Ptr(invoked),
+			}
+		}
+		model := func(c *Child) *Model {
+			b := ModelBlock{ID: "block:1", Foreground: c}
+			return NewModel([]ModelSession{{ID: "session:1", ActiveWindow: "window:1", Windows: []ModelWindow{window("window:1", b)}}})
+		}
+		v1 := fg("/opt/homebrew/Cellar/btop/1.4.8/bin/btop", "/opt/homebrew/bin/btop")
+		v2 := fg("/opt/homebrew/Cellar/btop/1.4.9/bin/btop", "/opt/homebrew/bin/btop")
+		v3 := fg("/opt/homebrew/Cellar/btop/1.4.9/bin/btop", "/usr/local/bin/btop")
+		r.send(t, tr.Apply(model(v1), noExit))
+		r.send(t, tr.ProcessChanged("session:1", "block:1", v1, nil))
+
+		evs := r.send(t, tr.Apply(model(v2), noExit))
+		checkEvents(t, "apply new path", named(evs, "process_changed"),
+			`{"generation":2,"foreground":{"pid":2614,"user_id":501,"name":"btop","path":"/opt/homebrew/Cellar/btop/1.4.9/bin/btop","invoked_path":"/opt/homebrew/bin/btop","argv0":"btop","cwd":"/w"}}`)
+
+		evs = r.send(t, tr.ProcessChanged("session:1", "block:1", v3, nil))
+		checkEvents(t, "ProcessChanged new invoked_path", named(evs, "process_changed"),
+			`{"generation":3,"foreground":{"pid":2614,"user_id":501,"name":"btop","path":"/opt/homebrew/Cellar/btop/1.4.9/bin/btop","invoked_path":"/usr/local/bin/btop","argv0":"btop","cwd":"/w"}}`)
+	}
+}

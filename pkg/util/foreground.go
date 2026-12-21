@@ -19,14 +19,29 @@ type Process struct {
 	Argv0 string
 }
 
+// ProcessID identifies a process across pid reuse and reparenting: when it
+// started, in system units, its parent, and its kernel name.
+type ProcessID struct {
+	Start int64
+	PPID  int
+	Name  string
+}
+
 // ProcessInfo is what native Rex says of a process besides its name:
 // its parent, its user, the absolute path of its executable with symlinks
 // resolved, and the path it was started through when that leads to the same
-// file. A field that cannot be read is empty.
+// file. Start is when the process started, in system units, for telling a
+// reused pid apart. A field that cannot be read is empty.
 type ProcessInfo struct {
 	PPID, UID         int
+	Start             int64
 	Name              string
 	Path, InvokedPath string
+}
+
+// ID is the process's ProcessID.
+func (p ProcessInfo) ID() ProcessID {
+	return ProcessID{Start: p.Start, PPID: p.PPID, Name: p.Name}
 }
 
 // parseProcArgs is argv[0] from a kern.procargs2 buffer: argc as an int32,
@@ -78,20 +93,24 @@ func parseStat(b []byte) (comm string, tpgid int, err error) {
 	return string(b[open+1 : end]), tpgid, nil
 }
 
-// parseStatPPID is the comm and the ppid in a /proc/<pid>/stat line.
-func parseStatPPID(b []byte) (comm string, ppid int, err error) {
+// parseStatID is the ProcessID in a /proc/<pid>/stat line.
+func parseStatID(b []byte) (ProcessID, error) {
 	open, end := bytes.IndexByte(b, '('), bytes.LastIndexByte(b, ')')
 	if open < 0 || end < open {
-		return "", 0, errors.New("stat: no comm")
+		return ProcessID{}, errors.New("stat: no comm")
 	}
-	// state ppid
+	// state(0) ppid(1) ... starttime(19)
 	f := bytes.Fields(b[end+1:])
-	if len(f) < 2 {
-		return "", 0, errors.New("stat: no ppid")
+	if len(f) < 20 {
+		return ProcessID{}, errors.New("stat: short stat")
 	}
-	ppid, err = strconv.Atoi(string(f[1]))
+	ppid, err := strconv.Atoi(string(f[1]))
 	if err != nil {
-		return "", 0, err
+		return ProcessID{}, err
 	}
-	return string(b[open+1 : end]), ppid, nil
+	start, err := strconv.ParseUint(string(f[19]), 10, 64)
+	if err != nil {
+		return ProcessID{}, err
+	}
+	return ProcessID{Start: int64(start), PPID: ppid, Name: string(b[open+1 : end])}, nil
 }

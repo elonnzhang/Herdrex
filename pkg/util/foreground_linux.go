@@ -55,23 +55,28 @@ func GroupLeader(pgid int) (Process, error) {
 	return Process{PID: pgid, Name: comm, Argv0: string(argv0)}, nil
 }
 
+// Identify reads the ProcessID of pid from /proc/<pid>/stat.
+func Identify(pid int) (ProcessID, error) {
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if errors.Is(err, fs.ErrNotExist) {
+		return ProcessID{}, ErrNoForeground
+	}
+	if err != nil {
+		return ProcessID{}, err
+	}
+	return parseStatID(b)
+}
+
 // Describe is what native Rex says of process pid besides its name, read
 // from /proc. Linux keeps only the resolved executable, so InvokedPath is
 // left empty.
 func Describe(pid int) (ProcessInfo, error) {
+	id, err := Identify(pid)
+	if err != nil {
+		return ProcessInfo{}, err
+	}
 	dir := "/proc/" + strconv.Itoa(pid)
-	b, err := os.ReadFile(dir + "/stat")
-	if errors.Is(err, fs.ErrNotExist) {
-		return ProcessInfo{}, ErrNoForeground
-	}
-	if err != nil {
-		return ProcessInfo{}, err
-	}
-	comm, ppid, err := parseStatPPID(b)
-	if err != nil {
-		return ProcessInfo{}, err
-	}
-	d := ProcessInfo{PPID: ppid, Name: comm}
+	d := ProcessInfo{PPID: id.PPID, Start: id.Start, Name: id.Name}
 	if st, err := os.Stat(dir); err == nil {
 		if sys, ok := st.Sys().(*syscall.Stat_t); ok {
 			d.UID = int(sys.Uid)
