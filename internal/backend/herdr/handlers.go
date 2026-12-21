@@ -72,11 +72,18 @@ func (b *Backend) view(ctx context.Context, sessionID string) (*backend.View, er
 	if err != nil {
 		return nil, err
 	}
+	watching := b.watching.Load()
 	s, err := b.current(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if workspace(s, wid) == nil {
+	if watching && workspace(s, wid) == nil {
+		if err := b.Refresh(ctx); err != nil {
+			return nil, err
+		}
+		s = b.snapshot()
+	}
+	if s == nil || workspace(s, wid) == nil {
 		return nil, rex.NewError("session_not_found", "unknown session "+sessionID, 404)
 	}
 	// The snapshot may be the last refresh's, and Herdr may have closed a
@@ -230,11 +237,18 @@ func (b *Backend) attach(ctx context.Context, c *rexsvr.Client, ids []string) ([
 }
 
 func hAttachAll(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
-	if err := b.Srv.AttachAll(c, p.Str("event_scope")); err != nil {
-		return nil, err
+	scope := p.Str("event_scope")
+	if scope != "all" && scope != "session" {
+		return nil, rex.NewError(rex.CodeBadRequest, `event_scope must be "all" or "session"`, 400)
 	}
 	ss, err := b.sessions(ctx)
-	return map[string]any{"sessions": ss}, err
+	if err != nil {
+		return nil, err
+	}
+	if err := b.Srv.AttachAll(c, scope); err != nil {
+		return nil, err
+	}
+	return map[string]any{"sessions": ss}, nil
 }
 
 func (b *Backend) SessionAttach(ctx context.Context, c *rexsvr.Client, p *backend.SessionAttachParams) (*backend.SessionAttachResult, error) {
@@ -260,8 +274,8 @@ func (b *Backend) SessionBootstrap(ctx context.Context, c *rexsvr.Client, p *bac
 			return nil, rex.NewError(rex.CodeBadRequest, "data_tickets entries need creator_name and data_ref_id strings, and an optional subprotocol string", 400)
 		}
 	}
-	if err := b.Srv.AttachAll(c, p.EventScope); err != nil {
-		return nil, err
+	if p.EventScope != "all" && p.EventScope != "session" {
+		return nil, rex.NewError(rex.CodeBadRequest, `event_scope must be "all" or "session"`, 400)
 	}
 	ss, err := b.sessions(ctx)
 	if err != nil {
@@ -293,6 +307,9 @@ func (b *Backend) SessionBootstrap(ctx context.Context, c *rexsvr.Client, p *bac
 			}
 			out.SelectedSession = &backend.SelectedSession{Session: attached[0].Session, View: attached[0].View}
 		}
+	}
+	if err := b.Srv.AttachAll(c, p.EventScope); err != nil {
+		return nil, err
 	}
 	out.DataTickets = backend.BootstrapTickets(ctx, b.Srv, c, attached, p.DataTickets)
 	return out, nil

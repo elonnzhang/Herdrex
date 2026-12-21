@@ -405,8 +405,14 @@ func (b *Backend) Watch(ctx context.Context) {
 			continue
 		}
 		backoff = 100 * time.Millisecond
-		b.refreshLogged(ctx) // catch up on anything missed while unsubscribed
-		b.watching.Store(true)
+		cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		err = b.Refresh(cctx) // catch up on anything missed while unsubscribed
+		cancel()
+		if err != nil {
+			log.Printf("refresh: %v", err)
+		} else {
+			b.watching.Store(true)
+		}
 		var failure error
 		for e, err := range events {
 			if err != nil {
@@ -527,10 +533,14 @@ func (b *Backend) snapshot() *jsonapi.Snapshot {
 // current is the snapshot that session.view and session.list read. While
 // Watch is subscribed it is the last refresh's, which Herdr's events keep up
 // to date and which matches the revisions clients were told; a session.snapshot
-// costs Herdr about 2 ms at 120 panes. Without the subscription it is fresh.
+// costs Herdr about 2 ms at 120 panes. Without the subscription it refreshes
+// first, so the snapshot and the tracker stay in step.
 func (b *Backend) current(ctx context.Context) (*jsonapi.Snapshot, error) {
 	if s := b.snapshot(); s != nil && b.watching.Load() {
 		return s, nil
 	}
-	return b.fresh(ctx)
+	if err := b.Refresh(ctx); err != nil {
+		return nil, err
+	}
+	return b.snapshot(), nil
 }

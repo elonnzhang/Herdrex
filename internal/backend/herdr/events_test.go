@@ -108,3 +108,105 @@ func TestDestroyClosesBlocks(t *testing.T) {
 		}
 	}
 }
+
+// While Watch is not subscribed (e.g. during reconnect), session.list,
+// session.attach and session.bootstrap must keep the Tracker synchronized so
+// the next refresh does not re-emit block_created for blocks already in the
+// attached views.
+func TestUnsubscribedAttachNoDuplicateEvents(t *testing.T) {
+	t.Run("list and attach while unsubscribed", func(t *testing.T) {
+		f := newFakeHerdr(t)
+		f.edit(func(s *fakeState) {
+			s.addWorkspace("w1", "one")
+			s.addTab("w1", "w1:t1", "w1:p1")
+		})
+		b := registered(f.api)
+		if err := b.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		conn, _ := rexTestClient(t, b)
+
+		f.edit(func(s *fakeState) {
+			s.snap.Panes = append(s.snap.Panes, jsonapi.Pane{ID: "w1:p2", TabID: "w1:t1", WorkspaceID: "w1"})
+			s.snap.Layouts[0].Panes = append(s.snap.Layouts[0].Panes, jsonapi.LayoutPane{PaneID: "w1:p2", Rect: jsonapi.Rect{X: 80, Width: 80, Height: 24}})
+			s.layouts["w1:t1"] = row("w1:p1", "w1:p2")
+			s.layouts["w1:t1"].Focused = "w1:p1"
+
+			s.addWorkspace("w2", "two")
+			s.addTab("w2", "w2:t1", "w2:p1", "w2:p2")
+		})
+
+		var listed backend.SessionListResult
+		call(t, conn, "session.list", nil, &listed)
+		if len(listed.Sessions) != 2 {
+			t.Fatalf("session.list returned %d sessions, want 2: %+v", len(listed.Sessions), listed.Sessions)
+		}
+
+		s1, s2 := b.IDs.Rex("session", "w1"), b.IDs.Rex("session", "w2")
+		var a2 backend.SessionAttachResult
+		call(t, conn, "session.attach", backend.P{"session_id": s2}, &a2)
+		if a2.View.Revision <= 0 {
+			t.Fatalf("w2 attach revision = %d, want > 0", a2.View.Revision)
+		}
+		if len(a2.View.Windows) != 1 || len(a2.View.Windows[0].Layers) != 1 || len(a2.View.Windows[0].Layers[0].Blocks) != 2 {
+			t.Fatalf("w2 attach view = %+v, want 1 window with 2 blocks", a2.View)
+		}
+
+		var a1 backend.SessionAttachResult
+		call(t, conn, "session.attach", backend.P{"session_id": s1}, &a1)
+		if len(a1.View.Windows) != 1 || len(a1.View.Windows[0].Layers) != 1 || len(a1.View.Windows[0].Layers[0].Blocks) != 2 {
+			t.Fatalf("w1 attach view = %+v, want 1 window with 2 blocks", a1.View)
+		}
+
+		drain(t, conn)
+		if err := b.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := names(drain(t, conn)); len(got) != 0 {
+			t.Fatalf("refresh after attach emitted duplicate events %v, want none", got)
+		}
+	})
+
+	t.Run("bootstrap while unsubscribed", func(t *testing.T) {
+		f := newFakeHerdr(t)
+		f.edit(func(s *fakeState) {
+			s.addWorkspace("w1", "one")
+			s.addTab("w1", "w1:t1", "w1:p1")
+		})
+		b := registered(f.api)
+		if err := b.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+
+		f.edit(func(s *fakeState) {
+			s.addWorkspace("w2", "two")
+			s.addTab("w2", "w2:t1", "w2:p1")
+			// Put w2 first so default bootstrap selects it.
+			s.snap.Workspaces = []jsonapi.Workspace{s.snap.Workspaces[1], s.snap.Workspaces[0]}
+		})
+
+		conn, _ := rexTestClient(t, b)
+		var boot backend.SessionBootstrapResult
+		call(t, conn, "session.bootstrap", backend.P{"event_scope": "all"}, &boot)
+		if boot.ServerStatus.SessionCount != 2 {
+			t.Fatalf("bootstrap session_count = %d, want 2", boot.ServerStatus.SessionCount)
+		}
+		if len(boot.AttachAll.Sessions) != 2 {
+			t.Fatalf("bootstrap attach_all sessions = %d, want 2", len(boot.AttachAll.Sessions))
+		}
+		w2ID := b.IDs.Rex("session", "w2")
+		if boot.SelectedSession == nil || boot.SelectedSession.Session.SessionID != w2ID {
+			t.Fatalf("bootstrap selected_session = %+v, want %s", boot.SelectedSession, w2ID)
+		}
+		if got := names(drain(t, conn)); len(got) != 0 {
+			t.Fatalf("bootstrap emitted events %v, want none", got)
+		}
+
+		if err := b.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := names(drain(t, conn)); len(got) != 0 {
+			t.Fatalf("refresh after bootstrap emitted duplicate events %v, want none", got)
+		}
+	})
+}
