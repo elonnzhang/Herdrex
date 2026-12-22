@@ -2,6 +2,7 @@ package tmux
 
 import (
 	"context"
+	"os/exec"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -167,6 +168,188 @@ func TestBlocksOfAWindowResizeItOnce(t *testing.T) {
 	}
 	if c, r := fake.WindowSize(a.WindowID); c != 180 || r != 50 {
 		t.Fatalf("window size = %dx%d; want 180x50", c, r)
+	}
+}
+
+func TestTargetWindowSizeFitsSmallerCrossAxis(t *testing.T) {
+	// Horizontal(A, Vertical(B, C)): in Rex each block has its own header and
+	// card gap, so two stacked blocks on the right fit fewer total rows
+	// (23 + 1 + 23 = 47) than the single full-height block on the left (49).
+	// Using max(49, 47) = 49 makes tmux give B and C 24 rows each, clipping
+	// the bottom row of both cards.
+	hv := &tmuxctl.LayoutCell{
+		Direction: "horizontal",
+		Ratio:     0.5,
+		Before:    &tmuxctl.LayoutCell{PaneID: "%1"},
+		After: &tmuxctl.LayoutCell{
+			Direction: "vertical",
+			Ratio:     0.5,
+			Before:    &tmuxctl.LayoutCell{PaneID: "%2"},
+			After:     &tmuxctl.LayoutCell{PaneID: "%3"},
+		},
+	}
+	cols, rows, ok := targetWindowSize(hv, map[string]backend.Size{
+		"%1": {Cols: 90, Rows: 49},
+		"%2": {Cols: 90, Rows: 23},
+		"%3": {Cols: 90, Rows: 23},
+	})
+	if !ok || cols != 181 || rows != 47 {
+		t.Fatalf("horizontal/vertical targetWindowSize = (%d, %d, %v); want (181, 47, true)", cols, rows, ok)
+	}
+
+	// Symmetric vertical/horizontal split: two side-by-side blocks on the
+	// bottom fit fewer total columns (89 + 1 + 89 = 179) than the single
+	// full-width block on top (182).
+	vh := &tmuxctl.LayoutCell{
+		Direction: "vertical",
+		Ratio:     0.5,
+		Before:    &tmuxctl.LayoutCell{PaneID: "%1"},
+		After: &tmuxctl.LayoutCell{
+			Direction: "horizontal",
+			Ratio:     0.5,
+			Before:    &tmuxctl.LayoutCell{PaneID: "%2"},
+			After:     &tmuxctl.LayoutCell{PaneID: "%3"},
+		},
+	}
+	cols, rows, ok = targetWindowSize(vh, map[string]backend.Size{
+		"%1": {Cols: 182, Rows: 23},
+		"%2": {Cols: 89, Rows: 23},
+		"%3": {Cols: 89, Rows: 23},
+	})
+	if !ok || cols != 179 || rows != 47 {
+		t.Fatalf("vertical/horizontal targetWindowSize = (%d, %d, %v); want (179, 47, true)", cols, rows, ok)
+	}
+}
+
+func TestSplitPanesNeverExceedDesiredRowsInRealTmux(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux is not installed")
+	}
+	t.Setenv("TMUX", "")
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	srv, err := tmuxctl.StartIsolatedServer(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { srv.Stop(context.Background()) })
+	d := tmuxctl.NewCLIDriver(srv.Target)
+	a, err := d.NewSession(ctx, tmuxctl.SpawnParams{SessionName: "fit", Width: 181, Height: 49, Argv: []string{"sleep", "60"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	top, err := d.SplitWindow(ctx, tmuxctl.SpawnParams{TargetPane: a.PaneID, Horizontal: true, Percent: 50, Argv: []string{"sleep", "60"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bot, err := d.SplitWindow(ctx, tmuxctl.SpawnParams{TargetPane: top.PaneID, Percent: 50, Argv: []string{"sleep", "60"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := New(d, srv.Target.Label())
+	t.Cleanup(b.Close)
+	if err := b.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sid := b.IDs.Rex("session", a.SessionID)
+	want := map[string]backend.Size{
+		a.PaneID:   {Cols: 90, Rows: 49, CellWidthPx: 16, CellHeightPx: 35},
+		top.PaneID: {Cols: 90, Rows: 23, CellWidthPx: 16, CellHeightPx: 35},
+		bot.PaneID: {Cols: 90, Rows: 23, CellWidthPx: 16, CellHeightPx: 35},
+	}
+	for pane, sz := range want {
+		bt := backend.BlockTarget{SessionID: sid, BlockID: b.IDs.Rex("block", pane)}
+		if _, err := b.ApplyBlockSize(ctx, bt, sz); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := b.flushResize(ctx, a.WindowID); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := d.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range snap.Panes {
+		sz, ok := want[p.ID]
+		if !ok {
+			continue
+		}
+		if p.Width > int(sz.Cols) || p.Height > int(sz.Rows) {
+			t.Errorf("pane %s got %dx%d, exceeds desired %dx%d", p.ID, p.Width, p.Height, sz.Cols, sz.Rows)
+		}
+	}
+	if gotW, gotH := snap.Windows[0].Width, snap.Windows[0].Height; gotW != 181 || gotH != 47 {
+		t.Fatalf("tmux window = %dx%d; want 181x47", gotW, gotH)
+	}
+}
+
+func TestZoomedPaneSizesWindowDirectly(t *testing.T) {
+	fake := tmuxctl.NewFakeServer()
+	a, err := fake.NewSession(t.Context(), tmuxctl.SpawnParams{SessionName: "main", Argv: []string{"sh"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	right, err := fake.SplitWindow(t.Context(), tmuxctl.SpawnParams{TargetPane: a.PaneID, Horizontal: true, Percent: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	below, err := fake.SplitWindow(t.Context(), tmuxctl.SpawnParams{TargetPane: right.PaneID, Percent: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := New(fake, "fake")
+	t.Cleanup(b.Close)
+	if err := b.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	sid := b.IDs.Rex("session", a.SessionID)
+	apply := func(pane string, cols, rows uint16) {
+		t.Helper()
+		bt := backend.BlockTarget{SessionID: sid, BlockID: b.IDs.Rex("block", pane)}
+		if _, err := b.ApplyBlockSize(t.Context(), bt, backend.Size{Cols: cols, Rows: rows, CellWidthPx: 16, CellHeightPx: 35}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply(a.PaneID, 90, 49)
+	apply(right.PaneID, 90, 23)
+	apply(below.PaneID, 90, 23)
+	if _, err := b.flushResize(t.Context(), a.WindowID); err != nil {
+		t.Fatal(err)
+	}
+	if c, r := fake.WindowSize(a.WindowID); c != 181 || r != 47 {
+		t.Fatalf("unzoomed window = %dx%d; want 181x47", c, r)
+	}
+
+	// Zoom below and resize the zoomed block to a smaller Rex window (120x30):
+	// hidden siblings' stale sizes must not hold the window at 181x47 or expand it.
+	if err := fake.SetZoom(t.Context(), a.WindowID, below.PaneID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	apply(below.PaneID, 120, 30)
+	if _, err := b.flushResize(t.Context(), a.WindowID); err != nil {
+		t.Fatal(err)
+	}
+	if c, r := fake.WindowSize(a.WindowID); c != 120 || r != 30 {
+		t.Fatalf("zoomed window = %dx%d; want 120x30", c, r)
+	}
+
+	// Unzoom and resize below back to its tiled size: window returns to 181x47.
+	if err := fake.SetZoom(t.Context(), a.WindowID, below.PaneID, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	apply(below.PaneID, 90, 23)
+	if _, err := b.flushResize(t.Context(), a.WindowID); err != nil {
+		t.Fatal(err)
+	}
+	if c, r := fake.WindowSize(a.WindowID); c != 181 || r != 47 {
+		t.Fatalf("restored window = %dx%d; want 181x47", c, r)
 	}
 }
 

@@ -73,6 +73,7 @@ type Backend struct {
 	foregrounds  map[string]tmuxctl.Foreground // pane id -> its foreground process, as ps last read it
 	psFailed     bool                          // the last ps failed, and said so in the log
 	sizes        map[string]backend.Size       // block id -> size Common last applied
+	zoomSizes    map[string]backend.Size       // tmux window id -> zoomed pane's last applied size
 	pending      map[string]*pendingResize     // tmux window id -> a size it is about to get
 	rexWant      map[string][2]int             // tmux window id -> the size Rex wants for it
 	rexUsed      map[string]time.Time          // tmux window id -> when Rex last used it
@@ -117,6 +118,7 @@ func New(d tmuxctl.Driver, serverID string) *Backend {
 		statuses:     map[string]statusState{},
 		foregrounds:  map[string]tmuxctl.Foreground{},
 		sizes:        map[string]backend.Size{},
+		zoomSizes:    map[string]backend.Size{},
 		pending:      map[string]*pendingResize{},
 		rexWant:      map[string][2]int{},
 		rexUsed:      map[string]time.Time{},
@@ -314,6 +316,11 @@ func (b *Backend) reconcileLocked(w *World) {
 		if w.ByTmuxWin[win] == nil {
 			p.timer.Stop()
 			delete(b.pending, win)
+		}
+	}
+	for win := range b.zoomSizes {
+		if rw := w.ByTmuxWin[win]; rw == nil || !rw.Zoomed {
+			delete(b.zoomSizes, win)
 		}
 	}
 }
@@ -677,12 +684,20 @@ func (b *Backend) ApplyBlockSize(ctx context.Context, t backend.BlockTarget, s b
 	if err != nil {
 		return false, err
 	}
-	if w.ByAddr[addr] == nil || w.ByWin[w.WinOf[addr]] == nil {
+	blk, win := w.ByAddr[addr], w.ByWin[w.WinOf[addr]]
+	if blk == nil || win == nil {
 		return false, rex.NewError(rex.CodeNotFound, "block not found", 404)
 	}
 	b.mu.Lock()
 	prev, had := b.sizes[t.BlockID]
-	b.sizes[t.BlockID] = s
+	if !blk.Float && win.Zoomed && addr == win.Primary {
+		b.zoomSizes[win.TmuxID] = s
+		saved := prev
+		saved.CellWidthPx, saved.CellHeightPx = s.CellWidthPx, s.CellHeightPx
+		b.sizes[t.BlockID] = saved
+	} else {
+		b.sizes[t.BlockID] = s
+	}
 	b.mu.Unlock()
 	cellsChanged := !had || prev.CellWidthPx != s.CellWidthPx || prev.CellHeightPx != s.CellHeightPx
 	if ws, ok := b.rexSizeFor(w, addr); ok && (ws.cols != ws.curCols || ws.rows != ws.curRows) {
@@ -719,6 +734,13 @@ func (b *Backend) rexSizeFor(w *World, addr string) (rexSize, bool) {
 			return rexSize{}, false
 		}
 		ws = rexSize{blk.TmuxWindow, int(s.Cols), int(s.Rows), blk.Pane.Width, blk.Pane.Height}
+	} else if win.Zoomed {
+		s, ok := b.zoomSizes[win.TmuxID]
+		b.mu.Unlock()
+		if !ok {
+			return rexSize{}, false
+		}
+		ws = rexSize{win.TmuxID, int(s.Cols), int(s.Rows), win.Tmux.Width, win.Tmux.Height}
 	} else {
 		desired := map[string]backend.Size{}
 		for _, tb := range win.tiledBlocks() {

@@ -366,8 +366,11 @@ func findSplit(n *tmuxctl.LayoutCell, dir, before, after string) *tmuxctl.Layout
 	return nil
 }
 
-// targetWindowSize works out the window size at which each tiled pane of the
-// layout has the size its owner asked for, with a cell for every separator.
+// targetWindowSize works out the largest window size that fits every tiled
+// pane within the size its owner asked for, with a cell for every separator.
+// Along the cross axis it takes the smaller side: each Rex block carries its
+// own header and card gap, so a split side with more stacked blocks fits fewer
+// cells than a single sibling, and taking max would overflow the stacked panes.
 func targetWindowSize(n *tmuxctl.LayoutCell, desired map[string]backend.Size) (cols, rows int, ok bool) {
 	if n == nil {
 		return 0, 0, false
@@ -384,9 +387,9 @@ func targetWindowSize(n *tmuxctl.LayoutCell, desired map[string]backend.Size) (c
 	switch {
 	case ok1 && ok2:
 		if n.Direction == "horizontal" {
-			return c1 + 1 + c2, max(r1, r2), true
+			return c1 + 1 + c2, min(r1, r2), true
 		}
-		return max(c1, c2), r1 + 1 + r2, true
+		return min(c1, c2), r1 + 1 + r2, true
 	case ok1, ok2:
 		ratio := n.Ratio
 		if ratio <= 0 || ratio >= 1 {
