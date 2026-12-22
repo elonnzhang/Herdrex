@@ -7,11 +7,10 @@ import (
 	"github.com/elonnzhang/herdrex/pkg/rex/server"
 )
 
-// Event payload types and helpers re-exported from pkg/rex/api and pkg/rex/server.
+// Event payload types re-exported from pkg/rex/api.
 type (
 	SessionEventPayload = api.SessionEventPayload
 	BlockEventPayload   = api.BlockEventPayload
-	EventSender         = server.EventSender
 
 	SessionViewChanged  = api.SessionViewChanged
 	BlockCreated        = api.BlockCreated
@@ -23,22 +22,16 @@ type (
 	WindowClosed        = api.WindowClosed
 	ActiveWindowChanged = api.ActiveWindowChanged
 	SessionLabelChanged = api.SessionLabelChanged
-	SessionCreated      = api.SessionCreated
-	SessionDestroyed    = api.SessionDestroyed
-	SessionMoved        = api.SessionMoved
 )
 
-// BlockEventNames lists the names of the terminal block events.
-var BlockEventNames = api.BlockEventNames
-
 // SendSessionEvent sends ev to the clients of session sid.
-func SendSessionEvent(to EventSender, sid string, ev SessionEventPayload) {
+func SendSessionEvent(to server.EventSender, sid string, ev SessionEventPayload) {
 	server.SendSessionEvent(to, sid, ev)
 }
 
 // SendBlockEvent sends the terminal block event p of block to the clients
 // of session sid.
-func SendBlockEvent(to EventSender, sid, block string, p BlockEventPayload) {
+func SendBlockEvent(to server.EventSender, sid, block string, p BlockEventPayload) {
 	server.SendBlockEvent(to, sid, block, p)
 }
 

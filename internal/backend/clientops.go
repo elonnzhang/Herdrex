@@ -16,8 +16,6 @@ import (
 	"github.com/elonnzhang/herdrex/pkg/rex/server"
 )
 
-var terminalCreator = api.TerminalCreatorJSON
-
 const (
 	defaultPerformTimeout = 10 * time.Second
 	maxPerformTimeout     = 30 * time.Second
@@ -319,7 +317,7 @@ func (c *Common) ConfigGeneration() int64 {
 
 var parsedCreator = sync.OnceValue(func() Creator {
 	var c Creator
-	if err := json.Unmarshal(terminalCreator, &c); err != nil {
+	if err := json.Unmarshal(api.TerminalCreatorJSON, &c); err != nil {
 		panic(err)
 	}
 	return c
@@ -356,15 +354,10 @@ func blockActions(skip map[string]bool) []ClientInspectResultAction {
 			} `json:"methods"`
 		} `json:"api"`
 	}
-	if err := json.Unmarshal(terminalCreator, &info); err != nil {
+	if err := json.Unmarshal(api.TerminalCreatorJSON, &info); err != nil {
 		panic(err)
 	}
-	opt := func(s string) *string {
-		if s == "" {
-			return nil
-		}
-		return &s
-	}
+	opt := Optional
 	kind := "block"
 	var out []ClientInspectResultAction
 	for _, name := range slices.Sorted(maps.Keys(info.API.Methods)) {
@@ -425,8 +418,6 @@ func (c *Common) ClientAction(ctx context.Context, caller *server.Client, p *Cli
 	args := p.Args
 	if len(args) == 0 || string(args) == "null" {
 		args = json.RawMessage("{}")
-	} else if !isObject(args) {
-		return nil, badRequest("args must be an object")
 	}
 	if (method == "clear" || method == "reset") && string(args) != "{}" {
 		var m map[string]any

@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/pkg/rex"
+	"github.com/elonnzhang/herdrex/pkg/rex/api"
 )
 
 // block_creator.list names every block event and method the backend serves,
@@ -30,12 +30,12 @@ func TestCreatorEvents(t *testing.T) {
 		t.Fatalf("%d creators, want 1", len(r.Creators))
 	}
 	listed := slices.Sorted(maps.Keys(r.Creators[0].API.Events))
-	if !slices.Equal(listed, backend.BlockEventNames) {
-		t.Errorf("block_creator.list events %v, payload types %v", listed, backend.BlockEventNames)
+	if !slices.Equal(listed, api.BlockEventNames) {
+		t.Errorf("block_creator.list events %v, payload types %v", listed, api.BlockEventNames)
 	}
 	listedMethods := slices.Sorted(maps.Keys(r.Creators[0].API.Methods))
 	var wantMethods []string
-	for _, m := range backend.Methods {
+	for _, m := range api.Methods {
 		if m.BlockMethod {
 			wantMethods = append(wantMethods, strings.TrimPrefix(m.Rex, rex.TerminalCreator+"."))
 		}

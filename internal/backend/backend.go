@@ -21,10 +21,8 @@ import (
 // Schema version constants re-exported from pkg/rex/api.
 const (
 	RexVersion     = api.RexVersion
-	RexCommit      = api.RexCommit
 	APIRevision    = api.APIRevision
 	APIMinRevision = api.APIMinRevision
-	SchemaSHA256   = api.SchemaSHA256
 )
 
 // Methods lists every Rex call and the Go method that serves it.
@@ -34,10 +32,8 @@ var Methods = api.Methods
 type (
 	Backend     = server.Backend
 	Data        = server.Data
-	Hooks       = server.Hooks
 	Unsupported = server.Unsupported
 	BlockTarget = api.BlockTarget
-	Method      = api.Method
 )
 
 func notSupported(method string) error {

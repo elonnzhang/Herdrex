@@ -224,58 +224,6 @@ func (c *Common) TerminalProgramResumeRecords(ctx context.Context, cl *server.Cl
 	return &TerminalProgramResumeRecordsResult{Records: []Record{}}, nil
 }
 
-func (c *Common) ServerApplePrivacyStatus(context.Context, *server.Client) (*ServerApplePrivacyStatusResult, error) {
-	return nil, unsupported("Herdrex does not manage macOS TCC permissions")
-}
-
-func (c *Common) ServerAppleGrantFileAccess(context.Context, *server.Client, *ServerAppleGrantFileAccessParams) (*ServerAppleGrantFileAccessResult, error) {
-	return nil, unsupported("Herdrex does not manage macOS file access")
-}
-
-const noPairing = "Herdrex does not support Rex pairing"
-
-func (c *Common) ServerPairingOpen(context.Context, *server.Client, *ServerPairingOpenParams) (*ServerPairingOpenResult, error) {
-	return nil, unsupported(noPairing)
-}
-
-func (c *Common) ServerPairingConfirm(context.Context, *server.Client, *ServerPairingConfirmParams) (*ServerPairingConfirmResult, error) {
-	return nil, unsupported(noPairing)
-}
-
-func (c *Common) ServerPairingReject(context.Context, *server.Client, *ServerPairingRejectParams) (*ServerPairingRejectResult, error) {
-	return nil, unsupported(noPairing)
-}
-
-func (c *Common) ServerPairingRemove(context.Context, *server.Client, *ServerPairingRemoveParams) (*ServerPairingRemoveResult, error) {
-	return nil, unsupported(noPairing)
-}
-
-func (c *Common) ServerPairingClose(context.Context, *server.Client) (*ServerPairingCloseResult, error) {
-	return nil, unsupported(noPairing)
-}
-
-const ownTailnet = "Herdrex uses the host tailnet directly (--ts)"
-
-func (c *Common) ServerTailscaleEnable(context.Context, *server.Client, *ServerTailscaleEnableParams) (*ServerTailscaleEnableResult, error) {
-	return nil, unsupported(ownTailnet)
-}
-
-func (c *Common) ServerTailscaleDisable(context.Context, *server.Client) (*ServerTailscaleDisableResult, error) {
-	return nil, unsupported(ownTailnet)
-}
-
-func (c *Common) ServerTailscaleLogin(context.Context, *server.Client) (*ServerTailscaleLoginResult, error) {
-	return nil, unsupported(ownTailnet)
-}
-
-func (c *Common) ServerTailscaleLogout(context.Context, *server.Client) (*ServerTailscaleLogoutResult, error) {
-	return nil, unsupported(ownTailnet)
-}
-
-func (c *Common) ServerTailscaleRename(context.Context, *server.Client, *ServerTailscaleRenameParams) (*ServerTailscaleRenameResult, error) {
-	return nil, unsupported(ownTailnet)
-}
-
 func unsupported(msg string) error {
 	return rex.NewError(rex.CodeNotSupported, msg, 400)
 }

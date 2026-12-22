@@ -25,9 +25,9 @@ func TestParseTargetKinds(t *testing.T) {
 		{[]any{"block", "block"}, nil, `kinds[1] duplicates "block"`},
 		{[]any{"client", "session"}, nil, "client targets cannot be resolved together with sessions, windows, or blocks"},
 	} {
-		got, err := ParseTargetKinds(tc.in)
+		got, err := parseTargetKinds(tc.in)
 		if msg := errMessage(t, err); msg != tc.err || !slices.Equal(got, tc.want) {
-			t.Errorf("ParseTargetKinds(%v) = %v, %q, want %v, %q", tc.in, got, msg, tc.want, tc.err)
+			t.Errorf("parseTargetKinds(%v) = %v, %q, want %v, %q", tc.in, got, msg, tc.want, tc.err)
 		}
 	}
 }
@@ -48,9 +48,9 @@ func TestValidateTargetScope(t *testing.T) {
 		{P{"scope": map[string]any{"window": "w"}}, []string{"block", "window"}, nil, "window target requests do not accept a window scope"},
 		{P{"scope": map[string]any{"session": "a\x07"}}, []string{"block"}, nil, `scope.session: target "a\a" contains a control character`},
 	} {
-		got, err := ValidateTargetScope(tc.p, tc.kinds)
+		got, err := validateTargetScope(tc.p, tc.kinds)
 		if msg := errMessage(t, err); msg != tc.err || len(got) != len(tc.want) || got.Str("session") != tc.want.Str("session") || got.Str("window") != tc.want.Str("window") {
-			t.Errorf("ValidateTargetScope(%v, %v) = %v, %q, want %v, %q", tc.p, tc.kinds, got, msg, tc.want, tc.err)
+			t.Errorf("validateTargetScope(%v, %v) = %v, %q, want %v, %q", tc.p, tc.kinds, got, msg, tc.want, tc.err)
 		}
 	}
 }
@@ -65,26 +65,26 @@ func TestCanonicalFullID(t *testing.T) {
 		"pane:6f9619ff-8b86-d011-b42d-00c04fc964ff": {"", ""},
 		"6f9619ff": {"", ""},
 	} {
-		if kind, canon := CanonicalFullID(q); kind != want[0] || canon != want[1] {
-			t.Errorf("CanonicalFullID(%q) = %q, %q, want %q, %q", q, kind, canon, want[0], want[1])
+		if kind, canon := canonicalFullID(q); kind != want[0] || canon != want[1] {
+			t.Errorf("canonicalFullID(%q) = %q, %q, want %q, %q", q, kind, canon, want[0], want[1])
 		}
 	}
 }
 
 func TestTargetIDText(t *testing.T) {
 	for s, want := range map[string]bool{"": false, "0aF9": true, "0g": false, "-": false} {
-		if got := IsHexStr(s); got != want {
-			t.Errorf("IsHexStr(%q) = %v, want %v", s, got, want)
+		if got := isHexStr(s); got != want {
+			t.Errorf("isHexStr(%q) = %v, want %v", s, got, want)
 		}
 	}
 	for id, want := range map[string]string{"6f9619ff-8b86-d011-b42d-00C04FC964FF": "c964ff", "ab-c": "abc", "": ""} {
-		if got := ShortID6(id); got != want {
-			t.Errorf("ShortID6(%q) = %q, want %q", id, got, want)
+		if got := shortID6(id); got != want {
+			t.Errorf("shortID6(%q) = %q, want %q", id, got, want)
 		}
 	}
 	for s, want := range map[string]bool{"ok name": false, "tab\t": true, "del\x7f": true, "中文": false, "\u0085": false} {
-		if got := HasControlRune(s); got != want {
-			t.Errorf("HasControlRune(%q) = %v, want %v", s, got, want)
+		if got := hasControlRune(s); got != want {
+			t.Errorf("hasControlRune(%q) = %v, want %v", s, got, want)
 		}
 	}
 }

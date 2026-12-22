@@ -14,9 +14,9 @@ import (
 	"github.com/elonnzhang/herdrex/pkg/rex/server"
 )
 
-// ParseTargetKinds reads the kinds of a target.resolve or target.complete
+// parseTargetKinds reads the kinds of a target.resolve or target.complete
 // request: sessions, windows, blocks or clients, each once, and clients alone.
-func ParseTargetKinds(v any) ([]string, error) {
+func parseTargetKinds(v any) ([]string, error) {
 	raw, _ := v.([]any)
 	if len(raw) == 0 {
 		return nil, badRequest("target requests require at least one kind")
@@ -40,10 +40,10 @@ func ParseTargetKinds(v any) ([]string, error) {
 	return out, nil
 }
 
-// ValidateTargetScope returns the scope of a target request. The scope must be
+// validateTargetScope returns the scope of a target request. The scope must be
 // an object without control characters. Session requests take none, and only
 // block requests take a window.
-func ValidateTargetScope(p P, kinds []string) (P, error) {
+func validateTargetScope(p P, kinds []string) (P, error) {
 	rawScope, present := p["scope"]
 	hasScope := present && rawScope != nil
 	var sc P
@@ -65,17 +65,17 @@ func ValidateTargetScope(p P, kinds []string) (P, error) {
 		return nil, badRequest(k + " target requests do not accept a window scope")
 	}
 	for _, key := range []string{"session", "window"} {
-		if HasControlRune(sc.Str(key)) {
+		if hasControlRune(sc.Str(key)) {
 			return nil, badRequest(fmt.Sprintf("scope.%s: target %q contains a control character", key, sc.Str(key)))
 		}
 	}
 	return sc, nil
 }
 
-// CanonicalFullID reads q as a full Rex id, kind:uuid with the kind in lower
+// canonicalFullID reads q as a full Rex id, kind:uuid with the kind in lower
 // case, and returns the kind and the id in canonical form, or empty strings
 // when q is not one.
-func CanonicalFullID(q string) (kind, canonical string) {
+func canonicalFullID(q string) (kind, canonical string) {
 	k := idKind(q)
 	if k == "" {
 		return "", ""
@@ -87,8 +87,8 @@ func CanonicalFullID(q string) (kind, canonical string) {
 	return k, k + ":" + u.String()
 }
 
-// IsHexStr reports whether s is a non-empty run of hex digits.
-func IsHexStr(s string) bool {
+// isHexStr reports whether s is a non-empty run of hex digits.
+func isHexStr(s string) bool {
 	if s == "" {
 		return false
 	}
@@ -100,8 +100,8 @@ func IsHexStr(s string) bool {
 	return true
 }
 
-// ShortID6 is the last six hex digits of an id, in lower case.
-func ShortID6(id string) string {
+// shortID6 is the last six hex digits of an id, in lower case.
+func shortID6(id string) string {
 	h := strings.ReplaceAll(id, "-", "")
 	if len(h) < 6 {
 		return h
@@ -109,8 +109,8 @@ func ShortID6(id string) string {
 	return strings.ToLower(h[len(h)-6:])
 }
 
-// HasControlRune reports whether s holds a C0 control character or DEL.
-func HasControlRune(s string) bool {
+// hasControlRune reports whether s holds a C0 control character or DEL.
+func hasControlRune(s string) bool {
 	for _, r := range s {
 		if r < 0x20 || r == 0x7f {
 			return true
@@ -152,7 +152,7 @@ func ResolveTargets(params *TargetResolveParams, model func() (*Model, error), c
 	if err := Convert(params, &p); err != nil {
 		return nil, err
 	}
-	kinds, err := ParseTargetKinds(p["kinds"])
+	kinds, err := parseTargetKinds(p["kinds"])
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +163,7 @@ func ResolveTargets(params *TargetResolveParams, model func() (*Model, error), c
 	queries := make([]string, len(raw))
 	for i, qv := range raw {
 		q, _ := qv.(string)
-		if HasControlRune(q) {
+		if hasControlRune(q) {
 			return nil, rex.NewError("bad_request", fmt.Sprintf("queries[%d]: target %q contains a control character", i, q), 400)
 		}
 		queries[i] = q
@@ -201,12 +201,12 @@ func CompleteTargets(params *TargetCompleteParams, model func() (*Model, error),
 	if err := Convert(params, &p); err != nil {
 		return nil, err
 	}
-	kinds, err := ParseTargetKinds(p["kinds"])
+	kinds, err := parseTargetKinds(p["kinds"])
 	if err != nil {
 		return nil, err
 	}
 	rawPrefix := p.Str("prefix")
-	if HasControlRune(rawPrefix) {
+	if hasControlRune(rawPrefix) {
 		return nil, rex.NewError("bad_request", fmt.Sprintf("target %q contains a control character", rawPrefix), 400)
 	}
 	prefix := strings.ToLower(strings.TrimSpace(rawPrefix))
@@ -219,7 +219,7 @@ func CompleteTargets(params *TargetCompleteParams, model func() (*Model, error),
 		return &res, nil
 	}
 	var out []found
-	wantIDs := IsHexStr(prefix) || prefix == ""
+	wantIDs := isHexStr(prefix) || prefix == ""
 	for _, k := range kinds {
 		var labels, ords, shorts []found
 		for _, it := range ts.filter(k, func(string, string) bool { return true }) {
@@ -229,7 +229,7 @@ func CompleteTargets(params *TargetCompleteParams, model func() (*Model, error),
 			if n, ok := it["ordinal"].(int); ok && strings.HasPrefix(strconv.Itoa(n), prefix) {
 				ords = append(ords, found{"value": strconv.Itoa(n), "form": "ordinal", "target": it})
 			}
-			if sh := ShortID6(it[k+"_id"].(string)); wantIDs && strings.HasPrefix(sh, prefix) {
+			if sh := shortID6(it[k+"_id"].(string)); wantIDs && strings.HasPrefix(sh, prefix) {
 				shorts = append(shorts, found{"value": sh, "form": "id", "target": it})
 			}
 		}
@@ -281,7 +281,7 @@ func checkContextIDs(method string, c *Context) error {
 // A scope that matches nothing or several things comes back as the status,
 // reason and candidates every query gets.
 func newTargetSearch(p P, kinds []string, model func() (*Model, error), clients []*server.Client) (*targetSearch, found, error) {
-	sc, err := ValidateTargetScope(p, kinds)
+	sc, err := validateTargetScope(p, kinds)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -355,7 +355,7 @@ func idKind(q string) string {
 
 // fullID is q in canonical form when it is a full Rex id, else q.
 func fullID(q string) string {
-	if _, fid := CanonicalFullID(q); fid != "" {
+	if _, fid := canonicalFullID(q); fid != "" {
 		return fid
 	}
 	return q
@@ -561,7 +561,7 @@ func (ts *targetSearch) byID(q string) ([]found, string) {
 		}
 		return nil, fmt.Sprintf("%q is a %s ID; expected %s", q, k, kindList(ts.kinds))
 	}
-	_, canonical := CanonicalFullID(q)
+	_, canonical := canonicalFullID(q)
 	if canonical == "" {
 		return nil, fmt.Sprintf("%q is not a valid %s ID", q, k)
 	}
@@ -587,7 +587,7 @@ func (ts *targetSearch) match(q string, kinds []string) []found {
 			return m
 		}
 	}
-	if end := strings.ToLower(strings.ReplaceAll(q, "-", "")); len(end) >= 4 && len(end) <= 32 && IsHexStr(end) {
+	if end := strings.ToLower(strings.ReplaceAll(q, "-", "")); len(end) >= 4 && len(end) <= 32 && isHexStr(end) {
 		for _, k := range kinds {
 			m = append(m, ts.filter(k, func(id, _ string) bool {
 				return strings.HasSuffix(strings.ReplaceAll(id, "-", ""), end)
@@ -649,7 +649,7 @@ func (ts *targetSearch) inSearch(sid string) bool {
 // is how scopes are resolved.
 func (ts *targetSearch) find(q string, kinds []string) []found {
 	if k := idKind(q); k != "" {
-		_, canonical := CanonicalFullID(q)
+		_, canonical := canonicalFullID(q)
 		if !slices.Contains(kinds, k) || canonical == "" {
 			return nil
 		}
@@ -663,7 +663,7 @@ func (ts *targetSearch) find(q string, kinds []string) []found {
 func (ts *targetSearch) sessionMatches(q string) ([]*ModelSession, string) {
 	q = strings.TrimSpace(q)
 	if idKind(q) == "block" {
-		_, canonical := CanonicalFullID(q)
+		_, canonical := canonicalFullID(q)
 		if canonical == "" {
 			return nil, fmt.Sprintf("%q is not a valid block ID", q)
 		}

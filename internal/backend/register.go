@@ -1,12 +1,6 @@
 package backend
 
-import (
-	"github.com/elonnzhang/herdrex/pkg/rex/api"
-	"github.com/elonnzhang/herdrex/pkg/rex/server"
-)
-
-// help is the Rex server's API document re-exported from pkg/rex/api.
-var help = api.HelpJSON
+import "github.com/elonnzhang/herdrex/pkg/rex/server"
 
 // Register serves b on srv: binds Common when embedded, attaches Common's
 // focus/session tracking middleware, and delegates method dispatch,

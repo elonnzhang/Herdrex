@@ -1,6 +1,10 @@
 package backend
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/elonnzhang/herdrex/pkg/rex/api"
+)
 
 // P is a JSON object with typed accessors, for request and event payloads
 // and untyped layout trees whose shape Rex leaves open.
@@ -29,21 +33,11 @@ func Convert(in, out any) error {
 	return json.Unmarshal(b, out)
 }
 
-func Ptr[T any](v T) *T { return &v }
+// Ptr returns a pointer to v.
+func Ptr[T any](v T) *T { return api.Ptr(v) }
 
 // Val is *p, or the zero value for nil.
-func Val[T any](p *T) T {
-	var zero T
-	if p == nil {
-		return zero
-	}
-	return *p
-}
+func Val[T any](p *T) T { return api.Val(p) }
 
 // Optional returns nil for the empty string, for fields Rex leaves out.
-func Optional(s string) *string {
-	if s == "" {
-		return nil
-	}
-	return &s
-}
+func Optional(s string) *string { return api.Optional(s) }
