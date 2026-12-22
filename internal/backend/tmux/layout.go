@@ -1,19 +1,34 @@
 package tmux
 
 import (
+	"math"
 	"slices"
+	"strings"
 
 	"github.com/elonnzhang/herdrex/internal/backend"
 	tmuxctl "github.com/elonnzhang/herdrex/pkg/tmux"
 )
 
+// splitRatio holds the last Rex split ratio reported for a tmux split and the
+// integer tmux dimensions it came from, so that ±1-cell rounding during window
+// resizes does not bounce split ratios back and forth with Rex.
+type splitRatio struct {
+	dir    string
+	leaves string
+	ratio  float64
+	span   int
+	before int
+}
+
 // windowState is what the bridge keeps of a window that tmux does not: which
-// block Rex has focused (a floating one may be), and the zooms that tmux has
-// no room for. Callers hold Bridge.mu.
+// block Rex has focused (a floating one may be), the zooms that tmux has no
+// room for, and stabilized split ratios across window resizes. Callers hold
+// Bridge.mu.
 type windowState struct {
 	Focused       string
 	ZoomedAddr    string // tiled zoom, kept here for a window of one pane, which tmux cannot zoom
 	FloatZoomAddr string
+	ratios        map[string]splitRatio
 }
 
 func (ws *windowState) isFloating(win *ResolvedWindow, addr string) bool {
@@ -123,6 +138,46 @@ func (ws *windowState) reconcile(win *ResolvedWindow) {
 	if ws.ZoomedAddr != "" && ws.Focused != ws.ZoomedAddr && !focusedFloat {
 		ws.Focused = ws.ZoomedAddr
 	}
+	ws.reconcileRatios(win.Layout, win.Key+"/")
+}
+
+func (ws *windowState) reconcileRatios(root *tmuxctl.LayoutCell, rootPath string) {
+	if root == nil || root.IsLeaf() {
+		ws.ratios = nil
+		return
+	}
+	next := make(map[string]splitRatio)
+	var walk func(n *tmuxctl.LayoutCell, path string)
+	walk = func(n *tmuxctl.LayoutCell, path string) {
+		if n == nil || n.IsLeaf() || n.Before == nil || n.After == nil {
+			return
+		}
+		dir := n.Direction
+		if dir != "horizontal" {
+			dir = "vertical"
+		}
+		beforeDim, afterDim := n.Before.Height, n.After.Height
+		if dir == "horizontal" {
+			beforeDim, afterDim = n.Before.Width, n.After.Width
+		}
+		span := beforeDim + afterDim
+		leaves := strings.Join(n.Before.Leaves(nil), ",") + "|" + strings.Join(n.After.Leaves(nil), ",")
+		ratio := n.Ratio
+		if prev, ok := ws.ratios[path]; ok && prev.dir == dir && prev.leaves == leaves && beforeDim > 0 && afterDim > 0 && prev.span > 0 {
+			switch {
+			case span == prev.span && beforeDim == prev.before:
+				ratio = prev.ratio
+			case span != prev.span && math.Abs(float64(beforeDim)-prev.ratio*float64(span)) <= 1.0:
+				ratio = prev.ratio
+			}
+		}
+		next[path] = splitRatio{dir: dir, leaves: leaves, ratio: ratio, span: span, before: beforeDim}
+		n.Ratio = ratio
+		walk(n.Before, path+"0")
+		walk(n.After, path+"1")
+	}
+	walk(root, rootPath)
+	ws.ratios = next
 }
 
 // buildWindow converts a resolved window into the view's window, without

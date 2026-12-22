@@ -353,6 +353,103 @@ func TestZoomedPaneSizesWindowDirectly(t *testing.T) {
 	}
 }
 
+func TestWindowResizeDoesNotOscillateSplitRatio(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux is not installed")
+	}
+	t.Setenv("TMUX", "")
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	srv, err := tmuxctl.StartIsolatedServer(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { srv.Stop(context.Background()) })
+	d := tmuxctl.NewCLIDriver(srv.Target)
+
+	// Reproduce the exact 173x50 layout (%0=38x50 | (%1=134x24 / %2=134x25))
+	// where growing the window by 1 column to 174x50 causes tmux to give the
+	// extra column to %0 (38->39) and shift the raw integer ratio from
+	// 38/172 (0.220930) to 39/173 (0.225434).
+	a, err := d.NewSession(ctx, tmuxctl.SpawnParams{SessionName: "osc", Width: 173, Height: 50, Argv: []string{"sleep", "60"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	top, err := d.SplitWindow(ctx, tmuxctl.SpawnParams{TargetPane: a.PaneID, Horizontal: true, Percent: 78, Argv: []string{"sleep", "60"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bot, err := d.SplitWindow(ctx, tmuxctl.SpawnParams{TargetPane: top.PaneID, Percent: 50, Argv: []string{"sleep", "60"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.ResizePane(ctx, a.PaneID, "x", 38); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.RenameWindow(ctx, a.WindowID, "osc"); err != nil {
+		t.Fatal(err)
+	}
+	for id, lbl := range map[string]string{a.PaneID: "left", top.PaneID: "top", bot.PaneID: "bot"} {
+		if err := d.SetOption(ctx, "pane", id, "@rex_label", lbl); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	b := New(d, srv.Target.Label())
+	t.Cleanup(b.Close)
+	if err := b.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sid := b.IDs.Rex("session", a.SessionID)
+	rootRatio := func() float64 {
+		t.Helper()
+		v, err := b.view(ctx, sid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.Windows[0].Layers[0].Layout.Split.Ratio
+	}
+	beforeRatio := rootRatio()
+	beforeRev := b.rev(a.SessionID)
+
+	// Rex asks for %0=38x51, %1=135x24, %2=135x25 -> window resizes 173x50 -> 174x50.
+	// Order a -> top -> bot so left's size is recorded before the 20ms settle timer can fire.
+	for _, item := range []struct {
+		pane string
+		sz   backend.Size
+	}{
+		{a.PaneID, backend.Size{Cols: 38, Rows: 51, CellWidthPx: 16, CellHeightPx: 35}},
+		{top.PaneID, backend.Size{Cols: 135, Rows: 24, CellWidthPx: 16, CellHeightPx: 35}},
+		{bot.PaneID, backend.Size{Cols: 135, Rows: 25, CellWidthPx: 16, CellHeightPx: 35}},
+	} {
+		bt := backend.BlockTarget{SessionID: sid, BlockID: b.IDs.Rex("block", item.pane)}
+		if _, err := b.ApplyBlockSize(ctx, bt, item.sz); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := b.flushResize(ctx, a.WindowID); err != nil {
+		t.Fatal(err)
+	}
+	afterRatio := rootRatio()
+	if afterRatio != beforeRatio {
+		t.Fatalf("root split ratio drifted on 1-col window resize: %.6f -> %.6f (causes Rex<->tmux oscillation)", beforeRatio, afterRatio)
+	}
+	if afterRev := b.rev(a.SessionID); afterRev != beforeRev {
+		t.Fatalf("session revision bumped on 1-col window resize: %d -> %d", beforeRev, afterRev)
+	}
+
+	// An explicit pane resize at the same window size must still propagate to Rex.
+	if err := d.ResizePane(ctx, a.PaneID, "x", 60); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := rootRatio(); got < 0.33 || got > 0.36 {
+		t.Fatalf("root split ratio after explicit resize-pane = %.6f; want ~0.347 (60/173)", got)
+	}
+}
+
 func TestApplyBlockSizeReportsOnlyARealSize(t *testing.T) {
 	fake, b, res := sharedWindow(t)
 	b.natives[res.WindowID] = nativeUse{at: time.Now().Add(time.Hour), focused: true} // the native client was used last
