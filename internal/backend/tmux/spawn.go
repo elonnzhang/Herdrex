@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/elonnzhang/herdrex/internal/backend"
+	"github.com/elonnzhang/herdrex/pkg/rex/server"
 	tmuxctl "github.com/elonnzhang/herdrex/pkg/tmux"
 )
 
@@ -19,6 +20,7 @@ type spawnSpec struct {
 	line         string
 	env          map[string]string
 	theme        map[string]any
+	size         *backend.Size
 	initialInput string
 }
 
@@ -99,10 +101,22 @@ func (b *Backend) leafSpawnSpec(n backend.P, fallbackCWD string) spawnSpec {
 		}
 	}
 
+	var extraArgs []string
+	if rawArgs, _ := opts["args"].([]any); len(rawArgs) > 0 {
+		for _, item := range rawArgs {
+			if s, ok := item.(string); ok {
+				extraArgs = append(extraArgs, s)
+			}
+		}
+	}
 	switch cmd := opts["command"].(type) {
 	case string:
 		if strings.TrimSpace(cmd) != "" {
-			spec.line = cmd
+			if len(extraArgs) > 0 {
+				spec.argv = append([]string{cmd}, extraArgs...)
+			} else {
+				spec.line = cmd
+			}
 		}
 	case []any:
 		for _, item := range cmd {
@@ -110,21 +124,31 @@ func (b *Backend) leafSpawnSpec(n backend.P, fallbackCWD string) spawnSpec {
 				spec.argv = append(spec.argv, s)
 			}
 		}
+		if len(spec.argv) > 0 && len(extraArgs) > 0 {
+			spec.argv = append(spec.argv, extraArgs...)
+		}
 	}
 	if len(spec.argv) == 0 && spec.line == "" {
 		if sh := strings.TrimSpace(opts.Str("shell")); sh != "" && sh != "none" {
 			spec.argv = append(spec.argv, sh)
-			if rawArgs, _ := opts["args"].([]any); len(rawArgs) > 0 {
-				for _, item := range rawArgs {
-					if s, ok := item.(string); ok {
-						spec.argv = append(spec.argv, s)
-					}
-				}
-			}
+			spec.argv = append(spec.argv, extraArgs...)
 		}
 	}
 	if theme := opts.Obj("theme"); len(theme) > 0 {
 		spec.theme = theme
+	}
+	if sz := opts.Obj("size"); sz != nil {
+		cols, rows := sz.Num("columns"), sz.Num("rows")
+		if cols >= 1 && cols <= 65535 && rows >= 1 && rows <= 65535 {
+			s := backend.Size{Cols: uint16(cols), Rows: uint16(rows)}
+			if cw := sz.Num("cell_width_px"); cw >= 1 {
+				s.CellWidthPx = uint32(cw)
+			}
+			if ch := sz.Num("cell_height_px"); ch >= 1 {
+				s.CellHeightPx = uint32(ch)
+			}
+			spec.size = &s
+		}
 	}
 	spec.initialInput = opts.Str("initial_input")
 	return spec
@@ -178,7 +202,12 @@ func splitPercent(ratio float64, side string) int {
 }
 
 func spawnParams(spec spawnSpec) tmuxctl.SpawnParams {
-	return tmuxctl.SpawnParams{CWD: spec.cwd, Env: spec.env, Argv: spec.argv, Line: spec.line}
+	p := tmuxctl.SpawnParams{CWD: spec.cwd, Env: spec.env, Argv: spec.argv, Line: spec.line}
+	if spec.size != nil {
+		p.Width = int(spec.size.Cols)
+		p.Height = int(spec.size.Rows)
+	}
+	return p
 }
 
 // fillLayout populates a Rex layout from the pane addr, which takes the first
@@ -186,7 +215,7 @@ func spawnParams(spec spawnSpec) tmuxctl.SpawnParams {
 // layout order and the pairs of panes each split separates; on an error,
 // those it made so far, so that the caller can undo them: the second pane of
 // each pair is one it split off.
-func (b *Backend) fillLayout(ctx context.Context, addr string, n backend.P, fallbackCWD string) ([]string, [][2]string, error) {
+func (b *Backend) fillLayout(ctx context.Context, c *server.Client, addr string, n backend.P, fallbackCWD string) ([]string, [][2]string, error) {
 	if blk := n.Obj("block"); blk != nil {
 		blockID := b.IDs.Rex("block", addr)
 		if l := cleanOptionVal(blk.Str("label")); l != "" {
@@ -199,6 +228,9 @@ func (b *Backend) fillLayout(ctx context.Context, addr string, n backend.P, fall
 			b.mu.Lock()
 			b.themes[blockID] = spec.theme
 			b.mu.Unlock()
+		}
+		if spec.size != nil {
+			b.WantSize(c, blockID, *spec.size)
 		}
 		if spec.initialInput != "" {
 			if err := b.writeTerminalInput(ctx, addr, []byte(spec.initialInput)); err != nil {
@@ -221,11 +253,11 @@ func (b *Backend) fillLayout(ctx context.Context, addr string, n backend.P, fall
 		return nil, nil, tmuxError(err)
 	}
 	pairs := [][2]string{{addr, res.PaneID}}
-	first, p1, err := b.fillLayout(ctx, addr, sp.Obj("before"), fallbackCWD)
+	first, p1, err := b.fillLayout(ctx, c, addr, sp.Obj("before"), fallbackCWD)
 	if err != nil {
 		return first, append(pairs, p1...), err
 	}
-	second, p2, err := b.fillLayout(ctx, res.PaneID, sp.Obj("after"), fallbackCWD)
+	second, p2, err := b.fillLayout(ctx, c, res.PaneID, sp.Obj("after"), fallbackCWD)
 	pairs = append(pairs, p1...)
 	pairs = append(pairs, p2...)
 	return append(first, second...), pairs, err

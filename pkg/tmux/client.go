@@ -174,7 +174,7 @@ func lines(s string) []string {
 }
 
 func (d *CLIDriver) Ping(ctx context.Context) (ServerInfo, error) {
-	out, err := d.runNoStart(ctx, "display-message", "-p", "#{pid}\t#{socket_path}\t#{version}\t#{host}")
+	out, err := d.runNoStart(ctx, "display-message", "-p", "#{pid}\t#{socket_path}\t#{version}\t#{host}\t#{@rex_session_order}")
 	if err != nil {
 		return ServerInfo{}, err
 	}
@@ -189,7 +189,23 @@ func (d *CLIDriver) Ping(ctx context.Context) (ServerInfo, error) {
 	if len(f) > 3 {
 		info.Host = f[3]
 	}
+	if len(f) > 4 {
+		info.SessionOrder = f[4]
+	}
 	return info, nil
+}
+
+func parseSessionOrder(s string) []string {
+	if s == "" {
+		return nil
+	}
+	var out []string
+	for part := range strings.SplitSeq(s, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
 }
 
 // reportsFocus says whether the server is known to be tmux 3.3 or newer,
@@ -259,6 +275,7 @@ func (d *CLIDriver) Snapshot(ctx context.Context) (Snapshot, error) {
 		return snap, err
 	}
 	snap.Host = info.Host
+	snap.SessionOrder = parseSessionOrder(info.SessionOrder)
 	sout, err := d.runNoStart(ctx, "list-sessions", "-F", sessionFormat)
 	if err != nil {
 		if strings.Contains(err.Error(), "no sessions") {
@@ -431,6 +448,8 @@ func (d *CLIDriver) RenameSession(ctx context.Context, id, name string) error {
 func (d *CLIDriver) SetOption(ctx context.Context, scope, target, key, val string) error {
 	args := []string{"set-option"}
 	switch scope {
+	case "server":
+		args = append(args, "-s")
 	case "window":
 		args = append(args, "-w")
 	case "pane":
@@ -439,7 +458,10 @@ func (d *CLIDriver) SetOption(ctx context.Context, scope, target, key, val strin
 	if val == "" {
 		args = append(args, "-u")
 	}
-	args = append(args, "-t", target, key)
+	if scope != "server" && target != "" {
+		args = append(args, "-t", target)
+	}
+	args = append(args, key)
 	if val != "" {
 		args = append(args, val)
 	}
@@ -715,12 +737,14 @@ func (d *CLIDriver) Paste(ctx context.Context, paneID string, data []byte) error
 	return nil
 }
 
-func (d *CLIDriver) FormatPane(ctx context.Context, paneID string, escapeANSI, keepSpaces bool, scrollbackLines int) (string, error) {
+func (d *CLIDriver) FormatPane(ctx context.Context, paneID string, escapeANSI, keepSpaces, unwrap bool, scrollbackLines int) (string, error) {
 	args := []string{"capture-pane", "-p", "-t", paneID}
 	if escapeANSI {
 		args = append(args, "-e")
 	}
-	if keepSpaces {
+	if unwrap {
+		args = append(args, "-J")
+	} else if keepSpaces {
 		args = append(args, "-N")
 	}
 	if scrollbackLines > 0 {

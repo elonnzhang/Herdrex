@@ -368,7 +368,31 @@ func Resolve(snap tmuxctl.Snapshot, hostname string) *World {
 			}
 		}
 	}
+	sortSessionsByOrder(w.Sessions, snap.SessionOrder)
 	return w
+}
+
+func sortSessionsByOrder(sessions []*ResolvedSession, order []string) {
+	if len(order) == 0 || len(sessions) < 2 {
+		return
+	}
+	rank := make(map[string]int, len(order))
+	for i, sk := range order {
+		rank[sk] = i
+	}
+	slices.SortStableFunc(sessions, func(a, b *ResolvedSession) int {
+		ra, oka := rank[a.Key]
+		rb, okb := rank[b.Key]
+		switch {
+		case oka && okb:
+			return cmp.Compare(ra, rb)
+		case oka:
+			return -1
+		case okb:
+			return 1
+		}
+		return 0
+	})
 }
 
 func (rw *ResolvedWindow) tiledBlocks() []ResolvedBlock {

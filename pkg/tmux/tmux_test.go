@@ -489,7 +489,7 @@ func TestRealTmux(t *testing.T) {
 	}
 
 	// Formatting and clearing.
-	if text, err := d.FormatPane(ctx, a.PaneID, false, false, 100); err != nil || !strings.Contains(text, "42") {
+	if text, err := d.FormatPane(ctx, a.PaneID, false, false, false, 100); err != nil || !strings.Contains(text, "42") {
 		t.Fatalf("FormatPane = %q, %v", text, err)
 	}
 	if err := d.ClearHistory(ctx, a.PaneID); err != nil {
@@ -670,11 +670,11 @@ func TestRealTmuxCommandsThroughControl(t *testing.T) {
 		t.Fatalf("snapshot through control:\n%+v\nwith a tmux process:\n%+v", got, want)
 	}
 	for _, keep := range []bool{false, true} {
-		g, err := d.FormatPane(ctx, a.PaneID, true, keep, 10)
+		g, err := d.FormatPane(ctx, a.PaneID, true, keep, false, 10)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if w, _ := cli.FormatPane(ctx, a.PaneID, true, keep, 10); g != w || !strings.Contains(g, "x") {
+		if w, _ := cli.FormatPane(ctx, a.PaneID, true, keep, false, 10); g != w || !strings.Contains(g, "x") {
 			t.Fatalf("capture through control %q, with a tmux process %q", g, w)
 		}
 	}
@@ -717,7 +717,7 @@ func TestRealTmuxPaste(t *testing.T) {
 		t.Fatal(err)
 	}
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		screen, err := d.FormatPane(ctx, a.PaneID, false, false, 0)
+		screen, err := d.FormatPane(ctx, a.PaneID, false, false, false, 0)
 		if err == nil && strings.Contains(screen, "ready") {
 			break
 		}
@@ -960,7 +960,7 @@ func TestRealTmuxEdgeCases(t *testing.T) {
 		t.Fatal(err)
 	}
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		if s, _ := cli.FormatPane(ctx, a.PaneID, false, false, 0); strings.Contains(s, "ready") {
+		if s, _ := cli.FormatPane(ctx, a.PaneID, false, false, false, 0); strings.Contains(s, "ready") {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -1032,7 +1032,7 @@ func TestRealTmuxEdgeCases(t *testing.T) {
 		t.Fatal(err)
 	}
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		if s, _ := cli.FormatPane(ctx, b.PaneID, false, false, 0); strings.Contains(s, "ready") {
+		if s, _ := cli.FormatPane(ctx, b.PaneID, false, false, false, 0); strings.Contains(s, "ready") {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -1176,14 +1176,14 @@ func TestRealTmuxFormatPaneAlternateScreenOmitsHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		if s, err := d.FormatPane(ctx, a.PaneID, false, false, 0); err == nil && strings.Contains(s, "ALT_VIEW") {
+		if s, err := d.FormatPane(ctx, a.PaneID, false, false, false, 0); err == nil && strings.Contains(s, "ALT_VIEW") {
 			break
 		}
 		if time.Now().After(deadline) {
 			t.Fatal("pane never entered alternate screen")
 		}
 	}
-	gotAlt, err := d.FormatPane(ctx, a.PaneID, false, false, 1000)
+	gotAlt, err := d.FormatPane(ctx, a.PaneID, false, false, false, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1194,14 +1194,14 @@ func TestRealTmuxFormatPaneAlternateScreenOmitsHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		if s, err := d.FormatPane(ctx, a.PaneID, false, false, 0); err == nil && strings.Contains(s, "BACK_NORMAL") {
+		if s, err := d.FormatPane(ctx, a.PaneID, false, false, false, 0); err == nil && strings.Contains(s, "BACK_NORMAL") {
 			break
 		}
 		if time.Now().After(deadline) {
 			t.Fatal("pane never returned to normal screen")
 		}
 	}
-	gotNorm, err := d.FormatPane(ctx, a.PaneID, false, false, 1000)
+	gotNorm, err := d.FormatPane(ctx, a.PaneID, false, false, false, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1282,4 +1282,107 @@ func TestRealTmuxPaneProcesses(t *testing.T) {
 		}
 	}
 	check("over the control connection")
+}
+
+func TestRealTmuxServerOptionSessionOrder(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux is not installed")
+	}
+	t.Setenv("TMUX", "")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	srv, err := StartIsolatedServer(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { srv.Stop(context.Background()) })
+	d := NewCLIDriver(srv.Target)
+
+	// Empty server: Ping works and SessionOrder is empty.
+	info, err := d.Ping(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.SessionOrder != "" {
+		t.Fatalf("initial SessionOrder = %q, want empty", info.SessionOrder)
+	}
+
+	// Set server option @rex_session_order and verify Ping + Snapshot return it.
+	if err := d.SetOption(ctx, "server", "", "@rex_session_order", "$2,$0,$1"); err != nil {
+		t.Fatal(err)
+	}
+	info, err = d.Ping(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.SessionOrder != "$2,$0,$1" {
+		t.Fatalf("Ping SessionOrder = %q, want %q", info.SessionOrder, "$2,$0,$1")
+	}
+	snap, err := d.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(snap.SessionOrder, []string{"$2", "$0", "$1"}) {
+		t.Fatalf("Snapshot SessionOrder = %v, want [$2 $0 $1]", snap.SessionOrder)
+	}
+
+	// Unset server option and verify it clears cleanly.
+	if err := d.SetOption(ctx, "server", "", "@rex_session_order", ""); err != nil {
+		t.Fatal(err)
+	}
+	info, err = d.Ping(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.SessionOrder != "" {
+		t.Fatalf("unset SessionOrder = %q, want empty", info.SessionOrder)
+	}
+}
+
+func TestRealTmuxFormatPaneUnwrap(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux is not installed")
+	}
+	t.Setenv("TMUX", "")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	srv, err := StartIsolatedServer(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { srv.Stop(context.Background()) })
+	d := NewCLIDriver(srv.Target)
+
+	longLine := "BEGIN_" + strings.Repeat("Z", 40) + "_FINISH"
+	a, err := d.NewSession(ctx, SpawnParams{
+		SessionName: "unwrap",
+		Width:       20,
+		Height:      8,
+		Argv:        []string{"sh", "-c", "printf '%s\\n' '" + longLine + "'; exec sleep 60"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if s, err := d.FormatPane(ctx, a.PaneID, false, false, false, 0); err == nil && strings.Contains(s, "_FINISH") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("pane never rendered wrapped line")
+		}
+	}
+	wrapped, err := d.FormatPane(ctx, a.PaneID, false, false, false, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(wrapped, longLine) {
+		t.Fatalf("expected line to be wrapped without -J, got %q", wrapped)
+	}
+	unwrapped, err := d.FormatPane(ctx, a.PaneID, false, false, true, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(unwrapped, longLine) {
+		t.Fatalf("FormatPane with unwrap=true (-J) did not join line:\ngot:  %q\nwant: %q", unwrapped, longLine)
+	}
 }

@@ -19,21 +19,22 @@ type FakeServer struct {
 	SocketPath string
 	Host       string
 
-	mu       sync.Mutex
-	nextSess int
-	nextWin  int
-	nextPane int
-	sessions []*fakeSession
-	windows  map[string]*fakeWindow
-	panes    map[string]*fakePane
-	streams  map[*fakeStream]struct{}
-	watchers map[int]func()
-	nextW    int
-	pings    int
-	clients  []Client
-	fgs      map[string]Foreground // pane id -> foreground, set by SetForeground
-	fgErr    error
-	fgReads  [][]string // the terminals of each Foregrounds call
+	mu         sync.Mutex
+	nextSess   int
+	nextWin    int
+	nextPane   int
+	serverOpts map[string]string
+	sessions   []*fakeSession
+	windows    map[string]*fakeWindow
+	panes      map[string]*fakePane
+	streams    map[*fakeStream]struct{}
+	watchers   map[int]func()
+	nextW      int
+	pings      int
+	clients    []Client
+	fgs        map[string]Foreground // pane id -> foreground, set by SetForeground
+	fgErr      error
+	fgReads    [][]string // the terminals of each Foregrounds call
 }
 
 type fakeSession struct {
@@ -56,27 +57,38 @@ type fakeWindow struct {
 	w, h    int
 }
 
+// FormatCall records the options passed to FakeServer.FormatPane.
+type FormatCall struct {
+	EscapeANSI      bool
+	KeepSpaces      bool
+	Unwrap          bool
+	ScrollbackLines int
+}
+
 type fakePane struct {
-	id      string
-	window  string
-	cwd     string
-	argv    []string
-	line    string
-	env     map[string]string
-	opts    map[string]string
-	input   []byte
-	output  []byte
-	capture PaneCapture
-	title   string
-	cleared int
-	pid     int
-	command string
+	id         string
+	window     string
+	cwd        string
+	argv       []string
+	line       string
+	env        map[string]string
+	opts       map[string]string
+	input      []byte
+	output     []byte
+	capture    PaneCapture
+	title      string
+	cleared    int
+	pid        int
+	command    string
+	hasFormat  bool
+	lastFormat FormatCall
 }
 
 // NewFakeServer returns an empty server.
 func NewFakeServer() *FakeServer {
 	return &FakeServer{
 		SocketPath: "/tmp/fake-tmux.sock",
+		serverOpts: map[string]string{},
 		windows:    map[string]*fakeWindow{},
 		panes:      map[string]*fakePane{},
 		streams:    map[*fakeStream]struct{}{},
@@ -107,7 +119,13 @@ func (f *FakeServer) Ping(context.Context) (ServerInfo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.pings++
-	return ServerInfo{PID: 4242, SocketPath: f.SocketPath, Version: "3.8", Host: f.Host}, nil
+	return ServerInfo{
+		PID:          4242,
+		SocketPath:   f.SocketPath,
+		Version:      "3.8",
+		Host:         f.Host,
+		SessionOrder: f.serverOpts["@rex_session_order"],
+	}, nil
 }
 
 func (f *FakeServer) newPaneLocked(win *fakeWindow, p SpawnParams) *fakePane {
@@ -252,6 +270,11 @@ func (f *FakeServer) SetOption(_ context.Context, scope, target, key, val string
 	f.changed(func() {
 		var m map[string]string
 		switch scope {
+		case "server":
+			if f.serverOpts == nil {
+				f.serverOpts = map[string]string{}
+			}
+			m = f.serverOpts
 		case "session":
 			var s *fakeSession
 			if s, err = f.sessionLocked(target); err == nil {
@@ -555,11 +578,20 @@ func (f *FakeServer) SwapPane(_ context.Context, src, dst string) error {
 		wa, wb := f.windows[a.window], f.windows[b.window]
 		if wa == wb {
 			swapLeaf(wa.tree, a.id, b.id)
+			wa.zoomed = false
 			return
 		}
 		swapLeaf(wa.tree, a.id, b.id)
 		swapLeaf(wb.tree, a.id, b.id)
 		a.window, b.window = b.window, a.window
+		if wa.active == a.id {
+			wa.active = b.id
+		}
+		if wb.active == b.id {
+			wb.active = a.id
+		}
+		wa.zoomed = false
+		wb.zoomed = false
 	})
 	return err
 }
@@ -728,14 +760,26 @@ func (f *FakeServer) Paste(_ context.Context, paneID string, data []byte) error 
 	return nil
 }
 
-func (f *FakeServer) FormatPane(_ context.Context, paneID string, _, _ bool, _ int) (string, error) {
+func (f *FakeServer) FormatPane(_ context.Context, paneID string, escapeANSI, keepSpaces, unwrap bool, scrollbackLines int) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	p, err := f.paneLocked(paneID)
 	if err != nil {
 		return "", err
 	}
+	p.hasFormat = true
+	p.lastFormat = FormatCall{EscapeANSI: escapeANSI, KeepSpaces: keepSpaces, Unwrap: unwrap, ScrollbackLines: scrollbackLines}
 	return string(p.output), nil
+}
+
+// LastFormat returns the arguments of the most recent FormatPane call for paneID.
+func (f *FakeServer) LastFormat(paneID string) (FormatCall, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if p := f.panes[paneID]; p != nil && p.hasFormat {
+		return p.lastFormat, true
+	}
+	return FormatCall{}, false
 }
 
 func (f *FakeServer) ClearHistory(_ context.Context, paneID string) error {
@@ -806,7 +850,7 @@ func (f *FakeServer) layoutString(c *LayoutCell, g cellGeom) string {
 func (f *FakeServer) Snapshot(context.Context) (Snapshot, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	snap := Snapshot{Host: f.Host}
+	snap := Snapshot{Host: f.Host, SessionOrder: parseSessionOrder(f.serverOpts["@rex_session_order"])}
 	for _, s := range f.sessions {
 		snap.Sessions = append(snap.Sessions, Session{ID: s.id, Name: s.name, Created: s.created, RexLabel: s.opts["@rex_session_label"], RexSyncedName: s.opts["@rex_synced_name"]})
 		for i, wid := range s.windows {
@@ -935,11 +979,13 @@ func (f *FakeServer) Spawned(paneID string) (cwd string, argv []string, line str
 	return p.cwd, slices.Clone(p.argv), p.line, p.env, true
 }
 
-// Option reads a user option of a pane, window or session.
+// Option reads a user option of a server, pane, window or session.
 func (f *FakeServer) Option(scope, target, key string) string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	switch scope {
+	case "server":
+		return f.serverOpts[key]
 	case "pane":
 		if p := f.panes[target]; p != nil {
 			return p.opts[key]

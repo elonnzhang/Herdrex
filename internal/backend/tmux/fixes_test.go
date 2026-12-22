@@ -383,7 +383,7 @@ func TestRenderInitialSnapshotPreservesSpaceBeforeCursor(t *testing.T) {
 		t.Fatal(err)
 	}
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		if s, err := d.FormatPane(ctx, a.PaneID, false, false, 0); err == nil && strings.Contains(s, "btop") {
+		if s, err := d.FormatPane(ctx, a.PaneID, false, false, false, 0); err == nil && strings.Contains(s, "btop") {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -396,7 +396,7 @@ func TestRenderInitialSnapshotPreservesSpaceBeforeCursor(t *testing.T) {
 	if err := d.ResizeWindow(ctx, a.WindowID, 40, 5); err != nil {
 		t.Fatal(err)
 	}
-	screen, err := d.FormatPane(ctx, a.PaneID, false, false, 0)
+	screen, err := d.FormatPane(ctx, a.PaneID, false, false, false, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -434,7 +434,7 @@ func TestRenderInitialSnapshotPreservesCarriedSGR(t *testing.T) {
 		t.Fatal(err)
 	}
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		if s, err := d.FormatPane(ctx, src.PaneID, false, false, 0); err == nil && strings.Contains(s, "333333333333") {
+		if s, err := d.FormatPane(ctx, src.PaneID, false, false, false, 0); err == nil && strings.Contains(s, "333333333333") {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -471,7 +471,7 @@ func TestRenderInitialSnapshotPreservesCarriedSGR(t *testing.T) {
 		t.Fatal(err)
 	}
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		if s, err := d.FormatPane(ctx, dst.PaneID, false, false, 0); err == nil && strings.Contains(s, "333333333333") {
+		if s, err := d.FormatPane(ctx, dst.PaneID, false, false, false, 0); err == nil && strings.Contains(s, "333333333333") {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -479,11 +479,11 @@ func TestRenderInitialSnapshotPreservesCarriedSGR(t *testing.T) {
 		}
 	}
 
-	want, err := d.FormatPane(ctx, src.PaneID, true, true, 0)
+	want, err := d.FormatPane(ctx, src.PaneID, true, true, false, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := d.FormatPane(ctx, dst.PaneID, true, true, 0)
+	got, err := d.FormatPane(ctx, dst.PaneID, true, true, false, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

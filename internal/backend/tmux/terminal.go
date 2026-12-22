@@ -30,7 +30,8 @@ func (b *Backend) TerminalFormat(ctx context.Context, _ *server.Client, t backen
 		return nil, badRequest("unsupported format " + format)
 	}
 	trim := p.Trim != nil && *p.Trim
-	text, err := b.D.FormatPane(ctx, addr, format == "vt" || format == "html", !trim, scrollbackLines)
+	unwrap := p.Unwrap != nil && *p.Unwrap
+	text, err := b.D.FormatPane(ctx, addr, format == "vt" || format == "html", !trim, unwrap, scrollbackLines)
 	if err != nil {
 		return nil, tmuxError(err)
 	}
@@ -130,11 +131,20 @@ func (b *Backend) TerminalProgramStatus(ctx context.Context, _ *server.Client, t
 }
 
 // TerminalClear clears the pane's history and the screens of the viewers.
-// Nothing is typed into the pane.
+// Nothing is typed into the pane. While a full-screen program is using the
+// alternate screen, clear is a no-op so it does not wipe or desynchronize
+// the viewer.
 func (b *Backend) TerminalClear(ctx context.Context, _ *server.Client, t backend.BlockTarget) error {
 	addr, _, err := b.checkBlockInSession(ctx, t.SessionID, t.BlockID)
 	if err != nil {
 		return err
+	}
+	blk, err := b.freshBlock(ctx, addr)
+	if err != nil {
+		return err
+	}
+	if blk.Pane.AlternateOn {
+		return nil
 	}
 	if err := b.D.ClearHistory(ctx, addr); err != nil {
 		return tmuxError(err)

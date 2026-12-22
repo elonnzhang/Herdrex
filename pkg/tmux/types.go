@@ -14,6 +14,8 @@ type ServerInfo struct {
 	// Host is the host name of tmux's machine, which tmux gives a pane as
 	// its title until a program sets one.
 	Host string
+	// SessionOrder is the raw value of the server option @rex_session_order.
+	SessionOrder string
 }
 
 // Session is a tmux session. The Rex fields are user options herdrex keeps.
@@ -78,10 +80,11 @@ type Pane struct {
 // Snapshot is every session, window and pane of a server, and the host
 // name of its machine (#{host}).
 type Snapshot struct {
-	Sessions []Session
-	Windows  []Window
-	Panes    []Pane
-	Host     string
+	Sessions     []Session
+	Windows      []Window
+	Panes        []Pane
+	Host         string
+	SessionOrder []string
 }
 
 // PaneCapture is what a viewer needs to paint a pane before live output.
@@ -165,8 +168,8 @@ type Driver interface {
 	NewSession(ctx context.Context, p SpawnParams) (SpawnResult, error)
 	KillSession(ctx context.Context, sessionID string) error
 	RenameSession(ctx context.Context, sessionID, newName string) error
-	// SetOption sets a user option; scope is "session", "window" or "pane".
-	// An empty val unsets it.
+	// SetOption sets a user option; scope is "server", "session", "window" or
+	// "pane". An empty val unsets it. target is ignored when scope is "server".
 	SetOption(ctx context.Context, scope, target, key, val string) error
 	NewWindow(ctx context.Context, p SpawnParams) (SpawnResult, error)
 	KillWindow(ctx context.Context, windowID string) error
@@ -190,7 +193,7 @@ type Driver interface {
 	SetZoom(ctx context.Context, windowID, paneID string, wantZoom bool) error
 	SendBytes(ctx context.Context, paneID string, data []byte) error
 	Paste(ctx context.Context, paneID string, data []byte) error
-	FormatPane(ctx context.Context, paneID string, escapeANSI, keepSpaces bool, scrollbackLines int) (string, error)
+	FormatPane(ctx context.Context, paneID string, escapeANSI, keepSpaces, unwrap bool, scrollbackLines int) (string, error)
 	ClearHistory(ctx context.Context, paneID string) error
 	OpenSessionStream(ctx context.Context, sessionID string) (SessionStreamConn, error)
 	// Foregrounds reads the foreground process of each of the terminals,

@@ -294,6 +294,11 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 	}()
 
 	np := spawnParams(sp0)
+	if specs[0].layout.Obj("split") != nil {
+		// Leave room for nested splits to be created before ClaimCreated applies
+		// the target window size computed from each leaf's WantSize.
+		np.Width, np.Height = 0, 0
+	}
 	np.SessionName, np.WindowName = tmuxName, specs[0].label
 	res0, err := b.D.NewSession(ctx, np)
 	if err != nil {
@@ -326,7 +331,7 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 	}
 	var wins []createdWin
 	var allBlocks []string
-	blocks, _, err := b.fillLayout(ctx, res0.PaneID, specs[0].layout, sp0.cwd)
+	blocks, _, err := b.fillLayout(ctx, c, res0.PaneID, specs[0].layout, sp0.cwd)
 	created = append(created, blocks...)
 	if err != nil {
 		rollback()
@@ -343,7 +348,7 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 			rollback()
 			return nil, tmuxError(err)
 		}
-		blocks, _, err := b.fillLayout(ctx, wres.PaneID, spec.layout, sp.cwd)
+		blocks, _, err := b.fillLayout(ctx, c, wres.PaneID, spec.layout, sp.cwd)
 		created = append(created, blocks...)
 		if err != nil {
 			rollback()
@@ -421,15 +426,16 @@ func (b *Backend) SessionMove(ctx context.Context, _ *server.Client, p *backend.
 	if err != nil {
 		return err
 	}
-	b.mu.Lock()
 	next, ok := backend.ReorderList(sessionKeys(w), sk, before)
-	if ok {
-		b.wantSessOrd = next
-	}
-	b.mu.Unlock()
 	if !ok {
 		return rex.NewError(rex.CodeSessionNotFound, "unknown session", 404)
 	}
+	if err := b.D.SetOption(ctx, "server", "", "@rex_session_order", strings.Join(next, ",")); err != nil {
+		return tmuxError(err)
+	}
+	b.mu.Lock()
+	b.wantSessOrd = next
+	b.mu.Unlock()
 	_ = b.Refresh(ctx)
 	return nil
 }
@@ -480,7 +486,7 @@ func (b *Backend) SessionNewWindow(ctx context.Context, c *server.Client, p *bac
 	if err != nil {
 		return nil, tmuxError(err)
 	}
-	blocks, _, err := b.fillLayout(ctx, res.PaneID, layout, sp0.cwd)
+	blocks, _, err := b.fillLayout(ctx, c, res.PaneID, layout, sp0.cwd)
 	if err != nil {
 		_ = b.D.KillWindow(ctx, res.WindowID)
 		b.forgetThemes(blocks)
@@ -771,7 +777,7 @@ func (b *Backend) SessionNewSplit(ctx context.Context, c *server.Client, p *back
 	if err != nil {
 		return nil, tmuxError(err)
 	}
-	blocks, nested, err := b.fillLayout(ctx, res.PaneID, layout, sp0.cwd)
+	blocks, nested, err := b.fillLayout(ctx, c, res.PaneID, layout, sp0.cwd)
 	if err != nil {
 		for _, pair := range slices.Backward(nested) {
 			_ = b.D.KillPane(ctx, pair[1])
@@ -1076,6 +1082,39 @@ func (b *Backend) SessionZoomBlock(ctx context.Context, _ *server.Client, p *bac
 	return &backend.SessionZoomBlockResult{BlockID: bid, Zoomed: zoomed, Revision: rev}, nil
 }
 
+type floatMeta struct {
+	parent    string
+	layer     string
+	bounds    [4]float64
+	minimized bool
+	z         int
+}
+
+func floatMetaOf(win *ResolvedWindow, blk *ResolvedBlock) floatMeta {
+	fl, _ := win.floatOf(blk.Addr)
+	return floatMeta{
+		parent:    cmp.Or(blk.Pane.FloatParent, win.Key),
+		layer:     fl.LayerID,
+		bounds:    fl.Bounds,
+		minimized: fl.Minimized,
+		z:         blk.Pane.FloatZ,
+	}
+}
+
+func (b *Backend) applyFloatMeta(ctx context.Context, addr string, m floatMeta) error {
+	if err := b.setFloat(ctx, addr, m.parent, m.layer, m.bounds, m.z); err != nil {
+		return err
+	}
+	minVal := ""
+	if m.minimized {
+		minVal = "1"
+	}
+	if err := b.D.SetOption(ctx, "pane", addr, "@rex_float_min", minVal); err != nil {
+		return tmuxError(err)
+	}
+	return nil
+}
+
 func (b *Backend) SessionSwapBlocks(ctx context.Context, _ *server.Client, p *backend.SessionSwapBlocksParams) (*backend.SessionSwapBlocksResult, error) {
 	a, _, err := b.checkBlockInSession(ctx, p.SessionID, backend.Val(p.BlockID))
 	if err != nil {
@@ -1085,20 +1124,99 @@ func (b *Backend) SessionSwapBlocks(ctx context.Context, _ *server.Client, p *ba
 	if err != nil {
 		return nil, err
 	}
-	wkA, wkO := w.WinOf[a], w.WinOf[o]
-	if wkA == "" || wkA != wkO {
-		return nil, badRequest("blocks must be in the same window")
-	}
-	if w.ByAddr[a].Float || w.ByAddr[o].Float {
-		return nil, badRequest("cannot swap floating blocks")
-	}
 	if a == o {
 		return nil, badRequest("cannot swap blocks")
 	}
-	if err := b.D.SwapPane(ctx, a, o); err != nil {
-		return nil, tmuxError(err)
+	wkA, wkO := w.WinOf[a], w.WinOf[o]
+	sk := w.SessOf[a]
+	if wkA == "" || wkO == "" || sk == "" || sk != w.SessOf[o] {
+		return nil, badRequest("blocks must be in the same session")
 	}
-	return revision(b.settle(ctx, w.SessOf[a])), nil
+	blkA, blkO := w.ByAddr[a], w.ByAddr[o]
+	winA, winO := w.ByWin[wkA], w.ByWin[wkO]
+	var metaA, metaO *floatMeta
+	if blkA.Float {
+		m := floatMetaOf(winA, blkA)
+		metaA = &m
+	}
+	if blkO.Float {
+		m := floatMetaOf(winO, blkO)
+		metaO = &m
+	}
+	if !blkA.Float && winA.Tmux.Zoomed && len(winA.tiledBlocks()) > 1 {
+		_ = b.D.SetZoom(ctx, winA.TmuxID, winA.Primary, false)
+	}
+	if !blkO.Float && winO.Tmux.Zoomed && winO.Key != winA.Key && len(winO.tiledBlocks()) > 1 {
+		_ = b.D.SetZoom(ctx, winO.TmuxID, winO.Primary, false)
+	}
+	// Keep Refresh from reading the server between SwapPane and transferring
+	// @rex_float_* user options between the swapped panes.
+	swapped := func() error {
+		b.transferMu.Lock()
+		defer b.transferMu.Unlock()
+		if err := b.D.SwapPane(ctx, a, o); err != nil {
+			return tmuxError(err)
+		}
+		if metaO != nil {
+			if err := b.applyFloatMeta(ctx, a, *metaO); err != nil {
+				return err
+			}
+		} else if metaA != nil {
+			if err := b.clearFloat(ctx, a); err != nil {
+				return err
+			}
+		}
+		if metaA != nil {
+			if err := b.applyFloatMeta(ctx, o, *metaA); err != nil {
+				return err
+			}
+		} else if metaO != nil {
+			if err := b.clearFloat(ctx, o); err != nil {
+				return err
+			}
+		}
+		return nil
+	}()
+	if swapped != nil {
+		_ = b.Refresh(ctx)
+		return nil, swapped
+	}
+	var selectTiled string
+	b.mu.Lock()
+	for _, key := range []string{wkA, wkO} {
+		if ws := b.wins[key]; ws != nil {
+			if ws.ZoomedAddr == a || ws.ZoomedAddr == o {
+				ws.ZoomedAddr = ""
+			}
+			if ws.FloatZoomAddr == a || ws.FloatZoomAddr == o {
+				ws.FloatZoomAddr = ""
+			}
+		}
+	}
+	if wkA != wkO {
+		if wsA := b.wins[wkA]; wsA != nil && wsA.Focused == a {
+			wsA.Focused = o
+		}
+		if wsO := b.wins[wkO]; wsO != nil && wsO.Focused == o {
+			wsO.Focused = a
+		}
+	} else if ws := b.wins[wkA]; ws != nil {
+		switch {
+		case ws.Focused == a && metaO != nil && metaO.minimized:
+			ws.Focused = o
+		case ws.Focused == o && metaA != nil && metaA.minimized:
+			ws.Focused = a
+		case ws.Focused == a && metaA != nil && metaO == nil:
+			selectTiled = a
+		case ws.Focused == o && metaO != nil && metaA == nil:
+			selectTiled = o
+		}
+	}
+	b.mu.Unlock()
+	if selectTiled != "" {
+		_ = b.D.SelectPane(ctx, selectTiled, false)
+	}
+	return revision(b.settle(ctx, sk)), nil
 }
 
 // edgeLeaf is a pane of the cell that touches its far edge along dir.
@@ -1317,7 +1435,7 @@ func (b *Backend) SessionNewLayer(ctx context.Context, c *server.Client, p *back
 		_ = b.D.KillWindow(ctx, res.WindowID)
 		return nil, err
 	}
-	blocks, _, err := b.fillLayout(ctx, res.PaneID, layout, sp0.cwd)
+	blocks, _, err := b.fillLayout(ctx, c, res.PaneID, layout, sp0.cwd)
 	if err != nil {
 		_ = b.D.KillWindow(ctx, res.WindowID)
 		b.forgetThemes(blocks)

@@ -250,6 +250,9 @@ func (b *Backend) refreshAfter(ctx context.Context, t time.Duration) error {
 
 	b.mu.Lock()
 	prev := b.world
+	if len(snap.SessionOrder) > 0 {
+		b.wantSessOrd = slices.Clone(snap.SessionOrder)
+	}
 	b.reconcileLocked(world)
 	b.applyOrderingLocked(world)
 	b.world = world
@@ -328,26 +331,7 @@ func (b *Backend) reconcileLocked(w *World) {
 // applyOrderingLocked respects user-reordered sessions (session.move) while
 // appending new ones deterministically.
 func (b *Backend) applyOrderingLocked(w *World) {
-	if len(b.wantSessOrd) == 0 || len(w.Sessions) < 2 {
-		return
-	}
-	rank := make(map[string]int, len(b.wantSessOrd))
-	for i, sk := range b.wantSessOrd {
-		rank[sk] = i
-	}
-	slices.SortStableFunc(w.Sessions, func(a, b *ResolvedSession) int {
-		ra, oka := rank[a.Key]
-		rb, okb := rank[b.Key]
-		switch {
-		case oka && okb:
-			return cmp.Compare(ra, rb)
-		case oka:
-			return -1
-		case okb:
-			return 1
-		}
-		return 0
-	})
+	sortSessionsByOrder(w.Sessions, b.wantSessOrd)
 }
 
 func (b *Backend) stateLocked(key string) *windowState {
