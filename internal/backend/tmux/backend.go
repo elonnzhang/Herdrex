@@ -15,6 +15,7 @@ import (
 	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/pkg/rex"
 	"github.com/elonnzhang/herdrex/pkg/rex/server"
+	"github.com/elonnzhang/herdrex/pkg/rex/termcodec"
 	tmuxctl "github.com/elonnzhang/herdrex/pkg/tmux"
 )
 
@@ -985,7 +986,7 @@ func (b *Backend) sessionOfAddr(addr string) string {
 func (b *Backend) writeTerminalPaste(ctx context.Context, addr, text string) error {
 	// Paste drops NULs, which set-buffer cannot hold, so a paste of NULs
 	// alone has nothing to send.
-	safe := strings.ReplaceAll(backend.SanitizePasteText(text), "\x00", "")
+	safe := strings.ReplaceAll(termcodec.SanitizePasteText(text), "\x00", "")
 	if safe == "" {
 		return nil
 	}
@@ -1002,7 +1003,7 @@ func (b *Backend) TerminalWrite(ctx context.Context, _ *server.Client, t backend
 	if err != nil {
 		return nil, err
 	}
-	if inner, ok := backend.UnwrapBracketedPaste(p.Data); ok {
+	if inner, ok := termcodec.UnwrapBracketedPaste(p.Data); ok {
 		// Common pastes uploaded paths this way; whether the pane gets the
 		// markers depends on what its program asked for.
 		if err := b.writeTerminalPaste(ctx, addr, inner); err != nil {
@@ -1021,34 +1022,22 @@ func (b *Backend) BlockEvent(ctx context.Context, _ *server.Client, p *backend.B
 	if err != nil {
 		return err
 	}
-	payload := backend.PayloadOf(p.Event.Payload)
-	switch p.Event.Type {
-	case "paste":
-		return b.writeTerminalPaste(ctx, addr, payload.Str("text"))
-	case "key":
-		k := payload
-		if inner := k.Obj("key"); inner != nil {
-			k = inner
-		}
-		return b.writeTerminalInput(ctx, addr, backend.EncodeRexKey(k))
-	case "mouse":
-		if seq := b.paneMouseMode(addr).Encode(backend.EncodeMouseEvent(payload)); len(seq) > 0 {
-			return b.writeTerminalInput(ctx, addr, seq)
-		}
-		return nil
-	case "wheel":
-		seq, err := backend.EncodeWheelEvent(payload)
+	if p.Event.Type == "paste" {
+		ev, err := termcodec.ParsePasteEvent(p.Event.Payload)
 		if err != nil {
 			return err
 		}
-		if seq = b.paneMouseMode(addr).Encode(seq); len(seq) > 0 {
-			return b.writeTerminalInput(ctx, addr, seq)
-		}
-		return nil
-	case "focus":
-		return nil
+		return b.writeTerminalPaste(ctx, addr, ev.Text)
 	}
-	return badRequest("unsupported block event type " + p.Event.Type)
+	var mode termcodec.MouseMode
+	if p.Event.Type == "mouse" || p.Event.Type == "wheel" {
+		mode = b.paneMouseMode(addr)
+	}
+	seq, err := termcodec.EncodeBlockEvent(p.Event, mode, false)
+	if err != nil || len(seq) == 0 {
+		return err
+	}
+	return b.writeTerminalInput(ctx, addr, seq)
 }
 
 func (b *Backend) ClientKey(ctx context.Context, _ *server.Client, p *backend.ClientKeyParams) (*backend.ClientKeyResult, error) {
@@ -1070,11 +1059,11 @@ func (b *Backend) ClientKey(ctx context.Context, _ *server.Client, p *backend.Cl
 		addr = a
 	}
 	for _, chord := range p.Prefix {
-		if err := b.writeTerminalInput(ctx, addr, backend.EncodeKeyChord(chord)); err != nil {
+		if err := b.writeTerminalInput(ctx, addr, termcodec.EncodeKeyChord(chord)); err != nil {
 			return &backend.ClientKeyResult{}, err
 		}
 	}
-	if err := b.writeTerminalInput(ctx, addr, backend.EncodeRexKey(backend.KeyParams(p.Key))); err != nil {
+	if err := b.writeTerminalInput(ctx, addr, termcodec.EncodeKey(termcodec.KeyEventFromAPI(p.Key))); err != nil {
 		return &backend.ClientKeyResult{}, err
 	}
 	return &backend.ClientKeyResult{}, nil

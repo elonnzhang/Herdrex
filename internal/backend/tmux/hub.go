@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/elonnzhang/herdrex/internal/backend"
+	"github.com/elonnzhang/herdrex/pkg/rex/termcodec"
 	tmuxctl "github.com/elonnzhang/herdrex/pkg/tmux"
 )
 
@@ -111,8 +111,8 @@ type paneMonitor struct {
 	refs    int
 	seeded  bool
 	preSeed [][]byte
-	mouse   backend.MouseModes
-	osc52   backend.OSC52Parser
+	mouse   termcodec.MouseModes
+	osc52   termcodec.OSC52Parser
 	osc7501 osc7501Parser
 	viewers map[*viewer]struct{}
 	cancel  func()
@@ -167,7 +167,7 @@ func (m *paneMonitor) initFromCapture(capt tmuxctl.PaneCapture, cancel func()) {
 	m.dispatchParsed(clips, words)
 }
 
-func (m *paneMonitor) mouseMode() backend.MouseMode {
+func (m *paneMonitor) mouseMode() termcodec.MouseMode {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.mouse.Mode()
@@ -483,17 +483,17 @@ func (b *Backend) notifyPane(addr string, n notice) {
 }
 
 // paneMouseMode is the mouse reporting the pane's program asked for.
-func (b *Backend) paneMouseMode(addr string) backend.MouseMode {
+func (b *Backend) paneMouseMode(addr string) termcodec.MouseMode {
 	if m := b.monitor(addr); m != nil {
 		return m.mouseMode()
 	}
 	if w := b.snapshot(); w != nil {
 		if blk := w.ByAddr[addr]; blk != nil {
 			p := blk.Pane
-			return backend.MouseModeOf(p.MouseAny, p.MouseButton, p.MouseAll, p.MouseSGR)
+			return termcodec.MouseModeOf(p.MouseAny, p.MouseButton, p.MouseAll, p.MouseSGR)
 		}
 	}
-	return backend.MouseMode{}
+	return termcodec.MouseMode{}
 }
 
 // resizeHubWindow gives the tmux window the size the control connection asks

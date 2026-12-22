@@ -1,4 +1,4 @@
-package backend
+package termcodec
 
 import (
 	"fmt"

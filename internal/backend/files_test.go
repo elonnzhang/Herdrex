@@ -19,6 +19,7 @@ import (
 	"github.com/elonnzhang/herdrex/pkg/rex"
 	"github.com/elonnzhang/herdrex/pkg/rex/client"
 	"github.com/elonnzhang/herdrex/pkg/rex/server"
+	"github.com/elonnzhang/herdrex/pkg/rex/termcodec"
 	"github.com/elonnzhang/herdrex/pkg/rex/termstream"
 )
 
@@ -121,8 +122,8 @@ func TestFiles(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	paste := o.writtenTo("b1")
-	paths, ok := strings.CutPrefix(paste, pasteStart)
-	paths, ok2 := strings.CutSuffix(paths, pasteEnd)
+	paths, ok := strings.CutPrefix(paste, termcodec.PasteStart)
+	paths, ok2 := strings.CutSuffix(paths, termcodec.PasteEnd)
 	first, second, ok3 := strings.Cut(paths, " ")
 	if !ok || !ok2 || !ok3 || filepath.Base(first) != "one.txt" || !strings.HasSuffix(second, "/two words.txt'") {
 		t.Fatalf("pasted %q; want both paths in order, the second quoted", paste)
@@ -185,7 +186,7 @@ func TestBlobsAndClipboard(t *testing.T) {
 		t.Fatalf("blob_read = %+v, %v", r, err)
 	}
 
-	var p OSC52Parser
+	var p termcodec.OSC52Parser
 	for _, b64 := range p.Feed([]byte("x\x1b]52;c;aGk=\x07y")) {
 		o.ClipboardWritten("s1", "b1", b64)
 	}
@@ -276,10 +277,10 @@ func TestCommonBlockValidation(t *testing.T) {
 // A bare ESC before a multi-byte character drops the ESC, not the
 // character, and Page counts the same bytes blob_read serves.
 func TestBareEscapeAndPageUTF8(t *testing.T) {
-	if got := StripANSI("a\x1b中b"); got != "a中b" {
+	if got := termcodec.StripANSI("a\x1b中b"); got != "a中b" {
 		t.Fatalf("StripANSI = %q; want a中b", got)
 	}
-	if got := StripANSI("a\x1b(Bb\x1bMc"); got != "abc" {
+	if got := termcodec.StripANSI("a\x1b(Bb\x1bMc"); got != "abc" {
 		t.Fatalf("StripANSI = %q; want abc", got)
 	}
 	o, dial, _ := serveFiles(t)

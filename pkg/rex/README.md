@@ -18,6 +18,7 @@ It provides two halves backed by one schema-generated type contract:
 | `pkg/rex/client` | Rex control & data client (`Dial`, `DialEnv`, reconnect, bounded/optional events, 12 categorized typed sub-objects, terminal streams & resume, bytes upload/download). |
 | `pkg/rex/server` | Rex HTTP/WebSocket server (`/api/control`, `/api/data`, `/api/help`, `/llms.txt`), `Backend` interface, `Unsupported` default embedding, `NewWithBackend` / `Register`, middleware, typed event emitters, `slog.Logger`, and `PrincipalFunc`. |
 | `pkg/rex/termstream` | `rex.data.terminal.v1` binary handshake frames, nonce-authenticated APC control messages (`resize`, `theme`, `child_exited`), streaming `Decoder`, and embedded `BlankSnapshot`. |
+| `pkg/rex/termcodec` | Rex terminal input/output codec: encodes Rex key/chord/mouse/wheel/paste events into VT/xterm PTY bytes, tracks DECSET mouse/paste modes, parses streaming OSC 52 clipboard writes, and formats ANSI output to plain text or HTML. |
 
 ## Quick Start: Client SDK
 
@@ -225,6 +226,25 @@ func main() {
 - **Extensibility**: `server.WithMiddleware(...)` wraps control handlers, `server.WithHelp(...)` overrides the `/api/help` schema document, `srv.Handle(...)` adds custom methods, and `srv.UploadTicket` / `srv.DownloadTicket` mint one-time data tickets.
 
 See [example_test.go](example_test.go) for a runnable end-to-end server + client example.
+
+## Terminal Codec (`pkg/rex/termcodec`)
+
+`pkg/rex/termcodec` bridges Rex terminal events and raw VT/xterm PTY byte streams with two clearly separated halves:
+
+1. **Input encoding (Rex → PTY)**: strongly-typed `KeyEvent` / `MouseEvent` / `WheelEvent` / `PasteEvent` / `FocusEvent`, `EncodeKey`, `EncodeKeyChord`, `EncodeMouse`, `EncodeWheel`, `EncodePasteFor`, and the one-line `EncodeBlockEvent` dispatcher for `block.event`:
+   ```go
+   seq, err := termcodec.EncodeBlockEvent(p.Event, mouseModes.Mode(), mouseModes.PasteEnabled())
+   if err != nil {
+       return err
+   }
+   if len(seq) > 0 {
+       _, _ = ptyFile.Write(seq)
+   }
+   ```
+2. **Output decoding & formatting (PTY → Rex)**:
+   - `MouseModes` — tracks DECSET 1000/1002/1003/1006 (mouse reporting) and 2004 (bracketed paste) from PTY output, resetting on RIS/DECSTR.
+   - `OSC52Parser` + `DecodeOSC52Base64` — extracts OSC 52 clipboard payloads across chunk boundaries.
+   - `StripANSI`, `TrimTrailingSpaces`, `ANSIToHTML` — formats terminal text for `com.superlogical.terminal.format`.
 
 ## View Model (`view.go`)
 

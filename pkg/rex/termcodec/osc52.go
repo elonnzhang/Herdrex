@@ -1,4 +1,4 @@
-package backend
+package termcodec
 
 import (
 	"bytes"
@@ -7,9 +7,8 @@ import (
 )
 
 const (
-	maxClipboardText = 64 << 10
-	maxOSC52Payload  = 6 << 20 // covers > 4 MiB decoded base64 without unbounded growth
-	maxOSC52SelLen   = 64
+	maxOSC52Payload = 6 << 20 // covers > 4 MiB decoded base64 without unbounded growth
+	maxOSC52SelLen  = 64
 )
 
 type osc52State uint8
@@ -166,7 +165,9 @@ func (p *OSC52Parser) Feed(data []byte) []string {
 	return out
 }
 
-func decodeOSC52Base64(b64 string) ([]byte, error) {
+// DecodeOSC52Base64 decodes an OSC 52 base64 payload, accepting both standard
+// padded and unpadded base64.
+func DecodeOSC52Base64(b64 string) ([]byte, error) {
 	if b64 == "" {
 		return nil, nil
 	}

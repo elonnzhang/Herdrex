@@ -18,6 +18,7 @@ import (
 	hcctl "github.com/elonnzhang/herdrex/pkg/hc"
 	"github.com/elonnzhang/herdrex/pkg/rex"
 	"github.com/elonnzhang/herdrex/pkg/rex/server"
+	"github.com/elonnzhang/herdrex/pkg/rex/termcodec"
 )
 
 // Version is reported as server.version rex_version.
@@ -943,7 +944,7 @@ func (b *Backend) writeTerminalPaste(ctx context.Context, addr, block, text stri
 		return hcError(err)
 	}
 	h.waitPrimed(ctx)
-	if err := h.writeInput(backend.EncodePasteFor(text, h.reportsBracketedPaste())); err != nil {
+	if err := h.writeInput(termcodec.EncodePasteFor(text, h.reportsBracketedPaste())); err != nil {
 		return hcError(err)
 	}
 	return nil
@@ -954,7 +955,7 @@ func (b *Backend) TerminalWrite(ctx context.Context, _ *server.Client, t backend
 	if err != nil {
 		return nil, err
 	}
-	if inner, ok := backend.UnwrapBracketedPaste(p.Data); ok {
+	if inner, ok := termcodec.UnwrapBracketedPaste(p.Data); ok {
 		// Common pastes uploaded paths wrapped in bracketed paste markers;
 		// unwrap and re-encode according to the terminal's DECSET 2004 state.
 		if err := b.writeTerminalPaste(ctx, addr, t.BlockID, inner); err != nil {
@@ -973,51 +974,33 @@ func (b *Backend) BlockEvent(ctx context.Context, _ *server.Client, p *backend.B
 	if err != nil {
 		return err
 	}
-	payload := backend.PayloadOf(p.Event.Payload)
-	switch p.Event.Type {
-	case "paste":
-		return b.writeTerminalPaste(ctx, addr, p.BlockID, payload.Str("text"))
-	case "key":
-		k := payload
-		if inner := k.Obj("key"); inner != nil {
-			k = inner
-		}
-		return b.writeTerminalInput(ctx, addr, p.BlockID, backend.EncodeRexKey(k))
-	case "mouse":
-		h, _, err := b.ensureHub(ctx, addr, p.BlockID, false)
-		if err != nil {
-			return hcError(err)
-		}
-		h.waitPrimed(ctx)
-		if seq := h.mouseMode().Encode(backend.EncodeMouseEvent(payload)); len(seq) > 0 {
-			return b.writeTerminalInput(ctx, addr, p.BlockID, seq)
-		}
-		return nil
-	case "wheel":
-		seq, err := backend.EncodeWheelEvent(payload)
+	if p.Event.Type == "focus" {
+		ev, err := termcodec.ParseFocusEvent(p.Event.Payload)
 		if err != nil {
 			return err
 		}
-		if len(seq) == 0 {
-			return nil
+		if h := b.hub(addr); h != nil {
+			_ = h.stream.Focus(ev.IsFocused())
 		}
+		return nil
+	}
+	var mode termcodec.MouseMode
+	var bracketed bool
+	switch p.Event.Type {
+	case "paste", "mouse", "wheel":
 		h, _, err := b.ensureHub(ctx, addr, p.BlockID, false)
 		if err != nil {
 			return hcError(err)
 		}
 		h.waitPrimed(ctx)
-		if seq = h.mouseMode().Encode(seq); len(seq) > 0 {
-			return b.writeTerminalInput(ctx, addr, p.BlockID, seq)
-		}
-		return nil
-	case "focus":
-		if h := b.hub(addr); h != nil {
-			focused, _ := payload["focused"].(bool)
-			_ = h.stream.Focus(focused)
-		}
-		return nil
+		mode = h.mouseMode()
+		bracketed = h.reportsBracketedPaste()
 	}
-	return badRequest("unsupported block event type " + p.Event.Type)
+	seq, err := termcodec.EncodeBlockEvent(p.Event, mode, bracketed)
+	if err != nil || len(seq) == 0 {
+		return err
+	}
+	return b.writeTerminalInput(ctx, addr, p.BlockID, seq)
 }
 
 func (b *Backend) ClientKey(ctx context.Context, _ *server.Client, p *backend.ClientKeyParams) (*backend.ClientKeyResult, error) {
@@ -1039,11 +1022,11 @@ func (b *Backend) ClientKey(ctx context.Context, _ *server.Client, p *backend.Cl
 		addr, block = a, b.IDs.Rex("block", a)
 	}
 	for _, chord := range p.Prefix {
-		if err := b.writeTerminalInput(ctx, addr, block, backend.EncodeKeyChord(chord)); err != nil {
+		if err := b.writeTerminalInput(ctx, addr, block, termcodec.EncodeKeyChord(chord)); err != nil {
 			return &backend.ClientKeyResult{}, err
 		}
 	}
-	if err := b.writeTerminalInput(ctx, addr, block, backend.EncodeRexKey(backend.KeyParams(p.Key))); err != nil {
+	if err := b.writeTerminalInput(ctx, addr, block, termcodec.EncodeKey(termcodec.KeyEventFromAPI(p.Key))); err != nil {
 		return &backend.ClientKeyResult{}, err
 	}
 	return &backend.ClientKeyResult{}, nil

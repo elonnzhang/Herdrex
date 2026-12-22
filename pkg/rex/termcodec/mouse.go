@@ -1,4 +1,4 @@
-package backend
+package termcodec
 
 import (
 	"bytes"
@@ -9,21 +9,30 @@ import (
 	"github.com/elonnzhang/herdrex/pkg/rex"
 )
 
-func mouseCoords(p P) (col, row int) {
-	var x, y float64
-	if _, ok := p["x"]; ok {
-		x = p.Num("x")
-	} else if _, ok := p["column"]; ok {
-		x = p.Num("column")
-	} else if _, ok := p["col"]; ok {
-		x = p.Num("col")
-	}
-	if _, ok := p["y"]; ok {
-		y = p.Num("y")
-	} else if _, ok := p["row"]; ok {
-		y = p.Num("row")
-	}
-	return max(1, int(x)+1), max(1, int(y)+1)
+// MouseEvent is a Rex mouse input event (from a "mouse" block.event).
+// X and Y are 0-based cell coordinates.
+type MouseEvent struct {
+	Action  string   `json:"action"`
+	Button  string   `json:"button,omitempty"`
+	Buttons []string `json:"buttons,omitempty"`
+	Mods    string   `json:"mods,omitempty"`
+	X       int      `json:"x"`
+	Y       int      `json:"y"`
+}
+
+// WheelEvent is a Rex scroll wheel event (from a "wheel" block.event).
+// X and Y are 0-based cell coordinates.
+type WheelEvent struct {
+	X         int     `json:"x"`
+	Y         int     `json:"y"`
+	DeltaX    float64 `json:"delta_x,omitempty"`
+	DeltaY    float64 `json:"delta_y,omitempty"`
+	DeltaMode string  `json:"delta_mode,omitempty"`
+	Mods      string  `json:"mods,omitempty"`
+}
+
+func mouseCoords(x, y int) (col, row int) {
+	return max(1, x+1), max(1, y+1)
 }
 
 func mouseModBits(mods string) int {
@@ -40,37 +49,18 @@ func mouseModBits(mods string) int {
 	return bits
 }
 
-func motionDragButton(p P) (int, bool) {
-	if m := p.Obj("buttons"); m != nil {
-		for idx, name := range []string{"left", "middle", "right"} {
-			if held, _ := m[name].(bool); held {
-				return idx, true
-			}
-		}
-	}
-	if list, ok := p["buttons"].([]any); ok {
-		for _, v := range list {
-			switch s, _ := v.(string); s {
-			case "left":
-				return 0, true
-			case "middle":
-				return 1, true
-			case "right":
-				return 2, true
-			}
-		}
-	}
-	if s, ok := p["buttons"].(string); ok && s != "" {
-		switch {
-		case strings.Contains(s, "left"):
+func motionDragButton(e MouseEvent) (int, bool) {
+	for _, b := range e.Buttons {
+		switch b {
+		case "left":
 			return 0, true
-		case strings.Contains(s, "middle"):
+		case "middle":
 			return 1, true
-		case strings.Contains(s, "right"):
+		case "right":
 			return 2, true
 		}
 	}
-	switch p.Str("button") {
+	switch e.Button {
 	case "left":
 		return 0, true
 	case "middle":
@@ -81,16 +71,14 @@ func motionDragButton(p P) (int, bool) {
 	return 0, false
 }
 
-// EncodeMouseEvent encodes a Rex mouse event into SGR 1006 escape bytes.
-func EncodeMouseEvent(p P) []byte {
-	action := p.Str("action")
-	col, row := mouseCoords(p)
-	modBits := mouseModBits(p.Str("mods"))
+// EncodeMouse encodes a Rex MouseEvent into SGR 1006 escape bytes.
+func EncodeMouse(e MouseEvent) []byte {
+	col, row := mouseCoords(e.X, e.Y)
+	modBits := mouseModBits(e.Mods)
 
-	buttonName := p.Str("button")
 	btn := -1
 	isWheel := false
-	switch buttonName {
+	switch e.Button {
 	case "left":
 		btn = 0
 	case "middle":
@@ -109,7 +97,7 @@ func EncodeMouseEvent(p P) []byte {
 		btn = 0
 	}
 
-	switch action {
+	switch e.Action {
 	case "down", "press":
 		if btn < 0 {
 			return nil
@@ -126,7 +114,7 @@ func EncodeMouseEvent(p P) []byte {
 		}
 		return fmt.Appendf(nil, "\x1b[<%d;%d;%dM", btn|32|modBits, col, row)
 	case "motion":
-		if dragBtn, held := motionDragButton(p); held {
+		if dragBtn, held := motionDragButton(e); held {
 			return fmt.Appendf(nil, "\x1b[<%d;%d;%dM", dragBtn|32|modBits, col, row)
 		}
 		return fmt.Appendf(nil, "\x1b[<%d;%d;%dM", 35|modBits, col, row)
@@ -137,31 +125,29 @@ func EncodeMouseEvent(p P) []byte {
 	}
 }
 
-// EncodeWheelEvent encodes a Rex wheel event into SGR 1006 mouse wheel bytes.
-func EncodeWheelEvent(p P) ([]byte, error) {
-	switch mode := p.Str("delta_mode"); mode {
+// EncodeWheel encodes a Rex WheelEvent into SGR 1006 mouse wheel bytes.
+func EncodeWheel(e WheelEvent) ([]byte, error) {
+	switch e.DeltaMode {
 	case "", "pixel", "pixels", "line", "lines", "page", "pages":
 	default:
-		return nil, rex.NewError(rex.CodeBadRequest, fmt.Sprintf("unknown wheel delta_mode %q", mode), 400)
+		return nil, rex.NewError(rex.CodeBadRequest, fmt.Sprintf("unknown wheel delta_mode %q", e.DeltaMode), 400)
 	}
-	dx := p.Num("delta_x")
-	dy := p.Num("delta_y")
-	if dx == 0 && dy == 0 {
+	if e.DeltaX == 0 && e.DeltaY == 0 {
 		return nil, nil
 	}
-	col, row := mouseCoords(p)
+	col, row := mouseCoords(e.X, e.Y)
 	var btn int
 	switch {
-	case dy < 0:
+	case e.DeltaY < 0:
 		btn = 64 // wheel up
-	case dy > 0:
+	case e.DeltaY > 0:
 		btn = 65 // wheel down
-	case dx < 0:
+	case e.DeltaX < 0:
 		btn = 66 // wheel left
 	default:
 		btn = 67 // wheel right
 	}
-	btn |= mouseModBits(p.Str("mods"))
+	btn |= mouseModBits(e.Mods)
 	return fmt.Appendf(nil, "\x1b[<%d;%d;%dM", btn, col, row), nil
 }
 

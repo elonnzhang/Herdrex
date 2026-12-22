@@ -9,11 +9,13 @@ import (
 
 	"github.com/elonnzhang/herdrex/pkg/rex"
 	"github.com/elonnzhang/herdrex/pkg/rex/server"
+	"github.com/elonnzhang/herdrex/pkg/rex/termcodec"
 )
 
 const (
 	defaultBlobReadBytes = 49152  // 48 KiB
 	maxBlobReadBytes     = 983040 // 960 KiB
+	maxClipboardText     = 64 << 10
 )
 
 func newBlobStores() (blobs, clipboards *blobStore) {
@@ -111,7 +113,7 @@ func (c *Common) ClipboardWritten(sid, block, b64 string) {
 	if b64 == "?" || c.Srv == nil || c.clipboards == nil {
 		return
 	}
-	raw, err := decodeOSC52Base64(b64)
+	raw, err := termcodec.DecodeOSC52Base64(b64)
 	if err != nil {
 		return
 	}

@@ -10,6 +10,7 @@ import (
 	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/pkg/rex"
 	"github.com/elonnzhang/herdrex/pkg/rex/server"
+	"github.com/elonnzhang/herdrex/pkg/rex/termcodec"
 )
 
 const scrollbackLines = 1000
@@ -33,13 +34,13 @@ func (b *Backend) TerminalFormat(ctx context.Context, _ *server.Client, t backen
 	}
 	content := strings.ToValidUTF8(text, "\uFFFD")
 	if format == "" || format == "text" {
-		content = backend.StripANSI(content)
+		content = termcodec.StripANSI(content)
 	}
 	if p.Trim != nil && *p.Trim {
-		content = backend.TrimTrailingSpaces(content)
+		content = termcodec.TrimTrailingSpaces(content)
 	}
 	if format == "html" {
-		content = backend.ANSIToHTML(content)
+		content = termcodec.ANSIToHTML(content)
 	}
 	return b.Page(t.BlockID, content, p.MaxBytes)
 }

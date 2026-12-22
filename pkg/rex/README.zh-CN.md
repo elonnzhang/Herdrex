@@ -18,6 +18,7 @@
 | `pkg/rex/client` | Rex 客户端（`Dial`、`DialEnv`、重连、可选有界/禁用事件队列、12 个分类强类型子对象、终端流与续传、字节流上传/下载）。 |
 | `pkg/rex/server` | Rex HTTP/WebSocket 服务端（`/api/control`、`/api/data`、`/api/help`、`/llms.txt`）、`Backend` 接口、默认 `Unsupported`、`NewWithBackend` / `Register`、中间件、类型安全事件发送、`slog.Logger` 与自定义 `PrincipalFunc`。 |
 | `pkg/rex/termstream` | `rex.data.terminal.v1` 二进制握手帧、带 `nonce` 认证的内嵌 APC 控制帧（`resize`、`theme`、`child_exited`）、流式 `Decoder` 及内嵌空快照 `BlankSnapshot`。 |
+| `pkg/rex/termcodec` | 终端输入/输出编解码：将 Rex 按键/组合键/鼠标/滚轮/粘贴事件编成 VT/xterm PTY 字节，追踪 DECSET 鼠标/粘贴模式，流式解析 OSC 52 剪贴板，以及 ANSI 转纯文本/HTML。 |
 
 ## 快速上手：Client SDK
 
@@ -224,6 +225,25 @@ func main() {
 - **扩展点**：`server.WithMiddleware(...)` 包装控制面 handler、`server.WithHelp(...)` 替换 `/api/help` schema、`srv.Handle(...)` 注册自定义方法、`srv.UploadTicket` / `srv.DownloadTicket` 签发一次性数据票据。
 
 完整可运行的双向示例见 [example_test.go](example_test.go)。
+
+## 终端编解码（`pkg/rex/termcodec`）
+
+`pkg/rex/termcodec` 负责在 Rex 终端事件与原始 VT/xterm PTY 字节流之间做转换，分为职责清晰的两半：
+
+1. **输入编码（Rex → PTY）**：强类型 `KeyEvent` / `MouseEvent` / `WheelEvent` / `PasteEvent` / `FocusEvent`、`EncodeKey`、`EncodeKeyChord`、`EncodeMouse`、`EncodeWheel`、`EncodePasteFor`，以及直接处理 `block.event` 的一行分发入口 `EncodeBlockEvent`：
+   ```go
+   seq, err := termcodec.EncodeBlockEvent(p.Event, mouseModes.Mode(), mouseModes.PasteEnabled())
+   if err != nil {
+       return err
+   }
+   if len(seq) > 0 {
+       _, _ = ptyFile.Write(seq)
+   }
+   ```
+2. **输出解析与格式化（PTY → Rex）**：
+   - `MouseModes`：从 PTY 输出流追踪 DECSET 1000/1002/1003/1006（鼠标上报）与 2004（bracketed paste）模式，并在 RIS/DECSTR 时复位。
+   - `OSC52Parser` + `DecodeOSC52Base64`：跨分片提取并解码 OSC 52 剪贴板写入。
+   - `StripANSI`、`TrimTrailingSpaces`、`ANSIToHTML`：满足 `com.superlogical.terminal.format` 的纯文本、去尾空格与 HTML 渲染需求。
 
 ## 视图模型（`view.go`）
 

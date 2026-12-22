@@ -10,6 +10,7 @@ import (
 
 	"github.com/elonnzhang/herdrex/internal/backend"
 	hcctl "github.com/elonnzhang/herdrex/pkg/hc"
+	"github.com/elonnzhang/herdrex/pkg/rex/termcodec"
 )
 
 const (
@@ -46,8 +47,8 @@ type termHub struct {
 	mu       sync.Mutex
 	size     termSize
 	refs     int // open Rex data streams
-	mouse    backend.MouseModes
-	osc52    backend.OSC52Parser
+	mouse    termcodec.MouseModes
+	osc52    termcodec.OSC52Parser
 	idle     *time.Timer
 	closed   bool
 	lastUse  time.Time
@@ -376,7 +377,7 @@ func (h *termHub) currentSize() termSize {
 	return h.size
 }
 
-func (h *termHub) mouseMode() backend.MouseMode {
+func (h *termHub) mouseMode() termcodec.MouseMode {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.mouse.Mode()

@@ -13,6 +13,7 @@ import (
 
 	"github.com/elonnzhang/herdrex/pkg/rex"
 	"github.com/elonnzhang/herdrex/pkg/rex/server"
+	"github.com/elonnzhang/herdrex/pkg/rex/termcodec"
 )
 
 const (
@@ -204,7 +205,7 @@ func (c *Common) receive(ctx context.Context, cl *server.Client, u *uploadBatch,
 	}
 	// Spaces, not newlines, separate the paths: a newline would submit the
 	// first one when the program has bracketed paste off.
-	data := pasteStart + strings.Join(paths, " ") + pasteEnd
+	data := termcodec.PasteStart + strings.Join(paths, " ") + termcodec.PasteEnd
 	if _, err := c.Self.TerminalWrite(context.WithoutCancel(ctx), cl, u.target, &TerminalWriteParams{Data: data}); err != nil {
 		// Nobody learns the paths, so the files would stay behind.
 		log.Printf("upload: pasting the paths: %v", err)

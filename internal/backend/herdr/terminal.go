@@ -8,6 +8,7 @@ import (
 	"github.com/elonnzhang/herdrex/pkg/herdr/jsonapi"
 	"github.com/elonnzhang/herdrex/pkg/rex"
 	rexsvr "github.com/elonnzhang/herdrex/pkg/rex/server"
+	"github.com/elonnzhang/herdrex/pkg/rex/termcodec"
 )
 
 // The terminal block methods Herdr can answer. Common serves size, resize's
@@ -44,10 +45,10 @@ func (b *Backend) TerminalFormat(ctx context.Context, _ *rexsvr.Client, t backen
 	}
 	content := strings.ToValidUTF8(r.Text, "\uFFFD")
 	if backend.Val(p.Trim) {
-		content = backend.TrimTrailingSpaces(content)
+		content = termcodec.TrimTrailingSpaces(content)
 	}
 	if reqFmt == "html" {
-		content = backend.ANSIToHTML(content)
+		content = termcodec.ANSIToHTML(content)
 	}
 	return b.Page(t.BlockID, content, p.MaxBytes)
 }

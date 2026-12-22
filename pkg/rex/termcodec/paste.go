@@ -1,11 +1,15 @@
-package backend
+package termcodec
 
 import (
 	"strings"
 	"unicode/utf8"
 )
 
-const pasteStart, pasteEnd = "\x1b[200~", "\x1b[201~"
+// PasteStart and PasteEnd are the DECSET 2004 bracketed paste markers.
+const (
+	PasteStart = "\x1b[200~"
+	PasteEnd   = "\x1b[201~"
+)
 
 // SanitizePasteText strips ESC (0x1b) and all C1 control runes/bytes
 // (0x80..0x9f / U+0080..U+009F) in a single pass so pasted text cannot inject
@@ -49,7 +53,7 @@ func SanitizePasteText(text string) string {
 func EncodePasteFor(text string, bracketed bool) []byte {
 	safe := SanitizePasteText(text)
 	if bracketed {
-		return []byte(pasteStart + safe + pasteEnd)
+		return []byte(PasteStart + safe + PasteEnd)
 	}
 	return []byte(safe)
 }
@@ -57,11 +61,11 @@ func EncodePasteFor(text string, bracketed bool) []byte {
 // UnwrapBracketedPaste returns the inner text of data when data is a single
 // bracketed paste (\x1b[200~...\x1b[201~) with no embedded ESC.
 func UnwrapBracketedPaste(data string) (string, bool) {
-	inner, ok := strings.CutPrefix(data, pasteStart)
+	inner, ok := strings.CutPrefix(data, PasteStart)
 	if !ok {
 		return "", false
 	}
-	inner, ok = strings.CutSuffix(inner, pasteEnd)
+	inner, ok = strings.CutSuffix(inner, PasteEnd)
 	if !ok || strings.ContainsRune(inner, '\x1b') {
 		return "", false
 	}

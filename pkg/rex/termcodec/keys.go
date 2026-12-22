@@ -1,19 +1,45 @@
-package backend
+package termcodec
 
 import (
 	"fmt"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/elonnzhang/herdrex/pkg/rex/api"
 )
 
-// EncodeRexKey converts a Rex key event object into the raw VT/xterm bytes a
-// terminal reads for it, so a backend can write it straight to the pane.
-func EncodeRexKey(k P) []byte {
-	if composing, _ := k["composing"].(bool); composing || k.Str("action") == "release" {
+// KeyEvent is a Rex keyboard input event (from client.key or a "key" block.event).
+type KeyEvent struct {
+	Key                string `json:"key"`
+	Mods               string `json:"mods,omitempty"`
+	ConsumedMods       string `json:"consumed_mods,omitempty"`
+	Text               string `json:"text,omitempty"`
+	UnshiftedCodepoint rune   `json:"unshifted_codepoint,omitempty"`
+	Composing          bool   `json:"composing,omitempty"`
+	Action             string `json:"action,omitempty"`
+}
+
+// KeyEventFromAPI converts an api.Key (from client.key) into a KeyEvent.
+func KeyEventFromAPI(k api.Key) KeyEvent {
+	return KeyEvent{
+		Key:                k.Key,
+		Mods:               k.Mods,
+		ConsumedMods:       k.ConsumedMods,
+		Text:               k.Text,
+		UnshiftedCodepoint: rune(k.UnshiftedCodepoint),
+		Composing:          k.Composing,
+		Action:             k.Action,
+	}
+}
+
+// EncodeKey converts a Rex KeyEvent into the raw VT/xterm bytes a terminal
+// reads for it, so a server can write it straight to the PTY.
+func EncodeKey(k KeyEvent) []byte {
+	if k.Composing || k.Action == "release" {
 		return nil
 	}
 	mods := map[string]bool{}
-	for m := range strings.SplitSeq(k.Str("mods"), "+") {
+	for m := range strings.SplitSeq(k.Mods, "+") {
 		if m != "" {
 			mods[m] = true
 		}
@@ -21,13 +47,13 @@ func EncodeRexKey(k P) []byte {
 	if mods["super"] {
 		return nil
 	}
-	for m := range strings.SplitSeq(k.Str("consumed_mods"), "+") {
+	for m := range strings.SplitSeq(k.ConsumedMods, "+") {
 		if m == "ctrl" || m == "alt" {
 			delete(mods, m)
 		}
 	}
-	name := k.Str("key")
-	text := k.Str("text")
+	name := k.Key
+	text := k.Text
 	hasCtrl, hasAlt, hasShift := mods["ctrl"], mods["alt"], mods["shift"]
 
 	// Standard xterm modifier parameter: 1 + shift(1) + alt(2) + ctrl(4).
@@ -148,8 +174,8 @@ func EncodeRexKey(k P) []byte {
 
 	// Single character with Ctrl and/or Alt.
 	var r rune
-	if cp := int(k.Num("unshifted_codepoint")); cp > 0 {
-		r = rune(cp)
+	if k.UnshiftedCodepoint > 0 {
+		r = k.UnshiftedCodepoint
 	} else if len(text) == 1 {
 		r = rune(text[0])
 	} else if strings.HasPrefix(name, "key_") && len(name) == 5 {
@@ -264,9 +290,9 @@ func EncodeKeyChord(chord string) []byte {
 			modList = append(modList, m)
 		}
 	}
-	k := P{
-		"key":  name,
-		"mods": strings.Join(modList, "+"),
+	k := KeyEvent{
+		Key:  name,
+		Mods: strings.Join(modList, "+"),
 	}
 	if utf8.RuneCountInString(trimmed) == 1 {
 		r, _ := utf8.DecodeRuneInString(trimmed)
@@ -274,18 +300,10 @@ func EncodeKeyChord(chord string) []byte {
 		if mods["shift"] && r >= 'a' && r <= 'z' {
 			text = strings.ToUpper(trimmed)
 		}
-		k["text"] = text
-		k["unshifted_codepoint"] = float64(r)
+		k.Text = text
+		k.UnshiftedCodepoint = r
 	} else if strings.HasPrefix(name, "key_") && len(name) == 5 && mods["shift"] {
-		k["text"] = strings.ToUpper(name[4:])
+		k.Text = strings.ToUpper(name[4:])
 	}
-	return EncodeRexKey(k)
-}
-
-// KeyParams is k as the payload EncodeRexKey reads.
-func KeyParams(k Key) P {
-	return P{
-		"key": k.Key, "mods": k.Mods, "consumed_mods": k.ConsumedMods, "text": k.Text,
-		"unshifted_codepoint": float64(k.UnshiftedCodepoint), "composing": k.Composing, "action": k.Action,
-	}
+	return EncodeKey(k)
 }
