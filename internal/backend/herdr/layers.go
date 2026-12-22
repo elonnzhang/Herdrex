@@ -288,6 +288,84 @@ func (b *Backend) floatOf(tab, pane string) (backend.Float, bool) {
 	return backend.Float{}, false
 }
 
+// floatIndexLocked returns pane's index in b.floats[tab], or -1. b.mu must be held.
+func (b *Backend) floatIndexLocked(tab, pane string) int {
+	for i, f := range b.floats[tab] {
+		if f.PaneID == pane {
+			return i
+		}
+	}
+	return -1
+}
+
+// swapFloatsLocked trades the floating-layer membership of pane a (in tabA)
+// and pane o (in tabB). Layers keep their LayerID, Bounds, Minimized state,
+// and z-order while receiving the swapped PaneID. b.mu must be held.
+func (b *Backend) swapFloatsLocked(tabA, a, tabB, o string) {
+	idxA := b.floatIndexLocked(tabA, a)
+	idxB := b.floatIndexLocked(tabB, o)
+	if idxA >= 0 {
+		b.floats[tabA][idxA].PaneID = o
+	}
+	if idxB >= 0 {
+		b.floats[tabB][idxB].PaneID = a
+	}
+}
+
+// reconcileTabZoomAfterSwapLocked updates tiledZoom, floatZoom, and
+// zoomedFromFloat for tab after floats have been swapped, reporting whether
+// Herdr's native pane.zoom should be active on wantFocus. departed is the pane
+// that left tab on a cross-tab swap ("" for same-tab swaps). b.mu must be held.
+func (b *Backend) reconcileTabZoomAfterSwapLocked(tab, departed, prevTZ, wantFocus string) bool {
+	tz := prevTZ
+	if departed != "" {
+		if tz == departed {
+			tz = ""
+			delete(b.tiledZoom, tab)
+			delete(b.zoomedFromFloat, tab)
+		}
+		if b.floatZoom[tab] == departed {
+			delete(b.floatZoom, tab)
+		}
+	}
+	if tz != "" && b.floatIndexLocked(tab, tz) >= 0 {
+		tz = ""
+		delete(b.tiledZoom, tab)
+		delete(b.zoomedFromFloat, tab)
+	}
+	if fz := b.floatZoom[tab]; fz != "" {
+		idx := b.floatIndexLocked(tab, fz)
+		if idx < 0 || b.floats[tab][idx].Minimized || (wantFocus != "" && wantFocus != fz) {
+			delete(b.floatZoom, tab)
+		}
+	}
+	if wantFocus == "" {
+		return false
+	}
+	if b.floatIndexLocked(tab, wantFocus) >= 0 {
+		if tz != "" {
+			b.tiledZoom[tab] = tz
+			b.zoomedFromFloat[tab] = true
+		} else {
+			delete(b.tiledZoom, tab)
+			delete(b.zoomedFromFloat, tab)
+		}
+		return false
+	}
+	delete(b.floatZoom, tab)
+	delete(b.zoomedFromFloat, tab)
+	if tz != "" && tz != wantFocus {
+		delete(b.tiledZoom, tab)
+		return false
+	}
+	if tz == wantFocus {
+		b.tiledZoom[tab] = tz
+		return true
+	}
+	delete(b.tiledZoom, tab)
+	return false
+}
+
 // unfloat removes a pane's floating layer, reporting whether it had one.
 func (b *Backend) unfloat(tab, pane string) bool {
 	b.mu.Lock()

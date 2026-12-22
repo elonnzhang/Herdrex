@@ -891,6 +891,10 @@ func hZoom(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any,
 }
 
 func hSwap(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
+	ws, err := b.herdrID(p.Str("session_id"), "session")
+	if err != nil {
+		return nil, err
+	}
 	a, err := b.herdrID(p.Str("block_id"), "block")
 	if err != nil {
 		return nil, err
@@ -903,44 +907,369 @@ func hSwap(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any,
 	if err != nil {
 		return nil, err
 	}
-	// Herdr focuses the source pane; Rex keeps focus on the block that had it
-	// in the active window, or where it was when neither block had it.
-	activeTab, focused := b.activeFocus(ctx, x.WorkspaceID)
-	var beforeLayout *jsonapi.LayoutNode
-	wasTiledZoom := ""
-	if activeTab != "" {
-		if l, err := b.H.Layout(ctx, activeTab); err == nil {
-			beforeLayout = l
-			if l.Zoomed && l.Focused == focused {
-				if _, isFl := b.floatOf(activeTab, focused); !isFl {
-					wasTiledZoom = focused
+	y, err := b.paneOf(ctx, o)
+	if err != nil {
+		return nil, err
+	}
+	if x.WorkspaceID != ws || y.WorkspaceID != ws {
+		return nil, rex.NewError(rex.CodeNotFound, "block is not in the session", 404)
+	}
+	if a == o {
+		return map[string]any{"revision": b.currentRev(ws)}, nil
+	}
+	activeTab, _ := b.activeFocus(ctx, ws)
+	if x.TabID == y.TabID {
+		if err := b.swapSameTab(ctx, x.TabID, a, o, activeTab); err != nil {
+			return nil, err
+		}
+	} else {
+		if err := b.swapCrossTab(ctx, x.TabID, a, y.TabID, o, activeTab); err != nil {
+			return nil, err
+		}
+	}
+	return map[string]any{"revision": b.settle(ctx, ws)}, nil
+}
+
+// swapSameTab swaps two panes within the same Herdr tab while trading their
+// floating-layer slots and maintaining Rex's dual-zoom and focus invariants.
+func (b *Backend) swapSameTab(ctx context.Context, tab, a, o, activeTab string) error {
+	b.refreshMu.Lock()
+	defer b.refreshMu.Unlock()
+
+	layout, err := b.H.Layout(ctx, tab)
+	if err != nil {
+		return err
+	}
+	prevFocus := layout.Focused
+	b.mu.Lock()
+	aIdx := b.floatIndexLocked(tab, a)
+	oIdx := b.floatIndexLocked(tab, o)
+	aMin := aIdx >= 0 && b.floats[tab][aIdx].Minimized
+	oMin := oIdx >= 0 && b.floats[tab][oIdx].Minimized
+	prevTZ := b.tiledZoom[tab]
+	if prevTZ == "" && layout.Zoomed && prevFocus != "" && b.floatIndexLocked(tab, prevFocus) < 0 {
+		prevTZ = prevFocus
+	}
+	b.mu.Unlock()
+
+	wantFocus := prevFocus
+	if wantFocus == a && oMin {
+		if !aMin {
+			wantFocus = o
+		} else {
+			wantFocus = ""
+		}
+	} else if wantFocus == o && aMin {
+		if !oMin {
+			wantFocus = a
+		} else {
+			wantFocus = ""
+		}
+	}
+
+	// Herdr focuses the source pane; pass wantFocus as source when it is one
+	// of the swapped panes so no extra pane.focus call is needed.
+	src, dst := a, o
+	if wantFocus == o {
+		src, dst = o, a
+	}
+	var sw struct {
+		Swap struct {
+			Changed bool   `json:"changed"`
+			Reason  string `json:"reason"`
+		} `json:"swap"`
+	}
+	if err := b.call(ctx, "pane.swap", map[string]any{"source_pane_id": src, "target_pane_id": dst}, &sw); err != nil {
+		return err
+	}
+	if sw.Swap.Reason != "" && !sw.Swap.Changed {
+		return rex.NewError(rex.CodeConflict, "pane.swap rejected: "+sw.Swap.Reason, 409)
+	}
+
+	b.mu.Lock()
+	b.swapFloatsLocked(tab, a, tab, o)
+	wantHerdrZoom := b.reconcileTabZoomAfterSwapLocked(tab, "", prevTZ, wantFocus)
+	delete(b.layoutCache, tab)
+	b.mu.Unlock()
+
+	if wantFocus == "" {
+		if after, err := b.H.Layout(ctx, tab); err == nil {
+			if vis := b.visiblePanes(after, tab, ""); len(vis) > 0 {
+				wantFocus = vis[0]
+				b.mu.Lock()
+				wantHerdrZoom = b.reconcileTabZoomAfterSwapLocked(tab, "", prevTZ, wantFocus)
+				b.mu.Unlock()
+			}
+		}
+	}
+
+	if wantFocus != "" && wantFocus != src {
+		if err := b.call(ctx, "pane.focus", map[string]any{"pane_id": wantFocus}, nil); err != nil {
+			log.Printf("swap: refocus %s: %v", wantFocus, err)
+		}
+		if wantHerdrZoom {
+			if err := b.call(ctx, "pane.zoom", map[string]any{"pane_id": wantFocus, "mode": "on"}, nil); err != nil {
+				log.Printf("swap: rezoom %s: %v", wantFocus, err)
+			}
+		}
+	} else if wantHerdrZoom {
+		if after, err := b.H.Layout(ctx, tab); err == nil && !after.Zoomed {
+			if err := b.call(ctx, "pane.zoom", map[string]any{"pane_id": wantFocus, "mode": "on"}, nil); err != nil {
+				log.Printf("swap: rezoom %s: %v", wantFocus, err)
+			}
+		}
+	} else if layout.Zoomed && src == prevFocus {
+		// Herdr keeps zoom active when source_pane_id was already zoomed, but
+		// the block moved into a floating layer where Herdr zoom must be off.
+		if err := b.call(ctx, "pane.zoom", map[string]any{"pane_id": src, "mode": "off"}, nil); err != nil {
+			log.Printf("swap: unzoom %s: %v", src, err)
+		}
+	}
+
+	if activeTab != "" && tab != activeTab {
+		if err := b.call(ctx, "tab.focus", map[string]any{"tab_id": activeTab}, nil); err != nil {
+			log.Printf("swap: restore active tab %s: %v", activeTab, err)
+		}
+	}
+	return nil
+}
+
+// swapCrossTab swaps pane a (in tabA) with pane o (in tabB) across two tabs of
+// the same workspace under refreshMu so concurrent refreshes never observe a
+// half-swapped state or prune an in-flight floating layer.
+func (b *Backend) swapCrossTab(ctx context.Context, tabA, a, tabB, o, activeTab string) error {
+	b.refreshMu.Lock()
+	defer b.refreshMu.Unlock()
+
+	layoutA, err := b.H.Layout(ctx, tabA)
+	if err != nil {
+		return err
+	}
+	layoutB, err := b.H.Layout(ctx, tabB)
+	if err != nil {
+		return err
+	}
+	prevFocusA, prevFocusB := layoutA.Focused, layoutB.Focused
+	b.mu.Lock()
+	aIdx := b.floatIndexLocked(tabA, a)
+	oIdx := b.floatIndexLocked(tabB, o)
+	aMin := aIdx >= 0 && b.floats[tabA][aIdx].Minimized
+	oMin := oIdx >= 0 && b.floats[tabB][oIdx].Minimized
+	prevTZA := b.tiledZoom[tabA]
+	if prevTZA == "" && layoutA.Zoomed && prevFocusA != "" && b.floatIndexLocked(tabA, prevFocusA) < 0 {
+		prevTZA = prevFocusA
+	}
+	prevTZB := b.tiledZoom[tabB]
+	if prevTZB == "" && layoutB.Zoomed && prevFocusB != "" && b.floatIndexLocked(tabB, prevFocusB) < 0 {
+		prevTZB = prevFocusB
+	}
+	b.mu.Unlock()
+
+	// Herdr refuses pane.move into or out of a zoomed tab (reason: zoomed_tab).
+	unzoomedA, unzoomedB := false, false
+	restoreUnzoomed := func() {
+		if unzoomedA && prevFocusA != "" {
+			_ = b.call(ctx, "pane.zoom", map[string]any{"pane_id": prevFocusA, "mode": "on"}, nil)
+		}
+		if unzoomedB && prevFocusB != "" {
+			_ = b.call(ctx, "pane.zoom", map[string]any{"pane_id": prevFocusB, "mode": "on"}, nil)
+		}
+		if activeTab != "" {
+			_ = b.call(ctx, "tab.focus", map[string]any{"tab_id": activeTab}, nil)
+		}
+	}
+	if layoutA.Zoomed && prevFocusA != "" {
+		if err := b.call(ctx, "pane.zoom", map[string]any{"pane_id": prevFocusA, "mode": "off"}, nil); err != nil {
+			return err
+		}
+		unzoomedA = true
+	}
+	if layoutB.Zoomed && prevFocusB != "" {
+		if err := b.call(ctx, "pane.zoom", map[string]any{"pane_id": prevFocusB, "mode": "off"}, nil); err != nil {
+			restoreUnzoomed()
+			return err
+		}
+		unzoomedB = true
+	}
+
+	if err := b.swapPanesCrossTab(ctx, tabA, a, layoutA, tabB, o, layoutB); err != nil {
+		restoreUnzoomed()
+		return err
+	}
+
+	wantFocusA := prevFocusA
+	if wantFocusA == a {
+		if aMin {
+			wantFocusA = ""
+		} else {
+			wantFocusA = o
+		}
+	}
+	wantFocusB := prevFocusB
+	if wantFocusB == o {
+		if oMin {
+			wantFocusB = ""
+		} else {
+			wantFocusB = a
+		}
+	}
+
+	b.mu.Lock()
+	b.swapFloatsLocked(tabA, a, tabB, o)
+	wantZoomA := b.reconcileTabZoomAfterSwapLocked(tabA, a, prevTZA, wantFocusA)
+	wantZoomB := b.reconcileTabZoomAfterSwapLocked(tabB, o, prevTZB, wantFocusB)
+	delete(b.layoutCache, tabA)
+	delete(b.layoutCache, tabB)
+	b.mu.Unlock()
+
+	restoreTab := func(tab, departed, prevTZ, wantFocus string, wantZoom bool) {
+		if wantFocus == "" {
+			if after, err := b.H.Layout(ctx, tab); err == nil {
+				if vis := b.visiblePanes(after, tab, ""); len(vis) > 0 {
+					wantFocus = vis[0]
+					b.mu.Lock()
+					wantZoom = b.reconcileTabZoomAfterSwapLocked(tab, departed, prevTZ, wantFocus)
+					b.mu.Unlock()
 				}
 			}
 		}
-	}
-	if focused == o {
-		a, o = o, a
-	}
-	if err := b.call(ctx, "pane.swap", map[string]any{"source_pane_id": a, "target_pane_id": o}, nil); err != nil {
-		return nil, err
-	}
-	if focused != "" && focused != a && activeTab != "" {
-		if err := b.focusPaneWithZoom(ctx, activeTab, focused, beforeLayout); err != nil {
-			log.Printf("swap: refocus %s: %v", focused, err)
+		if wantFocus == "" {
+			return
 		}
-		if wasTiledZoom == focused {
-			if err := b.call(ctx, "pane.zoom", map[string]any{"pane_id": focused, "mode": "on"}, nil); err != nil {
-				log.Printf("swap: rezoom %s: %v", focused, err)
-			}
+		if err := b.call(ctx, "pane.focus", map[string]any{"pane_id": wantFocus}, nil); err != nil {
+			log.Printf("swap: refocus %s: %v", wantFocus, err)
 		}
-	} else if wasTiledZoom != "" && wasTiledZoom == focused {
-		if after, err := b.H.Layout(ctx, activeTab); err == nil && !after.Zoomed {
-			if err := b.call(ctx, "pane.zoom", map[string]any{"pane_id": focused, "mode": "on"}, nil); err != nil {
-				log.Printf("swap: rezoom %s: %v", focused, err)
+		if wantZoom {
+			if err := b.call(ctx, "pane.zoom", map[string]any{"pane_id": wantFocus, "mode": "on"}, nil); err != nil {
+				log.Printf("swap: rezoom %s: %v", wantFocus, err)
 			}
 		}
 	}
-	return map[string]any{"revision": b.settle(ctx, x.WorkspaceID)}, nil
+	restoreTab(tabA, a, prevTZA, wantFocusA, wantZoomA)
+	restoreTab(tabB, o, prevTZB, wantFocusB, wantZoomB)
+	if activeTab != "" {
+		if err := b.call(ctx, "tab.focus", map[string]any{"tab_id": activeTab}, nil); err != nil {
+			log.Printf("swap: restore active tab %s: %v", activeTab, err)
+		}
+	}
+	return nil
+}
+
+// firstLeaf returns the first pane ID in layout subtree n.
+func firstLeaf(n *jsonapi.LayoutNode) string {
+	for n != nil {
+		if n.Type == "pane" || n.First == nil {
+			return n.PaneID
+		}
+		n = n.First
+	}
+	return ""
+}
+
+// parentSlot locates pane's parent split in root and returns a leaf in its
+// sibling subtree, the split direction, ratio, and whether pane was First.
+func parentSlot(root *jsonapi.LayoutNode, pane string) (anchor, dir string, ratio float64, before, ok bool) {
+	if root == nil || root.Type == "pane" || root.First == nil {
+		return "", "", 0, false, false
+	}
+	if (root.First.Type == "pane" || root.First.First == nil) && root.First.PaneID == pane {
+		return firstLeaf(root.Second), root.Direction, root.Ratio, true, true
+	}
+	if (root.Second.Type == "pane" || root.Second.First == nil) && root.Second.PaneID == pane {
+		return firstLeaf(root.First), root.Direction, root.Ratio, false, true
+	}
+	if a, d, r, bef, found := parentSlot(root.First, pane); found {
+		return a, d, r, bef, true
+	}
+	return parentSlot(root.Second, pane)
+}
+
+func (b *Backend) movePaneChecked(ctx context.Context, pane string, dest map[string]any, focus bool) error {
+	var r struct {
+		Move struct {
+			Changed bool   `json:"changed"`
+			Reason  string `json:"reason"`
+		} `json:"move_result"`
+	}
+	if err := b.call(ctx, "pane.move", map[string]any{"pane_id": pane, "destination": dest, "focus": focus}, &r); err != nil {
+		return err
+	}
+	if r.Move.Reason != "" && !r.Move.Changed {
+		return rex.NewError(rex.CodeConflict, "pane.move rejected: "+r.Move.Reason, 409)
+	}
+	return nil
+}
+
+// swapPanesCrossTab moves a from tabA to tabB and o from tabB to tabA within
+// the same workspace, preserving both tabs (including single-pane tabs) and
+// each pane's layout slot. Callers hold refreshMu and must unzoom both tabs first.
+func (b *Backend) swapPanesCrossTab(ctx context.Context, tabA, a string, layoutA *jsonapi.LayoutNode, tabB, o string, layoutB *jsonapi.LayoutNode) error {
+	countA := len(leaves(layoutA, nil))
+	countB := len(leaves(layoutB, nil))
+
+	if countB >= 2 || countA >= 2 {
+		if countB < 2 {
+			tabA, tabB = tabB, tabA
+			a, o = o, a
+			layoutA, layoutB = layoutB, layoutA
+		}
+		anchor, dir, ratio, before, ok := parentSlot(layoutB, o)
+		if !ok || anchor == "" {
+			return rex.NewError(rex.CodeConflict, "cannot locate target pane slot", 409)
+		}
+		if dir != "right" && dir != "down" {
+			dir = "right"
+		}
+		if ratio <= 0 || ratio >= 1 {
+			ratio = 0.5
+		}
+		if err := b.movePaneChecked(ctx, o, map[string]any{
+			"type": "tab", "tab_id": tabA, "split": "right", "target_pane_id": a, "ratio": 0.5,
+		}, false); err != nil {
+			return err
+		}
+		if err := b.movePaneChecked(ctx, a, map[string]any{
+			"type": "tab", "tab_id": tabB, "split": dir, "target_pane_id": anchor, "ratio": ratio,
+		}, false); err != nil {
+			_ = b.movePaneChecked(ctx, o, map[string]any{
+				"type": "tab", "tab_id": tabB, "split": dir, "target_pane_id": anchor, "ratio": ratio,
+			}, false)
+			if before {
+				_ = b.call(ctx, "pane.swap", map[string]any{"source_pane_id": o, "target_pane_id": anchor}, nil)
+			}
+			return err
+		}
+		if before {
+			if err := b.call(ctx, "pane.swap", map[string]any{"source_pane_id": a, "target_pane_id": anchor}, nil); err != nil {
+				log.Printf("swap: reorder %s and %s in %s: %v", a, anchor, tabB, err)
+			}
+		}
+		return nil
+	}
+
+	// Both tabs hold a single pane: split a temporary pane in tabA so neither
+	// tab closes while its pane moves out.
+	tmp, err := b.splitPane(ctx, a, "horizontal", 0.5, "", nil, false)
+	if err != nil {
+		return err
+	}
+	if err := b.movePaneChecked(ctx, a, map[string]any{
+		"type": "tab", "tab_id": tabB, "split": "right", "target_pane_id": o, "ratio": 0.5,
+	}, false); err != nil {
+		_ = b.call(ctx, "pane.close", map[string]any{"pane_id": tmp}, nil)
+		return err
+	}
+	if err := b.movePaneChecked(ctx, o, map[string]any{
+		"type": "tab", "tab_id": tabA, "split": "right", "target_pane_id": tmp, "ratio": 0.5,
+	}, false); err != nil {
+		_ = b.movePaneChecked(ctx, a, map[string]any{
+			"type": "tab", "tab_id": tabA, "split": "right", "target_pane_id": tmp, "ratio": 0.5,
+		}, false)
+		_ = b.call(ctx, "pane.close", map[string]any{"pane_id": tmp}, nil)
+		return err
+	}
+	_ = b.call(ctx, "pane.close", map[string]any{"pane_id": tmp}, nil)
+	return nil
 }
 
 // activeFocus is the active tab and its focused pane in ws, or "", "" when

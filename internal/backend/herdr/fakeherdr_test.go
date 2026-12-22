@@ -196,6 +196,39 @@ func replaceLeaf(n *jsonapi.LayoutNode, target, dir string, ratio float64, newPa
 	return n, false
 }
 
+// removeLeaf drops target from layout tree n, collapsing its parent split to
+// the sibling, and preserving root Focused/Zoomed.
+func removeLeaf(n *jsonapi.LayoutNode, target string) (*jsonapi.LayoutNode, bool) {
+	if n == nil {
+		return nil, false
+	}
+	if n.Type == "pane" || n.First == nil {
+		if n.PaneID == target {
+			return nil, true
+		}
+		return n, false
+	}
+	if f, ok := removeLeaf(n.First, target); ok {
+		if f == nil {
+			out := *n.Second
+			out.Focused, out.Zoomed = n.Focused, n.Zoomed
+			return &out, true
+		}
+		n.First = f
+		return n, true
+	}
+	if s, ok := removeLeaf(n.Second, target); ok {
+		if s == nil {
+			out := *n.First
+			out.Focused, out.Zoomed = n.Focused, n.Zoomed
+			return &out, true
+		}
+		n.Second = s
+		return n, true
+	}
+	return n, false
+}
+
 // swapLeaves swaps PaneIDs a and b in layout tree n.
 func swapLeaves(n *jsonapi.LayoutNode, a, b string) int {
 	if n == nil {
@@ -321,22 +354,177 @@ func (f *fakeHerdr) result(method string, p map[string]any) (any, string) {
 		if srcPane == nil || dstPane == nil {
 			return nil, "pane_not_found"
 		}
-		if srcPane.TabID == dstPane.TabID {
-			if l := s.layouts[srcPane.TabID]; l != nil {
-				swapLeaves(l, src, dst)
-				if l.Focused != src {
-					l.Zoomed = false
-				}
-				l.Focused = src
-				for i := range s.snap.Layouts {
-					if s.snap.Layouts[i].TabID == srcPane.TabID {
-						s.snap.Layouts[i].FocusedPaneID = src
-						s.snap.Layouts[i].Zoomed = l.Zoomed
+		if srcPane.TabID != dstPane.TabID {
+			return map[string]any{"type": "pane_swap", "swap": map[string]any{
+				"changed": false, "reason": "cross_tab",
+				"source_pane_id": src, "target_pane_id": dst,
+			}}, ""
+		}
+		if l := s.layouts[srcPane.TabID]; l != nil {
+			swapLeaves(l, src, dst)
+			if l.Focused != src {
+				l.Zoomed = false
+			}
+			l.Focused = src
+			for i := range s.snap.Layouts {
+				if s.snap.Layouts[i].TabID == srcPane.TabID {
+					s.snap.Layouts[i].FocusedPaneID = src
+					s.snap.Layouts[i].Zoomed = l.Zoomed
+					for j := range s.snap.Layouts[i].Panes {
+						switch s.snap.Layouts[i].Panes[j].PaneID {
+						case src:
+							s.snap.Layouts[i].Panes[j].PaneID = dst
+						case dst:
+							s.snap.Layouts[i].Panes[j].PaneID = src
+						}
 					}
 				}
 			}
 		}
-		return map[string]any{"type": "ok"}, ""
+		return map[string]any{"type": "pane_swap", "swap": map[string]any{
+			"changed": true, "source_pane_id": src, "target_pane_id": dst, "focused_pane_id": src,
+		}}, ""
+	case "pane.move":
+		id, _ := p["pane_id"].(string)
+		dest, _ := p["destination"].(map[string]any)
+		focus, _ := p["focus"].(bool)
+		paneIdx := -1
+		for i := range s.snap.Panes {
+			if s.snap.Panes[i].ID == id {
+				paneIdx = i
+				break
+			}
+		}
+		if paneIdx < 0 {
+			return nil, "pane_not_found"
+		}
+		srcTab := s.snap.Panes[paneIdx].TabID
+		if sl := s.layouts[srcTab]; sl != nil && sl.Zoomed {
+			return map[string]any{"type": "pane_move", "move_result": map[string]any{
+				"changed": false, "reason": "zoomed_tab",
+				"previous_pane_id": id, "previous_tab_id": srcTab,
+				"pane": s.snap.Panes[paneIdx],
+			}}, ""
+		}
+		destType, _ := dest["type"].(string)
+		var dstTab, targetPane, dir string
+		ratio := 0.5
+		switch destType {
+		case "tab":
+			dstTab, _ = dest["tab_id"].(string)
+			if dstTab == srcTab {
+				return map[string]any{"type": "pane_move", "move_result": map[string]any{
+					"changed": false, "reason": "same_tab",
+					"previous_pane_id": id, "previous_tab_id": srcTab,
+					"pane": s.snap.Panes[paneIdx],
+				}}, ""
+			}
+			dl := s.layouts[dstTab]
+			if dl == nil {
+				return nil, "tab_not_found"
+			}
+			if dl.Zoomed {
+				return map[string]any{"type": "pane_move", "move_result": map[string]any{
+					"changed": false, "reason": "zoomed_tab",
+					"previous_pane_id": id, "previous_tab_id": srcTab,
+					"pane": s.snap.Panes[paneIdx],
+				}}, ""
+			}
+			targetPane, _ = dest["target_pane_id"].(string)
+			if targetPane == "" {
+				targetPane = dl.Focused
+			}
+			dir, _ = dest["split"].(string)
+			if dir != "down" && dir != "right" {
+				dir = "right"
+			}
+			if r, ok := dest["ratio"].(float64); ok && r > 0 && r < 1 {
+				ratio = r
+			}
+		case "new_tab":
+			ws, _ := dest["workspace_id"].(string)
+			if ws == "" {
+				ws = s.snap.Panes[paneIdx].WorkspaceID
+			}
+			nextIdx := len(s.snap.Tabs) + 1
+			dstTab = fmt.Sprintf("%s:t%d", ws, nextIdx)
+			for slices.ContainsFunc(s.snap.Tabs, func(tt jsonapi.Tab) bool { return tt.ID == dstTab }) {
+				nextIdx++
+				dstTab = fmt.Sprintf("%s:t%d", ws, nextIdx)
+			}
+			s.snap.Tabs = append(s.snap.Tabs, jsonapi.Tab{ID: dstTab, WorkspaceID: ws, Label: dstTab})
+			s.snap.Layouts = append(s.snap.Layouts, jsonapi.TabLayout{TabID: dstTab, WorkspaceID: ws, FocusedPaneID: id})
+			s.layouts[dstTab] = &jsonapi.LayoutNode{Type: "pane", PaneID: id, Focused: id}
+		default:
+			return nil, "invalid_params"
+		}
+		// Remove from source tab.
+		closedTab := ""
+		if sl := s.layouts[srcTab]; sl != nil {
+			rem, _ := removeLeaf(sl, id)
+			if rem == nil {
+				closedTab = srcTab
+				delete(s.layouts, srcTab)
+				s.snap.Tabs = slices.DeleteFunc(s.snap.Tabs, func(t jsonapi.Tab) bool { return t.ID == srcTab })
+				s.snap.Layouts = slices.DeleteFunc(s.snap.Layouts, func(l jsonapi.TabLayout) bool { return l.TabID == srcTab })
+			} else {
+				remLeaves := leaves(rem, nil)
+				if rem.Focused == id && len(remLeaves) > 0 {
+					rem.Focused = remLeaves[0]
+					rem.Zoomed = false
+				}
+				s.layouts[srcTab] = rem
+				for i := range s.snap.Layouts {
+					if s.snap.Layouts[i].TabID == srcTab {
+						s.snap.Layouts[i].Panes = slices.DeleteFunc(s.snap.Layouts[i].Panes, func(lp jsonapi.LayoutPane) bool { return lp.PaneID == id })
+						s.snap.Layouts[i].FocusedPaneID = rem.Focused
+						s.snap.Layouts[i].Zoomed = rem.Zoomed
+					}
+				}
+			}
+		}
+		// Place in destination tab.
+		s.snap.Panes[paneIdx].TabID = dstTab
+		if destType == "tab" {
+			if replaced, ok := replaceLeaf(s.layouts[dstTab], targetPane, dir, ratio, id); ok {
+				s.layouts[dstTab] = replaced
+			}
+			if focus {
+				s.layouts[dstTab].Focused = id
+			}
+			for i := range s.snap.Layouts {
+				if s.snap.Layouts[i].TabID == dstTab {
+					s.snap.Layouts[i].Panes = append(s.snap.Layouts[i].Panes, jsonapi.LayoutPane{PaneID: id, Rect: jsonapi.Rect{Width: 80, Height: 24}})
+					if focus {
+						s.snap.Layouts[i].FocusedPaneID = id
+					}
+				}
+			}
+		} else {
+			for i := range s.snap.Layouts {
+				if s.snap.Layouts[i].TabID == dstTab {
+					s.snap.Layouts[i].Panes = []jsonapi.LayoutPane{{PaneID: id, Rect: jsonapi.Rect{Width: 80, Height: 24}}}
+				}
+			}
+		}
+		if focus {
+			for i := range s.snap.Workspaces {
+				if s.snap.Workspaces[i].ID == s.snap.Panes[paneIdx].WorkspaceID {
+					s.snap.Workspaces[i].ActiveTabID = dstTab
+				}
+			}
+		}
+		res := map[string]any{
+			"changed":          true,
+			"previous_pane_id": id,
+			"previous_tab_id":  srcTab,
+			"pane":             s.snap.Panes[paneIdx],
+			"focused_pane_id":  s.layouts[dstTab].Focused,
+		}
+		if closedTab != "" {
+			res["closed_tab_id"] = closedTab
+		}
+		return map[string]any{"type": "pane_move", "move_result": res}, ""
 	case "pane.clear":
 		id, _ := p["pane_id"].(string)
 		found := false
@@ -377,6 +565,11 @@ func (f *fakeHerdr) result(method string, p map[string]any) (any, string) {
 				if s.snap.Layouts[i].TabID == x.TabID {
 					s.snap.Layouts[i].FocusedPaneID = id
 					s.snap.Layouts[i].Zoomed = zoomed
+				}
+			}
+			for i := range s.snap.Workspaces {
+				if s.snap.Workspaces[i].ID == x.WorkspaceID {
+					s.snap.Workspaces[i].ActiveTabID = x.TabID
 				}
 			}
 			return map[string]any{"type": "ok"}, ""
