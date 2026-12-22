@@ -293,13 +293,6 @@ func (s *Server) serveDataHello(r *http.Request, conn *websocket.Conn, sub strin
 		return
 	}
 
-	wctx, wcancel := context.WithTimeout(r.Context(), 5*time.Second)
-	err := conn.Write(wctx, websocket.MessageBinary, termstream.Welcome(token, s.keepMillis(), nonce))
-	wcancel()
-	if err != nil {
-		return
-	}
-
 	var clientID string
 	if tk.client != nil {
 		clientID = tk.client.ID
@@ -320,16 +313,46 @@ func (s *Server) serveDataHello(r *http.Request, conn *websocket.Conn, sub strin
 	s.streams[token] = rs
 	s.mu.Unlock()
 
-	st := &DataStream{
-		Client:  tk.client,
-		Request: tk.req,
-		Nonce:   nonce,
-		rs:      rs,
+	wctx, wcancel := context.WithTimeout(sess.ctx, 5*time.Second)
+	err := conn.Write(wctx, websocket.MessageBinary, termstream.Welcome(token, s.keepMillis(), nonce))
+	wcancel()
+
+	s.mu.Lock()
+	rs.mu.Lock()
+	if err != nil && rs.active == sess {
+		rs.removeFromServerLocked()
+		rs.active = nil
+		rs.terminated = true
+		rs.stopGraceLocked()
+		rs.ring.buf = nil
+		rs.streamCancel()
+		rs.wakeLocked()
+		rs.mu.Unlock()
+		s.mu.Unlock()
+		scancel()
+		return
 	}
-	go func() {
-		defer rs.onServeDone()
-		tk.serve(rs.streamCtx, st)
-	}()
+	shouldStart := !rs.terminated
+	stillActive := err == nil && rs.active == sess
+	rs.mu.Unlock()
+	s.mu.Unlock()
+
+	if shouldStart {
+		st := &DataStream{
+			Client:  tk.client,
+			Request: tk.req,
+			Nonce:   nonce,
+			rs:      rs,
+		}
+		go func() {
+			defer rs.onServeDone()
+			tk.serve(rs.streamCtx, st)
+		}()
+	}
+	if !stillActive {
+		scancel()
+		return
+	}
 	rs.serveConn(sess)
 }
 

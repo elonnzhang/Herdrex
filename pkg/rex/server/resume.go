@@ -272,11 +272,11 @@ func (rs *resumableStream) closeFromBackend(code int, reason string) {
 		rs.eof = true
 		rs.closeCode = code
 		rs.closeReason = reason
+		rs.streamCancel()
 		if rs.active == nil {
 			rs.terminated = true
 			rs.stopGraceLocked()
 			rs.ring.buf = nil
-			rs.streamCancel()
 		}
 		rs.wakeLocked()
 	}
@@ -440,6 +440,7 @@ func (rs *resumableStream) serveConn(sess *connSession) {
 			rs.active = nil
 			rs.terminated = true
 			rs.ring.buf = nil
+			rs.streamCancel()
 			rs.mu.Unlock()
 			sess.conn.Close(websocket.StatusCode(code), reason)
 			return

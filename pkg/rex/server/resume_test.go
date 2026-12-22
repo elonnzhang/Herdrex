@@ -798,6 +798,101 @@ func TestResumeFromZeroOffset(t *testing.T) {
 	waitChan(t, serveDone, "DataSource exit after 1000 close")
 }
 
+func TestResumeImmediateZeroOffsetRightAfterWelcome(t *testing.T) {
+	const attempts = 20
+	for i := 0; i < attempts; i++ {
+		sendData := make(chan struct{})
+		serveDone := make(chan struct{})
+		_, url := newResumeServer(t, func(ctx context.Context, c *rexsvr.Client, r rexsvr.DataRequest) (func(context.Context, *rexsvr.DataStream), error) {
+			return func(ctx context.Context, st *rexsvr.DataStream) {
+				defer close(serveDone)
+				select {
+				case <-sendData:
+				case <-ctx.Done():
+					return
+				}
+				_ = st.Send(ctx, []byte("immediate-zero"))
+				st.Close(rex.CloseNormal, "done")
+			}, nil
+		})
+
+		c := dial(t, url, "")
+		ws1, tok1, _, nonce1 := dialTerminalRaw(t, url, c)
+		// Immediately RESUME(tok1, 0) without waiting for backend output or ws1 teardown.
+		ws1.CloseNow()
+		st2, err := c.Terminals.Resume(ctx(t), tok1, 0)
+		if err != nil {
+			t.Fatalf("attempt %d: immediate RESUME(tok, 0) right after WELCOME failed: %v", i, err)
+		}
+		if st2.Nonce != nonce1 {
+			t.Fatalf("attempt %d: nonce = %d, want %d", i, st2.Nonce, nonce1)
+		}
+		close(sendData)
+		var out []byte
+		for {
+			parts, err := st2.Read(ctx(t))
+			if ce, ok := errors.AsType[*client.CloseError](err); ok && ce.Code == rex.CloseNormal {
+				break
+			}
+			if err != nil {
+				t.Fatalf("attempt %d: st2.Read: %v", i, err)
+			}
+			for _, p := range parts {
+				out = append(out, p.Output...)
+			}
+		}
+		if string(out) != "immediate-zero" {
+			t.Fatalf("attempt %d: out = %q, want immediate-zero", i, out)
+		}
+		waitChan(t, serveDone, "DataSource exit")
+	}
+}
+
+func TestResumeBackendCloseCancelsDataSourceContext(t *testing.T) {
+	serveDone := make(chan struct{})
+	_, url := newResumeServer(t, func(ctx context.Context, c *rexsvr.Client, r rexsvr.DataRequest) (func(context.Context, *rexsvr.DataStream), error) {
+		return func(ctx context.Context, st *rexsvr.DataStream) {
+			defer close(serveDone)
+			if err := st.Send(ctx, []byte("final-payload")); err != nil {
+				t.Errorf("send final-payload: %v", err)
+				return
+			}
+			st.Close(rex.CloseBlockClosed, "block closed")
+			// Wait on ctx.Done() after st.Close; must unblock promptly without leaking.
+			<-ctx.Done()
+		}, nil
+	})
+
+	c := dial(t, url, "")
+	if err := c.Call(ctx(t), "session.attach", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	st, err := c.Terminal(ctx(t), sid, "block:b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []byte
+	for {
+		parts, err := st.Read(ctx(t))
+		if ce, ok := errors.AsType[*client.CloseError](err); ok {
+			if ce.Code != rex.CloseBlockClosed {
+				t.Fatalf("close code = %d (%q), want %d", ce.Code, ce.Reason, rex.CloseBlockClosed)
+			}
+			break
+		}
+		if err != nil {
+			t.Fatalf("st.Read: %v", err)
+		}
+		for _, p := range parts {
+			out = append(out, p.Output...)
+		}
+	}
+	if string(out) != "final-payload" {
+		t.Fatalf("output = %q, want final-payload", out)
+	}
+	waitChan(t, serveDone, "DataSource context canceled after st.Close")
+}
+
 func TestDataBytesDownloadNotResumable(t *testing.T) {
 	s, url := newResumeServer(t, nil)
 	payload := bytes.Repeat([]byte("download-bytes-"), 100)
