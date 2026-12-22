@@ -241,7 +241,7 @@ func (s *Server) serveData(w http.ResponseWriter, r *http.Request) {
 		reject(conn, termstream.RejectUnknownTicket, websocket.StatusPolicyViolation)
 		return
 	}
-	if tk.client != nil && principalKey(principal(r)) != principalKey(tk.client.Principal()) {
+	if tk.client != nil && principalKey(s.principalOf(r)) != principalKey(tk.client.Principal()) {
 		reject(conn, termstream.RejectUnknownTicket, websocket.StatusPolicyViolation)
 		return
 	}

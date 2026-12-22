@@ -2,7 +2,6 @@ package backend
 
 import (
 	"context"
-	"encoding/json"
 	"net/http/httptest"
 	"testing"
 
@@ -71,7 +70,7 @@ func TestRegister(t *testing.T) {
 			t.Errorf("%s %v: %v", call.method, call.payload, err)
 			continue
 		}
-		if impl.target != (BlockTarget{"s1", "b1"}) || impl.data != "hi" || w.BytesWritten != 2 {
+		if impl.target != (BlockTarget{SessionID: "s1", BlockID: "b1"}) || impl.data != "hi" || w.BytesWritten != 2 {
 			t.Errorf("%s %v wrote %q to %+v (%d bytes)", call.method, call.payload, impl.data, impl.target, w.BytesWritten)
 		}
 	}
@@ -114,13 +113,6 @@ func TestRegisterRejectsNullsAndNonObjects(t *testing.T) {
 		if err := conn.Call(ctx, tc.method, tc.payload, nil); codeOf(err) != rex.CodeBadRequest {
 			t.Errorf("%s %v: %v; want bad_request", tc.method, tc.payload, err)
 		}
-	}
-	// A required field the schema lets be null still passes decode.
-	var p struct {
-		BlockID *string `json:"block_id"`
-	}
-	if err := decode(json.RawMessage(`{"block_id":null}`), &p, "block_id?"); err != nil {
-		t.Errorf("decode of a nullable required field: %v", err)
 	}
 	for _, payload := range []any{nil, map[string]any{}} {
 		if err := conn.Call(ctx, "server.version", payload, nil); err != nil {

@@ -60,7 +60,7 @@ func (c *Common) SessionOwnBlock(ctx context.Context, cl *server.Client, p *Sess
 		c.mu.Unlock()
 		if set {
 			SendSessionEvent(c.Srv, p.SessionID, BlockOwnerChanged{BlockID: id, Owner: cl.ID, Previous: prev, Reason: mode})
-			c.applyOwnerSize(ctx, BlockTarget{p.SessionID, id}, nil)
+			c.applyOwnerSize(ctx, BlockTarget{SessionID: p.SessionID, BlockID: id}, nil)
 			changed = true
 		}
 		res.Blocks = append(res.Blocks, ownerItem(id, owner))
@@ -90,7 +90,7 @@ func (c *Common) ClaimCreated(cl *server.Client, sid string, blockIDs ...string)
 	c.mu.Unlock()
 	for _, id := range claimed {
 		SendSessionEvent(c.Srv, sid, BlockOwnerChanged{BlockID: id, Owner: cl.ID, Reason: "create"})
-		c.applyOwnerSize(context.Background(), BlockTarget{sid, id}, nil)
+		c.applyOwnerSize(context.Background(), BlockTarget{SessionID: sid, BlockID: id}, nil)
 	}
 	if len(claimed) > 0 {
 		c.ownersChanged(sid)
@@ -318,7 +318,7 @@ func (c *Common) handedOn(ctx context.Context, sid, block, prev, next, reason st
 	}
 	SendSessionEvent(c.Srv, sid, ev)
 	if next != "" {
-		c.applyOwnerSize(ctx, BlockTarget{sid, block}, nil)
+		c.applyOwnerSize(ctx, BlockTarget{SessionID: sid, BlockID: block}, nil)
 	}
 }
 

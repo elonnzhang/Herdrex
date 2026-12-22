@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"log/slog"
 	"maps"
 	"net"
 	"net/http"
@@ -55,6 +56,15 @@ type Server struct {
 	// Trace logs every request with its payload and every event, so the log
 	// holds what clients type and paste. Leave it off except for debugging.
 	Trace bool
+
+	// Logger receives structured server logs when non-nil. When nil, server
+	// logs fall back to the standard log package.
+	Logger *slog.Logger
+
+	// PrincipalFunc extracts the caller principal from an incoming WebSocket
+	// HTTP request. When nil, connections are recorded as anonymous using
+	// their transport (unix socket or TCP remote address).
+	PrincipalFunc func(*http.Request) map[string]any
 
 	mu          sync.Mutex
 	handlers    map[string]Handler
@@ -148,7 +158,7 @@ func (s *Server) serveControl(w http.ResponseWriter, r *http.Request) {
 		s:         s,
 		out:       newOutbox(),
 		attached:  map[string]time.Time{},
-		principal: principal(r), connectedAt: time.Now(),
+		principal: s.principalOf(r), connectedAt: time.Now(),
 	}
 	ctx := r.Context()
 	hctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -194,7 +204,7 @@ func (s *Server) serveControl(w http.ResponseWriter, r *http.Request) {
 		s.mu.Unlock()
 	}
 	if s.Trace {
-		log.Printf("hello client=%s api_revision=%d api_min_revision=%d -> revision %d resumed=%v", c.ID, hello.APIRevision, hello.APIMinRevision, revision, resumed)
+		s.tracef("hello client=%s api_revision=%d api_min_revision=%d -> revision %d resumed=%v", c.ID, hello.APIRevision, hello.APIMinRevision, revision, resumed)
 	}
 	go c.out.run(conn)
 	defer c.out.close(websocket.StatusNormalClosure, "")
@@ -206,10 +216,13 @@ func (s *Server) serveControl(w http.ResponseWriter, r *http.Request) {
 		"protocol": rex.ControlProtocol,
 		"limits":   map[string]any{"max_message_bytes": rex.MaxMessageBytes},
 		"client": map[string]any{
-			"id": c.ID, "reconnect_token": tokenStr,
-			"resumed": resumed,
+			"id":              c.ID,
+			"reconnect_token": tokenStr,
+			"resumed":         resumed,
 		},
-		"api_revision": revision, "api_server_revision": rex.APIRevision, "api_min_revision": rex.APIMinRevision,
+		"api_revision":        revision,
+		"api_server_revision": rex.APIRevision,
+		"api_min_revision":    rex.APIMinRevision,
 	})
 	c.info = hello.Client
 	if c.info == nil {
@@ -304,14 +317,14 @@ func (s *Server) dispatch(ctx context.Context, c *Client, req rex.Request) {
 	out["seq"] = c.out.lastSeq()
 	res, err := h(cctx, c, req.Payload)
 	if s.Trace {
-		log.Printf("req client=%s %s %s %s -> seq=%v err=%v", c.ID, req.ID, req.Method, req.Payload, out["seq"], err)
+		s.tracef("req client=%s %s %s %s -> seq=%v err=%v", c.ID, req.ID, req.Method, req.Payload, out["seq"], err)
 	}
 	if err != nil {
 		if re, ok := err.(*rex.Error); ok {
 			out["error"] = re
 		} else {
 			out["error"] = rex.NewError(rex.CodeConflict, err.Error(), 400)
-			log.Printf("%s: %v", req.Method, err)
+			s.errorf("%s: %v", req.Method, err)
 		}
 	} else {
 		if res == nil {
@@ -326,7 +339,7 @@ func (s *Server) dispatch(ctx context.Context, c *Client, req rex.Request) {
 		b, err = marshal(out)
 	}
 	if err != nil {
-		log.Printf("encode response: %v", err)
+		s.errorf("encode response: %v", err)
 		return
 	}
 	c.out.send(b)

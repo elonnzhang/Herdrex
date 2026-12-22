@@ -27,7 +27,7 @@ func TestBlockEventsMatchTheCreator(t *testing.T) {
 		SelectionCopied{}, SizeChanged{}, TitleChanged{}}
 	var typed []string
 	for _, p := range payloads {
-		typed = append(typed, p.blockEventName())
+		typed = append(typed, p.BlockEventName())
 	}
 	slices.Sort(typed)
 	if !slices.Equal(listed, typed) {

@@ -1,6 +1,7 @@
-// Package client is a Rex client for rex.control.v1 and
-// rex.data.terminal.v1. It works with the real Rex server
-// over its Unix socket and with any server on HTTP, such as the bridge.
+// Package client is a Rex client for rex.control.v1, rex.data.terminal.v1,
+// and rex.data.bytes.v1. It works with the real Rex server over its Unix
+// socket and with any server on HTTP, such as Herdrex or custom servers built
+// with pkg/rex/server.
 package client
 
 import (
@@ -11,17 +12,20 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 
 	"github.com/coder/websocket"
 
 	"github.com/elonnzhang/herdrex/pkg/rex"
+	"github.com/elonnzhang/herdrex/pkg/rex/api"
 )
 
-// Options fill the hello's client object.
+// Options configure Dial and fill the hello handshake.
 type Options struct {
 	Kind    string // app, cli, agent or other (the default)
 	Name    string // defaults to "rex-go"
@@ -29,12 +33,41 @@ type Options struct {
 	Label   string
 	// APIRevision is the newest revision to offer; 0 offers rex.APIRevision.
 	APIRevision int
+	// APIMinRevision is the oldest revision acceptable to this client;
+	// 0 leaves it unset so the server accepts down to its minimum.
+	APIMinRevision int
+	// ReconnectToken resumes a previous client session within the server's
+	// reconnect window.
+	ReconnectToken string
+	// HTTPClient overrides the HTTP client used for WebSocket handshakes.
+	// When nil and DialContext is set, a client using DialContext is built.
+	HTTPClient *http.Client
+	// DialContext supplies a custom network dialer (such as an SSH tunnel or
+	// Tailscale dialer) for http/https/ws/wss connections when HTTPClient is nil.
+	DialContext func(ctx context.Context, network, addr string) (net.Conn, error)
+	// DisableEvents discards incoming server events instead of queuing them.
+	// Use this for RPC-only clients that never read Events().
+	DisableEvents bool
+	// EventBuffer bounds the internal event queue when > 0. When full, the
+	// oldest queued event is dropped (and OnEventDrop is called if non-nil).
+	// When 0, events queue without bound until taken.
+	EventBuffer int
+	// OnEventDrop is called synchronously when an event is dropped due to
+	// EventBuffer being full.
+	OnEventDrop func(Event)
 }
 
 // Event is an event message. Seq counts the connection's events from 1.
 type Event struct {
 	Seq uint64
 	rex.Event
+}
+
+// Decode parses the event payload into a typed api event struct
+// (*api.SessionCreated, *api.SessionDestroyed, *api.SessionMoved,
+// *api.DecodedSessionEvent, or *api.UnknownEvent).
+func (e Event) Decode() (any, error) {
+	return api.ParseEvent(e.Event)
 }
 
 // CloseError is how the server closed a connection.
@@ -45,16 +78,33 @@ type CloseError struct {
 
 func (e *CloseError) Error() string { return fmt.Sprintf("closed: %d %s", e.Code, e.Reason) }
 
-// Conn is a control connection.
+// Conn is a Rex control connection with categorized typed API clients.
 type Conn struct {
 	// Welcome is the server's first message: the client ID, the limits and
 	// the API revision of the connection.
 	Welcome rex.Welcome
 
-	base string       // ws:// or wss:// URL of the server
-	http *http.Client // dials the Unix socket, or nil
-	ws   *websocket.Conn
-	n    atomic.Uint64
+	// Categorized typed RPC clients bound to this connection.
+	Server    ServerClient
+	Platform  PlatformClient
+	Session   SessionClient
+	Window    WindowClient
+	Block     BlockClient
+	Layer     LayerClient
+	Focus     FocusClient
+	Ownership OwnershipClient
+	Client    ClientService
+	Hosts     HostsClient
+	Target    TargetClient
+	Terminals TerminalClient
+
+	base          string       // ws:// or wss:// URL of the server
+	http          *http.Client // dials the Unix socket or custom transport, or nil
+	ws            *websocket.Conn
+	n             atomic.Uint64
+	disableEvents bool
+	eventBuffer   int
+	onEventDrop   func(Event)
 
 	mu      sync.Mutex
 	cond    *sync.Cond
@@ -68,15 +118,35 @@ type Conn struct {
 	done    chan struct{}
 }
 
+// DialEnv connects to the Rex server named by the REX_SERVER environment
+// variable, which Rex sets inside managed terminals.
+func DialEnv(ctx context.Context, opts *Options) (*Conn, error) {
+	addr := strings.TrimSpace(os.Getenv("REX_SERVER"))
+	if addr == "" {
+		return nil, errors.New("REX_SERVER is not set")
+	}
+	return Dial(ctx, addr, opts)
+}
+
 // Dial connects to a server and does the hello. server is unix:///path for
 // a Unix socket (as rex server status prints it), http://host:port or
 // https://host:port.
 func Dial(ctx context.Context, server string, opts *Options) (*Conn, error) {
+	if opts == nil {
+		opts = &Options{}
+	}
 	c := &Conn{
-		pending: map[string]chan rex.Response{}, events: make(chan Event),
-		closing: make(chan struct{}), done: make(chan struct{}),
+		pending:       map[string]chan rex.Response{},
+		events:        make(chan Event),
+		closing:       make(chan struct{}),
+		done:          make(chan struct{}),
+		disableEvents: opts.DisableEvents,
+		eventBuffer:   opts.EventBuffer,
+		onEventDrop:   opts.OnEventDrop,
 	}
 	c.cond = sync.NewCond(&c.mu)
+	c.initServices()
+
 	u, err := url.Parse(server)
 	if err != nil {
 		return nil, err
@@ -85,16 +155,22 @@ func Dial(ctx context.Context, server string, opts *Options) (*Conn, error) {
 	case "unix":
 		path := u.Path
 		c.base = "ws://rex"
-		c.http = &http.Client{Transport: &http.Transport{
-			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				var d net.Dialer
-				return d.DialContext(ctx, "unix", path)
-			},
-		}}
+		if opts.HTTPClient != nil {
+			c.http = opts.HTTPClient
+		} else {
+			c.http = &http.Client{Transport: &http.Transport{
+				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+					var d net.Dialer
+					return d.DialContext(ctx, "unix", path)
+				},
+			}}
+		}
 	case "http", "ws":
 		c.base = "ws://" + u.Host
+		c.http = customHTTPClient(opts)
 	case "https", "wss":
 		c.base = "wss://" + u.Host
+		c.http = customHTTPClient(opts)
 	default:
 		return nil, fmt.Errorf("rex server %q: want unix, http or https", server)
 	}
@@ -113,10 +189,19 @@ func Dial(ctx context.Context, server string, opts *Options) (*Conn, error) {
 	return c, nil
 }
 
-func (c *Conn) hello(ctx context.Context, opts *Options) error {
-	if opts == nil {
-		opts = &Options{}
+func customHTTPClient(opts *Options) *http.Client {
+	if opts.HTTPClient != nil {
+		return opts.HTTPClient
 	}
+	if opts.DialContext != nil {
+		return &http.Client{Transport: &http.Transport{
+			DialContext: opts.DialContext,
+		}}
+	}
+	return nil
+}
+
+func (c *Conn) hello(ctx context.Context, opts *Options) error {
 	info := map[string]any{"kind": opts.Kind, "platform": platform(), "name": opts.Name}
 	if opts.Kind == "" {
 		info["kind"] = "other"
@@ -134,7 +219,13 @@ func (c *Conn) hello(ctx context.Context, opts *Options) error {
 	if rev == 0 {
 		rev = rex.APIRevision
 	}
-	b, _ := json.Marshal(rex.Hello{Type: "hello", APIRevision: rev, Client: info})
+	b, _ := json.Marshal(rex.Hello{
+		Type:           "hello",
+		APIRevision:    rev,
+		APIMinRevision: opts.APIMinRevision,
+		ReconnectToken: opts.ReconnectToken,
+		Client:         info,
+	})
 	if err := c.ws.Write(ctx, websocket.MessageText, b); err != nil {
 		return err
 	}
@@ -225,8 +316,7 @@ func (c *Conn) Do(ctx context.Context, method string, payload any) (*rex.Respons
 }
 
 // Events delivers the connection's events in order. It closes after the
-// connection ends and every event was taken, or at Close. Events queue
-// without bound until taken.
+// connection ends and every event was taken, or at Close.
 func (c *Conn) Events() <-chan Event { return c.events }
 
 // Err is why the connection ended, or nil while it is open.
@@ -276,14 +366,28 @@ func (c *Conn) read() {
 				}
 			}
 		case "event":
+			if c.disableEvents {
+				continue
+			}
 			var e rex.Event
 			if json.Unmarshal(m.Payload, &e) != nil {
 				continue
 			}
+			ev := Event{Seq: m.Seq, Event: e}
+			var dropped *Event
 			c.mu.Lock()
-			c.queue = append(c.queue, Event{Seq: m.Seq, Event: e})
+			if c.eventBuffer > 0 && len(c.queue) >= c.eventBuffer {
+				d := c.queue[0]
+				dropped = &d
+				c.queue = append(c.queue[1:], ev)
+			} else {
+				c.queue = append(c.queue, ev)
+			}
 			c.cond.Broadcast()
 			c.mu.Unlock()
+			if dropped != nil && c.onEventDrop != nil {
+				c.onEventDrop(*dropped)
+			}
 		}
 	}
 	c.mu.Lock()

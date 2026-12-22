@@ -1,7 +1,7 @@
 #!/bin/sh
 # Follow the Rex server REX_BIN: export its API schema from a throwaway server
-# with its own HOME, refresh both bridges' rex-help.json, and regenerate
-# internal/backend for its version.
+# with its own HOME, refresh pkg/rex/api/rex-help.json, and regenerate
+# pkg/rex/{api,client,server} and internal/backend aliases for its version.
 #
 # Usage: tools/apidoc/update-rex.sh REX_BIN
 #
@@ -59,8 +59,9 @@ revision=$(field api_revision)
 min=$(sed -n 's/^[[:space:]]*APIMinRevision[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' pkg/rex/rex.go)
 echo "update-rex: Rex $version ($commit), API revisions $min..$revision"
 
-python3 -I tools/apidoc/gen.py --bridge-help "$dir/api.json" internal/backend/rex-help.json
+python3 -I tools/apidoc/gen.py --bridge-help "$dir/api.json" pkg/rex/api/rex-help.json
 python3 -I tools/apidoc/gogen.py --rex-version "$version" --rex-commit "$commit" \
 	--api-revision "$revision" --api-min-revision "$min" \
-	internal/backend/rex-help.json internal/backend
-gofmt -w internal/backend
+	--backend-aliases internal/backend \
+	pkg/rex/api/rex-help.json pkg/rex
+gofmt -w pkg/rex internal/backend

@@ -133,6 +133,12 @@ func Theme(nonce uint64, body map[string]any) []byte {
 	return apc(nonce, m)
 }
 
+// apc
+// APC（Application Program Command/Control Sequence）
+// is a terminal control sequence that carries Rex messages.
+// It starts with ESC _rex1;nonce; and ends with ESC \.
+// The nonce distinguishes Rex messages from program output,
+// which may contain the same bytes.
 func apc(nonce uint64, m map[string]any) []byte {
 	j, _ := json.Marshal(m)
 	return fmt.Appendf(nil, "\x1b_rex1;%d;%s\x1b\\", nonce, j)

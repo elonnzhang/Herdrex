@@ -3,12 +3,14 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"maps"
 	"net"
 	"net/http"
 	"os/user"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -184,8 +186,33 @@ func (c *Client) write(v any) error {
 func (c *Client) push(payload any) {
 	seq := c.out.event(payload)
 	if c.s.Trace {
-		log.Printf("event client=%s seq=%d %v", c.ID, seq, payload)
+		c.s.tracef("event client=%s seq=%d %v", c.ID, seq, payload)
 	}
+}
+
+func (s *Server) principalOf(r *http.Request) map[string]any {
+	if s.PrincipalFunc != nil {
+		if p := s.PrincipalFunc(r); p != nil {
+			return p
+		}
+	}
+	return principal(r)
+}
+
+func (s *Server) tracef(format string, args ...any) {
+	if s.Logger != nil {
+		s.Logger.Debug(fmt.Sprintf(format, args...))
+		return
+	}
+	log.Printf(format, args...)
+}
+
+func (s *Server) errorf(format string, args ...any) {
+	if s.Logger != nil {
+		s.Logger.Error(fmt.Sprintf(format, args...))
+		return
+	}
+	log.Printf(format, args...)
 }
 
 // principal is how the caller of r is shown. The server does no
@@ -356,13 +383,32 @@ func (s *Server) sessionDetach(ctx context.Context, c *Client, payload json.RawM
 	return nil, nil
 }
 
-// decode reads a request payload into v; an absent payload is {}.
-func decode(payload json.RawMessage, v any) error {
-	if len(payload) == 0 {
-		return nil
+// decode reads the payload raw into v, after checking that it holds each of
+// the required fields and that none of them is null, unless its name ends
+// in ? to say the schema allows null. An absent or null payload is an empty
+// object.
+func decode(raw json.RawMessage, v any, required ...string) error {
+	if isNull(raw) {
+		raw = json.RawMessage("{}")
 	}
-	if err := json.Unmarshal(payload, v); err != nil {
-		return rex.NewError(rex.CodeBadRequest, "bad payload: "+err.Error(), 400)
+	if len(required) > 0 {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(raw, &fields) != nil {
+			return badRequest("the payload must be an object")
+		}
+		for _, k := range required {
+			name, mayBeNull := strings.CutSuffix(k, "?")
+			val, ok := fields[name]
+			if !ok {
+				return badRequest(name + " is required")
+			}
+			if !mayBeNull && isNull(val) {
+				return badRequest(name + " must not be null")
+			}
+		}
+	}
+	if err := json.Unmarshal(raw, v); err != nil {
+		return badRequest(err.Error())
 	}
 	return nil
 }

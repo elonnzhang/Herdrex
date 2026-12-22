@@ -201,7 +201,7 @@ func TestOwnerSizes(t *testing.T) {
 		}
 	}
 	o.WantSize(bc, "b2", Size{Cols: 90, Rows: 20})
-	if s, _ := o.BlockSize(t.Context(), BlockTarget{"s1", "b2"}); s.Cols != 0 {
+	if s, _ := o.BlockSize(t.Context(), BlockTarget{SessionID: "s1", BlockID: "b2"}); s.Cols != 0 {
 		t.Fatalf("WantSize applied a size: %+v", s)
 	}
 	o.ClaimCreated(bc, "s1", "b2")
@@ -209,7 +209,7 @@ func TestOwnerSizes(t *testing.T) {
 	if o.Owner("b2") != idb.ClientID {
 		t.Fatalf("owner of a created block = %q; want its creator", o.Owner("b2"))
 	}
-	if s, _ := o.BlockSize(t.Context(), BlockTarget{"s1", "b2"}); s.Cols != 90 || s.Rows != 20 || s.CellWidthPx != defaultCellW {
+	if s, _ := o.BlockSize(t.Context(), BlockTarget{SessionID: "s1", BlockID: "b2"}); s.Cols != 90 || s.Rows != 20 || s.CellWidthPx != defaultCellW {
 		t.Fatalf("size of a created block = %+v; want the one its creator wanted", s)
 	}
 
@@ -226,7 +226,7 @@ func TestOwnerSizes(t *testing.T) {
 			"args": map[string]any{"columns": cols, "rows": rows}}, nil)
 	}
 	resize(b, 100, 30)
-	if s, _ := o.BlockSize(t.Context(), BlockTarget{"s1", "b1"}); s.Cols != 0 {
+	if s, _ := o.BlockSize(t.Context(), BlockTarget{SessionID: "s1", BlockID: "b1"}); s.Cols != 0 {
 		t.Fatalf("a non-owner's resize applied: %+v", s)
 	}
 	resize(a, 80, 24)
@@ -243,14 +243,14 @@ func TestOwnerSizes(t *testing.T) {
 	a.Close()
 	deadline := time.Now().Add(5 * time.Second)
 	handedOver := func() bool {
-		s, _ := o.BlockSize(t.Context(), BlockTarget{"s1", "b1"})
+		s, _ := o.BlockSize(t.Context(), BlockTarget{SessionID: "s1", BlockID: "b1"})
 		return o.Owner("b1") == idb.ClientID && s.Cols == 100 && s.Rows == 30
 	}
 	for !handedOver() && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	if !handedOver() {
-		s, _ := o.BlockSize(t.Context(), BlockTarget{"s1", "b1"})
+		s, _ := o.BlockSize(t.Context(), BlockTarget{SessionID: "s1", BlockID: "b1"})
 		t.Fatalf("after the owner left: owner %q, size %+v; want the waiting client and its size", o.Owner("b1"), s)
 	}
 }

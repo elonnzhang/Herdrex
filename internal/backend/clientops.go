@@ -2,7 +2,6 @@ package backend
 
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 	"maps"
 	"slices"
@@ -13,11 +12,11 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/elonnzhang/herdrex/pkg/rex"
+	"github.com/elonnzhang/herdrex/pkg/rex/api"
 	"github.com/elonnzhang/herdrex/pkg/rex/server"
 )
 
-//go:embed terminal_creator.json
-var terminalCreator []byte
+var terminalCreator = api.TerminalCreatorJSON
 
 const (
 	defaultPerformTimeout = 10 * time.Second
@@ -435,12 +434,11 @@ func (c *Common) ClientAction(ctx context.Context, caller *server.Client, p *Cli
 			return nil, badRequest("block action " + p.Action + " takes no arguments")
 		}
 	}
-	h := blockMethods[method]
-	if h == nil {
-		return nil, rex.NewError(rex.CodeNotFound, "unknown action "+p.Action, 404)
-	}
-	r, err := h(c.Self)(ctx, caller, t, args)
+	r, err := server.DispatchBlockMethod(ctx, c.Self, caller, t, method, args)
 	if err != nil {
+		if rex.IsErrorCode(err, rex.CodeMethodNotFound) {
+			return nil, rex.NewError(rex.CodeNotFound, "unknown action "+p.Action, 404)
+		}
 		return nil, err
 	}
 	res := &ClientActionResult{ClientActions: []ClientAction{}}

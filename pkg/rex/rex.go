@@ -4,7 +4,10 @@
 // package termstream the terminal data protocol rex.data.terminal.v1.
 package rex
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"errors"
+)
 
 const (
 	ControlProtocol = "rex.control.v1"
@@ -54,6 +57,12 @@ type Error struct {
 func NewError(code, message string, status int) *Error { return &Error{code, message, status} }
 
 func (e *Error) Error() string { return e.Code + ": " + e.Message }
+
+// IsErrorCode reports whether err is or wraps a *rex.Error with the given code.
+func IsErrorCode(err error, code string) bool {
+	var re *Error
+	return errors.As(err, &re) && re.Code == code
+}
 
 // Close codes of data connections.
 const (
