@@ -1,4 +1,4 @@
-package backend
+package common
 
 import (
 	"context"
@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/elonnzhang/herdrex/pkg/rex"
+	"github.com/elonnzhang/herdrex/pkg/rex/api"
 	"github.com/elonnzhang/herdrex/pkg/rex/server"
 	"github.com/elonnzhang/herdrex/pkg/rex/termcodec"
 )
@@ -42,7 +43,7 @@ const (
 type uploadBatch struct {
 	key    string
 	client string // the control connection that reserved it
-	target BlockTarget
+	target api.BlockTarget
 	fs     Files
 	files  []*uploadFile
 	seen   time.Time // last reservation or byte; guarded by upMu
@@ -68,7 +69,7 @@ type uploadFile struct {
 // ticket of the rex.data.bytes.v1 stream that carries it. Once the batch is
 // whole, its paths are written to the block as one bracketed paste through
 // the implementation's TerminalWrite.
-func (c *Common) TerminalUploadBegin(ctx context.Context, cl *server.Client, t BlockTarget, p *TerminalUploadBeginParams) (*TerminalUploadBeginResult, error) {
+func (c *Common) TerminalUploadBegin(ctx context.Context, cl *server.Client, t api.BlockTarget, p *api.TerminalUploadBeginParams) (*api.TerminalUploadBeginResult, error) {
 	if err := c.checkBlock(ctx, cl, t); err != nil {
 		return nil, err
 	}
@@ -121,12 +122,12 @@ func (c *Common) TerminalUploadBegin(ctx context.Context, cl *server.Client, t B
 	if err != nil {
 		return nil, err
 	}
-	return &TerminalUploadBeginResult{Ticket: ticket, ExpiresInMs: int64(ttl)}, nil
+	return &api.TerminalUploadBeginResult{Ticket: ticket, ExpiresInMs: int64(ttl)}, nil
 }
 
 // checkUpload checks the upload_begin arguments and returns the batch key
 // and the file's place in it.
-func checkUpload(p *TerminalUploadBeginParams, fs Files) (key string, index, count int, err error) {
+func checkUpload(p *api.TerminalUploadBeginParams, fs Files) (key string, index, count int, err error) {
 	raw, ok := strings.CutPrefix(p.Ref, "upload:")
 	if u, err := uuid.Parse(raw); !ok || err != nil || u.String() != raw {
 		return "", 0, 0, badRequest("ref must be upload: followed by a lower-case canonical UUID")
@@ -206,7 +207,7 @@ func (c *Common) receive(ctx context.Context, cl *server.Client, u *uploadBatch,
 	// Spaces, not newlines, separate the paths: a newline would submit the
 	// first one when the program has bracketed paste off.
 	data := termcodec.PasteStart + strings.Join(paths, " ") + termcodec.PasteEnd
-	if _, err := c.Self.TerminalWrite(context.WithoutCancel(ctx), cl, u.target, &TerminalWriteParams{Data: data}); err != nil {
+	if _, err := c.Self.TerminalWrite(context.WithoutCancel(ctx), cl, u.target, &api.TerminalWriteParams{Data: data}); err != nil {
 		// Nobody learns the paths, so the files would stay behind.
 		log.Printf("upload: pasting the paths: %v", err)
 		runDiscards(discards)

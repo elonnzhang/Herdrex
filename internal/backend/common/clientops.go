@@ -1,4 +1,4 @@
-package backend
+package common
 
 import (
 	"context"
@@ -62,7 +62,7 @@ func (c *Common) failPerformFor(clientID string) {
 	}
 }
 
-func (c *Common) ClientInspect(_ context.Context, _ *server.Client, p *ClientInspectParams) (*ClientInspectResult, error) {
+func (c *Common) ClientInspect(_ context.Context, _ *server.Client, p *api.ClientInspectParams) (*api.ClientInspectResult, error) {
 	if p.ClientID == "" {
 		return nil, badRequest("client_id is required")
 	}
@@ -70,19 +70,19 @@ func (c *Common) ClientInspect(_ context.Context, _ *server.Client, p *ClientIns
 	if target == nil {
 		return nil, rex.NewError(rex.CodeNotFound, "client not found: "+p.ClientID, 404)
 	}
-	res := &ClientInspectResult{}
-	if err := Convert(target.Describe(""), &res.Client); err != nil {
+	res := &api.ClientInspectResult{}
+	if err := convert(target.Describe(""), &res.Client); err != nil {
 		return nil, err
 	}
 	if acts := target.Actions(); len(acts) > 0 {
-		if err := Convert(acts, &res.Actions); err != nil {
+		if err := convert(acts, &res.Actions); err != nil {
 			return nil, err
 		}
 	}
 	return res, nil
 }
 
-func (c *Common) ClientPerform(ctx context.Context, caller *server.Client, p *ClientPerformParams) (*ClientPerformResult, error) {
+func (c *Common) ClientPerform(ctx context.Context, caller *server.Client, p *api.ClientPerformParams) (*api.ClientPerformResult, error) {
 	targetID, action := p.ClientID, p.Action
 	if targetID == "" || action == "" {
 		return nil, badRequest("client_id and action are required")
@@ -195,7 +195,7 @@ func (c *Common) ClientPerform(ctx context.Context, caller *server.Client, p *Cl
 			return nil, rep.err
 		}
 		outcome("performed", nil)
-		res := &ClientPerformResult{PerformedBy: targetID}
+		res := &api.ClientPerformResult{PerformedBy: targetID}
 		if string(rep.result) != "null" {
 			res.Result = rep.result
 		}
@@ -211,7 +211,7 @@ func (c *Common) ClientPerform(ctx context.Context, caller *server.Client, p *Cl
 	}
 }
 
-func (c *Common) ClientReply(_ context.Context, caller *server.Client, p *ClientReplyParams) error {
+func (c *Common) ClientReply(_ context.Context, caller *server.Client, p *api.ClientReplyParams) error {
 	if p.CallID == "" {
 		return badRequest("call_id is required")
 	}
@@ -263,7 +263,7 @@ func (c *Common) ClientReply(_ context.Context, caller *server.Client, p *Client
 // ClientKeymap stores the actions a client declares, for client.inspect and
 // client.perform, and lists the terminal block actions unless the client
 // asks for none. Herdrex has no Lua config, so there are no bindings.
-func (c *Common) ClientKeymap(_ context.Context, caller *server.Client, p *ClientKeymapParams) (*ClientKeymapResult, error) {
+func (c *Common) ClientKeymap(_ context.Context, caller *server.Client, p *api.ClientKeymapParams) (*api.ClientKeymapResult, error) {
 	declared := map[string]bool{}
 	if p.Actions != nil {
 		acts := make([]map[string]any, 0, len(p.Actions))
@@ -273,7 +273,7 @@ func (c *Common) ClientKeymap(_ context.Context, caller *server.Client, p *Clien
 			}
 			declared[a.Name] = true
 			var m map[string]any
-			if err := Convert(a, &m); err != nil {
+			if err := convert(a, &m); err != nil {
 				return nil, err
 			}
 			acts = append(acts, m)
@@ -283,10 +283,10 @@ func (c *Common) ClientKeymap(_ context.Context, caller *server.Client, p *Clien
 	c.mu.Lock()
 	gen := c.configGen
 	c.mu.Unlock()
-	res := &ClientKeymapResult{
-		Bindings:    []Binding{},
-		Diagnostics: []Diagnostic{},
-		Config:      Config{Generation: gen, InstanceID: c.instanceID()},
+	res := &api.ClientKeymapResult{
+		Bindings:    []api.Binding{},
+		Diagnostics: []api.Diagnostic{},
+		Config:      api.Config{Generation: gen, InstanceID: c.instanceID()},
 	}
 	if p.ServerActions == nil || (*p.ServerActions != "configured" && *p.ServerActions != "none") {
 		res.Actions = blockActions(declared)
@@ -315,8 +315,8 @@ func (c *Common) ConfigGeneration() int64 {
 	return c.configGen
 }
 
-var parsedCreator = sync.OnceValue(func() Creator {
-	var c Creator
+var parsedCreator = sync.OnceValue(func() api.Creator {
+	var c api.Creator
 	if err := json.Unmarshal(api.TerminalCreatorJSON, &c); err != nil {
 		panic(err)
 	}
@@ -327,7 +327,7 @@ var parsedCreator = sync.OnceValue(func() Creator {
 // of the Rex host hostID: the real server's, cut down to the methods and
 // events Herdrex serves.
 // Every result shares one parsed API, which callers must not change.
-func TerminalCreator(hostID string) Creator {
+func TerminalCreator(hostID string) api.Creator {
 	c := parsedCreator()
 	if hostID != "" {
 		c.HostID = &hostID
@@ -336,13 +336,13 @@ func TerminalCreator(hostID string) Creator {
 }
 
 // BlockCreatorList lists the terminal creator, the only one Herdrex has.
-func (c *Common) BlockCreatorList(context.Context, *server.Client) (*BlockCreatorListResult, error) {
-	return &BlockCreatorListResult{Creators: []Creator{TerminalCreator(c.HostID)}}, nil
+func (c *Common) BlockCreatorList(context.Context, *server.Client) (*api.BlockCreatorListResult, error) {
+	return &api.BlockCreatorListResult{Creators: []api.Creator{TerminalCreator(c.HostID)}}, nil
 }
 
 // blockActions lists the terminal block methods as server actions, leaving
 // out those the client declared itself.
-func blockActions(skip map[string]bool) []ClientInspectResultAction {
+func blockActions(skip map[string]bool) []api.ClientInspectResultAction {
 	var info struct {
 		API struct {
 			Methods map[string]struct {
@@ -357,16 +357,16 @@ func blockActions(skip map[string]bool) []ClientInspectResultAction {
 	if err := json.Unmarshal(api.TerminalCreatorJSON, &info); err != nil {
 		panic(err)
 	}
-	opt := Optional
+	opt := api.Optional
 	kind := "block"
-	var out []ClientInspectResultAction
+	var out []api.ClientInspectResultAction
 	for _, name := range slices.Sorted(maps.Keys(info.API.Methods)) {
 		full := rex.TerminalCreator + "." + name
 		if skip[full] {
 			continue
 		}
 		m := info.API.Methods[name]
-		a := ClientInspectResultAction{Name: full, Kind: &kind, Description: opt(m.Description)}
+		a := api.ClientInspectResultAction{Name: full, Kind: &kind, Description: opt(m.Description)}
 		if len(m.Actions) > 0 {
 			x := m.Actions[0]
 			a.Title, a.Category, a.Keywords = opt(x.Title), opt(x.Category), opt(x.Keywords)
@@ -384,7 +384,7 @@ func blockActions(skip map[string]bool) []ClientInspectResultAction {
 // ClientAction runs a terminal block action on the given block, or on the
 // focused block of the session. Herdrex runs no Lua, so there are no other
 // server actions.
-func (c *Common) ClientAction(ctx context.Context, caller *server.Client, p *ClientActionParams) (*ClientActionResult, error) {
+func (c *Common) ClientAction(ctx context.Context, caller *server.Client, p *api.ClientActionParams) (*api.ClientActionResult, error) {
 	if p.Action == "" {
 		return nil, badRequest("action is required")
 	}
@@ -401,7 +401,7 @@ func (c *Common) ClientAction(ctx context.Context, caller *server.Client, p *Cli
 	if p.SessionID == nil || *p.SessionID == "" {
 		return nil, badRequest("session_id is required for a block action")
 	}
-	t := BlockTarget{SessionID: *p.SessionID}
+	t := api.BlockTarget{SessionID: *p.SessionID}
 	if p.BlockID != nil {
 		t.BlockID = *p.BlockID
 	}
@@ -432,7 +432,7 @@ func (c *Common) ClientAction(ctx context.Context, caller *server.Client, p *Cli
 		}
 		return nil, err
 	}
-	res := &ClientActionResult{ClientActions: []ClientAction{}}
+	res := &api.ClientActionResult{ClientActions: []api.ClientAction{}}
 	if r != nil {
 		if res.Result, err = json.Marshal(r); err != nil {
 			return nil, err

@@ -1,4 +1,4 @@
-package backend
+package common
 
 import (
 	"context"
@@ -6,25 +6,26 @@ import (
 	"testing"
 
 	"github.com/elonnzhang/herdrex/pkg/rex"
+	"github.com/elonnzhang/herdrex/pkg/rex/api"
 	"github.com/elonnzhang/herdrex/pkg/rex/server"
 )
 
 var (
-	_ Backend = Unsupported{}
-	_ Backend = (*Common)(nil)
-	_ Backend = (*fakeImpl)(nil)
+	_ server.Backend = server.Unsupported{}
+	_ server.Backend = (*Common)(nil)
+	_ server.Backend = (*fakeImpl)(nil)
 )
 
 type fakeImpl struct {
 	Common
 }
 
-func (*fakeImpl) ServerStatus(context.Context, *server.Client) (*ServerStatusResult, error) {
-	return &ServerStatusResult{PID: 42}, nil
+func (*fakeImpl) ServerStatus(context.Context, *server.Client) (*api.ServerStatusResult, error) {
+	return &api.ServerStatusResult{PID: 42}, nil
 }
 
 func TestEmbedding(t *testing.T) {
-	var b Backend = &fakeImpl{Common: Common{Version: "herdrex/test"}}
+	var b server.Backend = &fakeImpl{Common: Common{Version: "herdrex/test"}}
 	ctx := t.Context()
 
 	st, err := b.ServerStatus(ctx, nil)
@@ -35,9 +36,9 @@ func TestEmbedding(t *testing.T) {
 	if err != nil || v.RexVersion != "herdrex/test" {
 		t.Errorf("ServerVersion = %+v, %v; want Common's", v, err)
 	}
-	_, err = b.SessionNewSplit(ctx, nil, &SessionNewSplitParams{})
+	_, err = b.SessionNewSplit(ctx, nil, &api.SessionNewSplitParams{})
 	if code := rexCode(err); code != rex.CodeNotSupported {
-		t.Errorf("SessionNewSplit error code = %q; want Unsupported's %q", code, rex.CodeNotSupported)
+		t.Errorf("SessionNewSplit error code = %q; want server.Unsupported's %q", code, rex.CodeNotSupported)
 	}
 	if _, err := b.ClientUndoClose(ctx, nil); rexCode(err) != rex.CodeNotFound {
 		t.Errorf("ClientUndoClose error = %v; want not_found", err)

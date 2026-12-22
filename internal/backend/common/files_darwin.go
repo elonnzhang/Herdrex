@@ -1,6 +1,6 @@
 //go:build darwin
 
-package backend
+package common
 
 import (
 	"os"

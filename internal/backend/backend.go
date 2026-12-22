@@ -1,18 +1,12 @@
-// Package backend provides Herdrex's shared stateful host kit (Common,
-// Model/Tracker, IDs, Files, Targets) on top of the Rex SDK in pkg/rex/api
-// and pkg/rex/server.
+// Package backend provides Herdrex's shared Rex Model/Tracker engine and
+// topology helpers, re-exporting Common and Register from internal/backend/common
+// and API/server contracts from pkg/rex/api and pkg/rex/server.
 //
-// Each backend implementation (Herdr, hc, tmux) embeds Common (which embeds
-// server.Unsupported) and implements server.Backend. Register binds Common and
-// delegates method dispatch to pkg/rex/server.
-//
-//	backend impl -> internal/backend -> pkg/rex/server & pkg/rex/api -> Rex
-//
-// To follow a newer Rex release, run tools/apidoc/update-rex.sh with its rex
-// binary to regenerate pkg/rex/{api,client,server} and internal/backend aliases.
+//	backend impl -> internal/backend -> internal/backend/common -> pkg/rex/{api,server}
 package backend
 
 import (
+	"github.com/elonnzhang/herdrex/internal/backend/common"
 	"github.com/elonnzhang/herdrex/pkg/rex"
 	"github.com/elonnzhang/herdrex/pkg/rex/api"
 	"github.com/elonnzhang/herdrex/pkg/rex/server"
@@ -28,16 +22,36 @@ const (
 // Methods lists every Rex call and the Go method that serves it.
 var Methods = api.Methods
 
-// Core server interfaces and types re-exported from pkg/rex/server and pkg/rex/api.
+// Core server interfaces and Common host types re-exported from pkg/rex and
+// internal/backend/common.
 type (
 	Backend     = server.Backend
 	Data        = server.Data
 	Unsupported = server.Unsupported
 	BlockTarget = api.BlockTarget
+
+	Common        = common.Common
+	Size          = common.Size
+	Sizer         = common.Sizer
+	OwnerWatcher  = common.OwnerWatcher
+	FocusPlacer   = common.FocusPlacer
+	Files         = common.Files
+	FileSource    = common.FileSource
+	UploadLimit   = common.UploadLimit
+	ListDirResult = common.ListDirResult
+	FileMeta      = common.FileMeta
+	LocalFiles    = common.LocalFiles
 )
 
-func notSupported(method string) error {
-	return rex.NewError(rex.CodeNotSupported, method+" is not supported by this backend", 501)
+// Register serves b on srv, binding Common and attaching its focus/session
+// tracking middleware.
+func Register(srv *server.Server, b Backend) error {
+	return common.Register(srv, b)
+}
+
+// TerminalCreator returns the terminal block_creator.list entry for hostID.
+func TerminalCreator(hostID string) Creator {
+	return common.TerminalCreator(hostID)
 }
 
 func badRequest(msg string) error {

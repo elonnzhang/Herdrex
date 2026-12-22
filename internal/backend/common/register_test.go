@@ -1,4 +1,4 @@
-package backend
+package common
 
 import (
 	"context"
@@ -6,19 +6,20 @@ import (
 	"testing"
 
 	"github.com/elonnzhang/herdrex/pkg/rex"
+	"github.com/elonnzhang/herdrex/pkg/rex/api"
 	"github.com/elonnzhang/herdrex/pkg/rex/client"
 	"github.com/elonnzhang/herdrex/pkg/rex/server"
 )
 
 type writeImpl struct {
 	fakeImpl
-	target BlockTarget
+	target api.BlockTarget
 	data   string
 }
 
-func (w *writeImpl) TerminalWrite(_ context.Context, _ *server.Client, t BlockTarget, p *TerminalWriteParams) (*TerminalWriteResult, error) {
+func (w *writeImpl) TerminalWrite(_ context.Context, _ *server.Client, t api.BlockTarget, p *api.TerminalWriteParams) (*api.TerminalWriteResult, error) {
 	w.target, w.data = t, p.Data
-	return &TerminalWriteResult{BytesWritten: int64(len(p.Data))}, nil
+	return &api.TerminalWriteResult{BytesWritten: int64(len(p.Data))}, nil
 }
 
 func TestRegister(t *testing.T) {
@@ -28,7 +29,7 @@ func TestRegister(t *testing.T) {
 	if err := Register(srv, impl); err != nil {
 		t.Fatal(err)
 	}
-	if impl.Srv != srv || impl.Self != Backend(impl) {
+	if impl.Srv != srv || impl.Self != server.Backend(impl) {
 		t.Fatal("Register did not bind the server and the implementation into Common")
 	}
 	hs := httptest.NewServer(srv)
@@ -40,16 +41,16 @@ func TestRegister(t *testing.T) {
 	t.Cleanup(func() { conn.Close() })
 	ctx := t.Context()
 
-	var st ServerStatusResult
+	var st api.ServerStatusResult
 	if err := conn.Call(ctx, "server.status", nil, &st); err != nil || st.PID != 42 {
 		t.Errorf("server.status = %+v, %v; want the implementation's", st, err)
 	}
-	var v ServerVersionResult
+	var v api.ServerVersionResult
 	if err := conn.Call(ctx, "server.version", nil, &v); err != nil || v.RexVersion != "herdrex/test" {
 		t.Errorf("server.version = %+v, %v; want Common's", v, err)
 	}
 	if err := conn.Call(ctx, "session.view", map[string]any{"session_id": "s"}, nil); codeOf(err) != rex.CodeNotSupported {
-		t.Errorf("session.view: %v; want not_supported from Unsupported", err)
+		t.Errorf("session.view: %v; want not_supported from server.Unsupported", err)
 	}
 	if err := conn.Call(ctx, "block.event", map[string]any{"session_id": "s"}, nil); codeOf(err) != rex.CodeBadRequest {
 		t.Errorf("block.event without block_id: %v; want bad_request", err)
@@ -64,13 +65,13 @@ func TestRegister(t *testing.T) {
 		{rex.TerminalCreator + ".write", map[string]any{"session_id": "s1", "block_id": "b1", "data": "hi"}},
 		{rex.TerminalCreator + ".write", map[string]any{"session_id": "s1", "block_id": "b1", "args": map[string]any{"data": "hi"}}},
 	} {
-		impl.target, impl.data = BlockTarget{}, ""
-		var w TerminalWriteResult
+		impl.target, impl.data = api.BlockTarget{}, ""
+		var w api.TerminalWriteResult
 		if err := conn.Call(ctx, call.method, call.payload, &w); err != nil {
 			t.Errorf("%s %v: %v", call.method, call.payload, err)
 			continue
 		}
-		if impl.target != (BlockTarget{SessionID: "s1", BlockID: "b1"}) || impl.data != "hi" || w.BytesWritten != 2 {
+		if impl.target != (api.BlockTarget{SessionID: "s1", BlockID: "b1"}) || impl.data != "hi" || w.BytesWritten != 2 {
 			t.Errorf("%s %v wrote %q to %+v (%d bytes)", call.method, call.payload, impl.data, impl.target, w.BytesWritten)
 		}
 	}

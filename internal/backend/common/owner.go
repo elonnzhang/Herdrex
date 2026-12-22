@@ -1,4 +1,4 @@
-package backend
+package common
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/elonnzhang/herdrex/pkg/rex"
+	"github.com/elonnzhang/herdrex/pkg/rex/api"
 	"github.com/elonnzhang/herdrex/pkg/rex/server"
 )
 
@@ -29,7 +30,7 @@ type OwnerWatcher interface {
 	OwnersChanged(sessionID string)
 }
 
-func (c *Common) SessionOwnBlock(ctx context.Context, cl *server.Client, p *SessionOwnBlockParams) (*SessionOwnBlockResult, error) {
+func (c *Common) SessionOwnBlock(ctx context.Context, cl *server.Client, p *api.SessionOwnBlockParams) (*api.SessionOwnBlockResult, error) {
 	mode := "take"
 	if p.Mode != nil && *p.Mode != "" {
 		mode = *p.Mode
@@ -41,7 +42,7 @@ func (c *Common) SessionOwnBlock(ctx context.Context, cl *server.Client, p *Sess
 	if err != nil {
 		return nil, err
 	}
-	res := &SessionOwnBlockResult{Blocks: []SessionDisownBlockResultBlockInfo{}}
+	res := &api.SessionOwnBlockResult{Blocks: []api.SessionDisownBlockResultBlockInfo{}}
 	changed := false
 	for _, id := range ids {
 		c.mu.Lock()
@@ -59,8 +60,8 @@ func (c *Common) SessionOwnBlock(ctx context.Context, cl *server.Client, p *Sess
 		owner := c.owners[id]
 		c.mu.Unlock()
 		if set {
-			SendSessionEvent(c.Srv, p.SessionID, BlockOwnerChanged{BlockID: id, Owner: cl.ID, Previous: prev, Reason: mode})
-			c.applyOwnerSize(ctx, BlockTarget{SessionID: p.SessionID, BlockID: id}, nil)
+			server.SendSessionEvent(c.Srv, p.SessionID, api.BlockOwnerChanged{BlockID: id, Owner: cl.ID, Previous: prev, Reason: mode})
+			c.applyOwnerSize(ctx, api.BlockTarget{SessionID: p.SessionID, BlockID: id}, nil)
 			changed = true
 		}
 		res.Blocks = append(res.Blocks, ownerItem(id, owner))
@@ -89,8 +90,8 @@ func (c *Common) ClaimCreated(cl *server.Client, sid string, blockIDs ...string)
 	}
 	c.mu.Unlock()
 	for _, id := range claimed {
-		SendSessionEvent(c.Srv, sid, BlockOwnerChanged{BlockID: id, Owner: cl.ID, Reason: "create"})
-		c.applyOwnerSize(context.Background(), BlockTarget{SessionID: sid, BlockID: id}, nil)
+		server.SendSessionEvent(c.Srv, sid, api.BlockOwnerChanged{BlockID: id, Owner: cl.ID, Reason: "create"})
+		c.applyOwnerSize(context.Background(), api.BlockTarget{SessionID: sid, BlockID: id}, nil)
 	}
 	if len(claimed) > 0 {
 		c.ownersChanged(sid)
@@ -100,13 +101,13 @@ func (c *Common) ClaimCreated(cl *server.Client, sid string, blockIDs ...string)
 // SessionDisownBlock gives up the caller's blocks, handing each to the next
 // waiting client if there is one. Blocks owned by others are left alone; the
 // result lists each block with its owner after the call.
-func (c *Common) SessionDisownBlock(ctx context.Context, cl *server.Client, p *SessionDisownBlockParams) (*SessionDisownBlockResult, error) {
+func (c *Common) SessionDisownBlock(ctx context.Context, cl *server.Client, p *api.SessionDisownBlockParams) (*api.SessionDisownBlockResult, error) {
 	ids, err := c.sessionBlocks(ctx, cl, p.SessionID, p.BlockIDs)
 	if err != nil {
 		return nil, err
 	}
 	attached := c.attachedClients(p.SessionID, cl.ID)
-	res := &SessionDisownBlockResult{Blocks: []SessionDisownBlockResultBlockInfo{}}
+	res := &api.SessionDisownBlockResult{Blocks: []api.SessionDisownBlockResultBlockInfo{}}
 	changed := false
 	for _, id := range ids {
 		c.mu.Lock()
@@ -136,7 +137,7 @@ func (c *Common) sessionBlocks(ctx context.Context, cl *server.Client, sid strin
 	if sid == "" {
 		return nil, badRequest("session_id is required")
 	}
-	v, err := c.Self.SessionView(ctx, cl, &SessionViewParams{SessionID: sid})
+	v, err := c.Self.SessionView(ctx, cl, &api.SessionViewParams{SessionID: sid})
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +183,7 @@ func (c *Common) release(cl *server.Client, sid, reason string) {
 		return
 	}
 	touched := map[string]bool{}
-	views := map[string]*View{}
+	views := map[string]*api.View{}
 	for _, id := range owned {
 		c.mu.Lock()
 		bs := c.blockSession[id]
@@ -218,12 +219,12 @@ func (c *Common) release(cl *server.Client, sid, reason string) {
 // recorded, unless bs no longer holds it, such as after a move the
 // implementation made itself. Then it looks for the block in every session
 // and records where it is. views caches the views it read.
-func (c *Common) currentSession(cl *server.Client, block, bs string, views map[string]*View) string {
+func (c *Common) currentSession(cl *server.Client, block, bs string, views map[string]*api.View) string {
 	ctx := context.Background()
 	if bs != "" {
 		v, ok := views[bs]
 		if !ok {
-			v, _ = c.Self.SessionView(ctx, cl, &SessionViewParams{SessionID: bs})
+			v, _ = c.Self.SessionView(ctx, cl, &api.SessionViewParams{SessionID: bs})
 			views[bs] = v
 		}
 		if v != nil && hasBlock(v, "", block) {
@@ -250,7 +251,7 @@ func (c *Common) adoptBlocks(ctx context.Context, cl *server.Client, sid string)
 	if c.Srv == nil || sid == "" {
 		return
 	}
-	v, err := c.Self.SessionView(ctx, cl, &SessionViewParams{SessionID: sid})
+	v, err := c.Self.SessionView(ctx, cl, &api.SessionViewParams{SessionID: sid})
 	if err != nil {
 		return
 	}
@@ -312,13 +313,13 @@ func (c *Common) handOnLocked(block string, attached map[string]bool) string {
 }
 
 func (c *Common) handedOn(ctx context.Context, sid, block, prev, next, reason string) {
-	ev := BlockOwnerChanged{BlockID: block, Previous: prev, Reason: reason}
+	ev := api.BlockOwnerChanged{BlockID: block, Previous: prev, Reason: reason}
 	if next != "" {
 		ev.Owner, ev.Reason = next, "request"
 	}
-	SendSessionEvent(c.Srv, sid, ev)
+	server.SendSessionEvent(c.Srv, sid, ev)
 	if next != "" {
-		c.applyOwnerSize(ctx, BlockTarget{SessionID: sid, BlockID: block}, nil)
+		c.applyOwnerSize(ctx, api.BlockTarget{SessionID: sid, BlockID: block}, nil)
 	}
 }
 
@@ -348,8 +349,8 @@ func (c *Common) ownersChanged(sid string) {
 	}
 }
 
-func ownerItem(block, owner string) SessionDisownBlockResultBlockInfo {
-	it := SessionDisownBlockResultBlockInfo{BlockID: &block}
+func ownerItem(block, owner string) api.SessionDisownBlockResultBlockInfo {
+	it := api.SessionDisownBlockResultBlockInfo{BlockID: &block}
 	if owner != "" {
 		it.Owner = &owner
 	}
@@ -358,7 +359,7 @@ func ownerItem(block, owner string) SessionDisownBlockResultBlockInfo {
 
 // TerminalResize records the size the caller wants and, if the caller owns
 // the block or nobody does, applies it through the implementation's Sizer.
-func (c *Common) TerminalResize(ctx context.Context, cl *server.Client, t BlockTarget, p *TerminalResizeParams) error {
+func (c *Common) TerminalResize(ctx context.Context, cl *server.Client, t api.BlockTarget, p *api.TerminalResizeParams) error {
 	if p.Columns < 1 || p.Rows < 1 || p.Columns > 65535 || p.Rows > 65535 {
 		return badRequest("resize needs columns and rows between 1 and 65535")
 	}
@@ -423,7 +424,7 @@ func (c *Common) wantLocked(clientID, blockID string, s Size) {
 
 // applyOwnerSize resizes a block to what its owner, or with no owner the
 // newest client, asked for, and announces a change.
-func (c *Common) applyOwnerSize(ctx context.Context, t BlockTarget, caller *server.Client) error {
+func (c *Common) applyOwnerSize(ctx context.Context, t api.BlockTarget, caller *server.Client) error {
 	sz, ok := c.Self.(Sizer)
 	if !ok {
 		return nil
@@ -448,19 +449,19 @@ func (c *Common) applyOwnerSize(ctx context.Context, t BlockTarget, caller *serv
 	payload := SizeChangedOf(want.size, want.client != "")
 	if caller != nil {
 		if p := caller.Principal(); p != nil {
-			payload.Principal = new(Principal)
-			if err := Convert(p, payload.Principal); err != nil {
+			payload.Principal = new(api.Principal)
+			if err := convert(p, payload.Principal); err != nil {
 				return err
 			}
 		}
 	}
 	if t.SessionID != "" {
-		SendBlockEvent(c.Srv, t.SessionID, t.BlockID, payload)
+		server.SendBlockEvent(c.Srv, t.SessionID, t.BlockID, payload)
 	}
 	return nil
 }
 
-func (c *Common) TerminalSize(ctx context.Context, cl *server.Client, t BlockTarget) (*TerminalSizeResult, error) {
+func (c *Common) TerminalSize(ctx context.Context, cl *server.Client, t api.BlockTarget) (*api.TerminalSizeResult, error) {
 	if _, ok := c.Self.(Sizer); !ok {
 		return nil, notSupported(rex.TerminalCreator + ".size")
 	}
@@ -474,10 +475,10 @@ func (c *Common) TerminalSize(ctx context.Context, cl *server.Client, t BlockTar
 	if err != nil {
 		return nil, err
 	}
-	res := &TerminalSizeResult{
+	res := &api.TerminalSizeResult{
 		Columns: int64(s.Cols), Rows: int64(s.Rows),
 		CellWidthPx: int64(s.CellWidthPx), CellHeightPx: int64(s.CellHeightPx),
-		Desired: []Desired{},
+		Desired: []api.Desired{},
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -485,7 +486,7 @@ func (c *Common) TerminalSize(ctx context.Context, cl *server.Client, t BlockTar
 		res.Owner = &o
 	}
 	for _, d := range c.desired[t.BlockID] {
-		res.Desired = append(res.Desired, Desired{
+		res.Desired = append(res.Desired, api.Desired{
 			ClientID: &d.client, Columns: int64(d.size.Cols), Rows: int64(d.size.Rows),
 			UpdatedAt: d.updated.UTC().Format(time.RFC3339Nano),
 		})

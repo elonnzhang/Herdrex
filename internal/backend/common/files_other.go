@@ -1,6 +1,6 @@
 //go:build freebsd || openbsd || netbsd || dragonfly
 
-package backend
+package common
 
 import "os"
 

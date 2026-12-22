@@ -1,6 +1,6 @@
 //go:build linux
 
-package backend
+package common
 
 import (
 	"os"

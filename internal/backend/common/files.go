@@ -1,4 +1,4 @@
-package backend
+package common
 
 import (
 	"context"
@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/elonnzhang/herdrex/pkg/rex"
+	"github.com/elonnzhang/herdrex/pkg/rex/api"
 	"github.com/elonnzhang/herdrex/pkg/rex/server"
 )
 
@@ -39,7 +40,7 @@ type Files interface {
 // FileSource is implemented by a backend whose blocks do not all run on this
 // machine. Without it, every block uses LocalFiles.
 type FileSource interface {
-	BlockFiles(ctx context.Context, t BlockTarget) (Files, error)
+	BlockFiles(ctx context.Context, t api.BlockTarget) (Files, error)
 }
 
 // UploadLimit is implemented by Files that store less than Common's own
@@ -51,7 +52,7 @@ type UploadLimit interface {
 // ListDirResult is what Files.ListDir found in one directory.
 type ListDirResult struct {
 	Status    string
-	Entries   []Entry
+	Entries   []api.Entry
 	Truncated bool
 }
 
@@ -87,17 +88,17 @@ func (LocalFiles) HomeDir(_ context.Context) (string, error) {
 func (LocalFiles) ListDir(_ context.Context, dir, prefix string, limit int, includeFiles bool) (ListDirResult, error) {
 	info, err := os.Stat(dir)
 	if err != nil {
-		return ListDirResult{Status: dirErrStatus(err), Entries: []Entry{}}, nil
+		return ListDirResult{Status: dirErrStatus(err), Entries: []api.Entry{}}, nil
 	}
 	if !info.IsDir() {
-		return ListDirResult{Status: "not_dir", Entries: []Entry{}}, nil
+		return ListDirResult{Status: "not_dir", Entries: []api.Entry{}}, nil
 	}
 	dents, err := os.ReadDir(dir)
 	if err != nil {
-		return ListDirResult{Status: dirErrStatus(err), Entries: []Entry{}}, nil
+		return ListDirResult{Status: dirErrStatus(err), Entries: []api.Entry{}}, nil
 	}
 	lowerPrefix := strings.ToLower(prefix)
-	entries := []Entry{}
+	entries := []api.Entry{}
 	approxBytes := 0
 	truncated := false
 	for _, de := range dents {
@@ -122,7 +123,7 @@ func (LocalFiles) ListDir(_ context.Context, dir, prefix string, limit int, incl
 			break
 		}
 		yes := true
-		ent := Entry{Name: name}
+		ent := api.Entry{Name: name}
 		if isLink {
 			ent.Symlink = &yes
 		}
@@ -188,7 +189,7 @@ func (LocalFiles) ReadRegular(_ context.Context, path string, w io.Writer) error
 	return err
 }
 
-func (c *Common) filesFor(ctx context.Context, t BlockTarget) (Files, error) {
+func (c *Common) filesFor(ctx context.Context, t api.BlockTarget) (Files, error) {
 	if fs, ok := c.Self.(FileSource); ok {
 		return fs.BlockFiles(ctx, t)
 	}
@@ -197,7 +198,7 @@ func (c *Common) filesFor(ctx context.Context, t BlockTarget) (Files, error) {
 
 // blockDir is the block's working directory, which relative paths start
 // from, or "" when the implementation cannot tell.
-func (c *Common) blockDir(ctx context.Context, cl *server.Client, t BlockTarget) string {
+func (c *Common) blockDir(ctx context.Context, cl *server.Client, t api.BlockTarget) string {
 	r, err := c.Self.TerminalPwd(ctx, cl, t)
 	if err != nil || r == nil || r.Pwd == nil {
 		return ""
@@ -213,7 +214,7 @@ func (c *Common) blockDir(ctx context.Context, cl *server.Client, t BlockTarget)
 }
 
 // checkBlockExists checks that the block exists, in SessionID when given.
-func (c *Common) checkBlockExists(ctx context.Context, cl *server.Client, t BlockTarget) error {
+func (c *Common) checkBlockExists(ctx context.Context, cl *server.Client, t api.BlockTarget) error {
 	_, err := c.resolveBlockSession(ctx, cl, t)
 	return err
 }
@@ -221,7 +222,7 @@ func (c *Common) checkBlockExists(ctx context.Context, cl *server.Client, t Bloc
 // resolveBlockSession checks that the block exists, in SessionID when it is
 // given, and returns the session it is in. Without SessionID it scans the
 // sessions for the block. An unregistered Common checks nothing.
-func (c *Common) resolveBlockSession(ctx context.Context, cl *server.Client, t BlockTarget) (string, error) {
+func (c *Common) resolveBlockSession(ctx context.Context, cl *server.Client, t api.BlockTarget) (string, error) {
 	if t.BlockID == "" {
 		return "", badRequest("block_id is required")
 	}
@@ -229,7 +230,7 @@ func (c *Common) resolveBlockSession(ctx context.Context, cl *server.Client, t B
 		return t.SessionID, nil
 	}
 	if t.SessionID != "" {
-		v, err := c.Self.SessionView(ctx, cl, &SessionViewParams{SessionID: t.SessionID})
+		v, err := c.Self.SessionView(ctx, cl, &api.SessionViewParams{SessionID: t.SessionID})
 		if err != nil {
 			return "", err
 		}
@@ -251,7 +252,7 @@ func (c *Common) findBlockSession(ctx context.Context, cl *server.Client, block 
 		return ""
 	}
 	for _, s := range ss.Sessions {
-		if v, err := c.Self.SessionView(ctx, cl, &SessionViewParams{SessionID: s.SessionID}); err == nil && hasBlock(v, "", block) {
+		if v, err := c.Self.SessionView(ctx, cl, &api.SessionViewParams{SessionID: s.SessionID}); err == nil && hasBlock(v, "", block) {
 			return s.SessionID
 		}
 	}
@@ -260,7 +261,7 @@ func (c *Common) findBlockSession(ctx context.Context, cl *server.Client, block 
 
 // checkBlock checks that the caller is attached to the session and that the
 // block is in it.
-func (c *Common) checkBlock(ctx context.Context, cl *server.Client, t BlockTarget) error {
+func (c *Common) checkBlock(ctx context.Context, cl *server.Client, t api.BlockTarget) error {
 	if t.SessionID == "" || t.BlockID == "" {
 		return badRequest("session_id and block_id are required")
 	}
@@ -319,7 +320,7 @@ func resolveTerminalPath(raw, baseDir, home string) string {
 	}
 }
 
-func (c *Common) TerminalListDir(ctx context.Context, cl *server.Client, t BlockTarget, p *TerminalListDirParams) (*TerminalListDirResult, error) {
+func (c *Common) TerminalListDir(ctx context.Context, cl *server.Client, t api.BlockTarget, p *api.TerminalListDirParams) (*api.TerminalListDirResult, error) {
 	if err := c.checkBlockExists(ctx, cl, t); err != nil {
 		return nil, err
 	}
@@ -345,12 +346,12 @@ func (c *Common) TerminalListDir(ctx context.Context, cl *server.Client, t Block
 		return nil, err
 	}
 	if res.Entries == nil {
-		res.Entries = []Entry{}
+		res.Entries = []api.Entry{}
 	}
-	return &TerminalListDirResult{Path: dir, Home: home, Status: res.Status, Entries: res.Entries, Truncated: res.Truncated}, nil
+	return &api.TerminalListDirResult{Path: dir, Home: home, Status: res.Status, Entries: res.Entries, Truncated: res.Truncated}, nil
 }
 
-func (c *Common) TerminalDownloadBegin(ctx context.Context, cl *server.Client, t BlockTarget, p *TerminalDownloadBeginParams) (*TerminalDownloadBeginResult, error) {
+func (c *Common) TerminalDownloadBegin(ctx context.Context, cl *server.Client, t api.BlockTarget, p *api.TerminalDownloadBeginParams) (*api.TerminalDownloadBeginResult, error) {
 	if err := c.checkBlock(ctx, cl, t); err != nil {
 		return nil, err
 	}
@@ -374,7 +375,7 @@ func (c *Common) TerminalDownloadBegin(ctx context.Context, cl *server.Client, t
 	if err != nil {
 		return nil, err
 	}
-	res := &TerminalDownloadBeginResult{
+	res := &api.TerminalDownloadBeginResult{
 		Path: path, Name: filepath.Base(path), Size: meta.Size,
 		ModifiedAt: meta.ModTime.UTC().Format(time.RFC3339Nano),
 	}

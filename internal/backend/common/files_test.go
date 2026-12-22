@@ -1,4 +1,4 @@
-package backend
+package common
 
 import (
 	"context"
@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/elonnzhang/herdrex/pkg/rex"
+	"github.com/elonnzhang/herdrex/pkg/rex/api"
 	"github.com/elonnzhang/herdrex/pkg/rex/client"
 	"github.com/elonnzhang/herdrex/pkg/rex/server"
 	"github.com/elonnzhang/herdrex/pkg/rex/termcodec"
@@ -70,7 +71,7 @@ func TestFiles(t *testing.T) {
 	conn := dial()
 	attach(t, conn)
 
-	var ls TerminalListDirResult
+	var ls api.TerminalListDirResult
 	if err := blockCall(t, conn, "list_dir", map[string]any{"files": true}, &ls); err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +84,7 @@ func TestFiles(t *testing.T) {
 		}
 	}
 
-	var dl TerminalDownloadBeginResult
+	var dl api.TerminalDownloadBeginResult
 	if err := blockCall(t, conn, "download_begin", map[string]any{"ref": "download:" + uuid.NewString(), "path": "a.txt"}, &dl); err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +101,7 @@ func TestFiles(t *testing.T) {
 	batch := uuid.NewString()
 	var tickets []string
 	for i, name := range []string{"one.txt", "two words.txt"} {
-		var up TerminalUploadBeginResult
+		var up api.TerminalUploadBeginResult
 		if err := blockCall(t, conn, "upload_begin", map[string]any{
 			"ref": "upload:" + uuid.NewString(), "name": name, "size": 3, "batch": batch, "index": i, "count": 2,
 		}, &up); err != nil {
@@ -155,14 +156,14 @@ func TestFilesEncodedPwd(t *testing.T) {
 	conn := dial()
 	attach(t, conn)
 
-	var ls TerminalListDirResult
+	var ls api.TerminalListDirResult
 	if err := blockCall(t, conn, "list_dir", map[string]any{"files": true}, &ls); err != nil {
 		t.Fatal(err)
 	}
 	if ls.Path != dir || ls.Status != "ok" || len(ls.Entries) != 1 || ls.Entries[0].Name != "b.txt" {
 		t.Fatalf("list_dir = %+v; want b.txt in %s", ls, dir)
 	}
-	var dl TerminalDownloadBeginResult
+	var dl api.TerminalDownloadBeginResult
 	if err := blockCall(t, conn, "download_begin", map[string]any{"ref": "download:" + uuid.NewString(), "path": "b.txt"}, &dl); err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +182,7 @@ func TestBlobsAndClipboard(t *testing.T) {
 	if err != nil || page.Content != "hell" || page.ID == nil || *page.Eof {
 		t.Fatalf("Page = %+v, %v", page, err)
 	}
-	var r TerminalBlobReadResult
+	var r api.TerminalBlobReadResult
 	if err := blockCall(t, conn, "blob_read", map[string]any{"id": *page.ID, "offset": 4}, &r); err != nil || r.Data != "o world" || !r.Eof || r.Total != 11 {
 		t.Fatalf("blob_read = %+v, %v", r, err)
 	}
@@ -226,15 +227,15 @@ func TestCommonBlockValidation(t *testing.T) {
 	o, dial, _ := serveFiles(t)
 	unattached := dial()
 	// Non-ticket methods work for an unattached client when the block exists.
-	var ls TerminalListDirResult
+	var ls api.TerminalListDirResult
 	if err := blockCall(t, unattached, "list_dir", map[string]any{}, &ls); err != nil {
 		t.Fatalf("unattached list_dir on valid block: %v", err)
 	}
-	var ports TerminalPortsResult
+	var ports api.TerminalPortsResult
 	if err := blockCall(t, unattached, "ports", map[string]any{}, &ports); err != nil {
 		t.Fatalf("unattached ports on valid block: %v", err)
 	}
-	var rec TerminalProgramResumeRecordsResult
+	var rec api.TerminalProgramResumeRecordsResult
 	if err := blockCall(t, unattached, "program_resume_records", map[string]any{}, &rec); err != nil {
 		t.Fatalf("unattached program_resume_records on valid block: %v", err)
 	}
@@ -295,7 +296,7 @@ func TestBareEscapeAndPageUTF8(t *testing.T) {
 	if *page.Total != int64(len(want)) {
 		t.Fatalf("total = %d; want %d", *page.Total, len(want))
 	}
-	var r TerminalBlobReadResult
+	var r api.TerminalBlobReadResult
 	if err := blockCall(t, conn, "blob_read", map[string]any{"id": *page.ID, "offset": len(page.Content)}, &r); err != nil {
 		t.Fatal(err)
 	}
@@ -329,7 +330,7 @@ type blockingFileSession struct {
 	fs Files
 }
 
-func (o *blockingFileSession) BlockFiles(context.Context, BlockTarget) (Files, error) {
+func (o *blockingFileSession) BlockFiles(context.Context, api.BlockTarget) (Files, error) {
 	return o.fs, nil
 }
 
@@ -358,7 +359,7 @@ func TestUploadDiscardsRunUnlocked(t *testing.T) {
 
 	// One file of a two-file batch arrives and is stored.
 	batch := uuid.NewString()
-	var up TerminalUploadBeginResult
+	var up api.TerminalUploadBeginResult
 	if err := blockCall(t, conn, "upload_begin", map[string]any{"ref": "upload:" + uuid.NewString(), "name": "one.txt", "size": 3, "batch": batch, "index": 0, "count": 2}, &up); err != nil {
 		t.Fatal(err)
 	}
@@ -425,7 +426,7 @@ func TestUploadPasteFailureDiscards(t *testing.T) {
 	}
 	t.Cleanup(func() { conn.Close() })
 	attach(t, conn)
-	var up TerminalUploadBeginResult
+	var up api.TerminalUploadBeginResult
 	if err := blockCall(t, conn, "upload_begin", map[string]any{"ref": "upload:" + uuid.NewString(), "name": "x.txt", "size": 2}, &up); err != nil {
 		t.Fatal(err)
 	}
@@ -448,7 +449,7 @@ type failingWrite struct {
 	tried atomic.Bool
 }
 
-func (o *failingWrite) TerminalWrite(context.Context, *server.Client, BlockTarget, *TerminalWriteParams) (*TerminalWriteResult, error) {
+func (o *failingWrite) TerminalWrite(context.Context, *server.Client, api.BlockTarget, *api.TerminalWriteParams) (*api.TerminalWriteResult, error) {
 	o.tried.Store(true)
 	return nil, rex.NewError(rex.CodeConflict, "the terminal went away", 409)
 }

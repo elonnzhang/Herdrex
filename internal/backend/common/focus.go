@@ -1,10 +1,11 @@
-package backend
+package common
 
 import (
 	"context"
 	"encoding/json"
 
 	"github.com/elonnzhang/herdrex/pkg/rex"
+	"github.com/elonnzhang/herdrex/pkg/rex/api"
 	"github.com/elonnzhang/herdrex/pkg/rex/server"
 )
 
@@ -33,7 +34,7 @@ var focusMoving = map[string]bool{
 
 // trackFocus wraps the handler of a focus-moving call. It needs a registered
 // Common; a backend without one records no history.
-func trackFocus(b Backend, h server.Handler) server.Handler {
+func trackFocus(b server.Backend, h server.Handler) server.Handler {
 	cm := commonOf(b)
 	if cm == nil {
 		return h
@@ -68,7 +69,7 @@ func trackFocus(b Backend, h server.Handler) server.Handler {
 
 // trackTransfer wraps session.transfer_window: the blocks of the window it
 // moved are in to_session_id now, where only its clients may own them.
-func trackTransfer(b Backend, h server.Handler) server.Handler {
+func trackTransfer(b server.Backend, h server.Handler) server.Handler {
 	cm := commonOf(b)
 	if cm == nil {
 		return h
@@ -88,14 +89,14 @@ func trackTransfer(b Backend, h server.Handler) server.Handler {
 // trackBootstrap wraps session.bootstrap, which attaches as session.attach
 // does: focus_history.reverse looks first in the session it selected, else
 // the last one it attached.
-func trackBootstrap(b Backend, h server.Handler) server.Handler {
+func trackBootstrap(b server.Backend, h server.Handler) server.Handler {
 	cm := commonOf(b)
 	if cm == nil {
 		return h
 	}
 	return func(ctx context.Context, c *server.Client, raw json.RawMessage) (any, error) {
 		res, err := h(ctx, c, raw)
-		r, ok := res.(*SessionBootstrapResult)
+		r, ok := res.(*api.SessionBootstrapResult)
 		if err != nil || !ok || r == nil {
 			return res, err
 		}
@@ -112,14 +113,14 @@ func trackBootstrap(b Backend, h server.Handler) server.Handler {
 
 // trackCreate wraps session.create: the new session is where the caller's
 // focus is, and its first focus starts the caller's history there.
-func trackCreate(b Backend, h server.Handler) server.Handler {
+func trackCreate(b server.Backend, h server.Handler) server.Handler {
 	cm := commonOf(b)
 	if cm == nil {
 		return h
 	}
 	return func(ctx context.Context, c *server.Client, raw json.RawMessage) (any, error) {
 		res, err := h(ctx, c, raw)
-		r, ok := res.(*SessionCreateResult)
+		r, ok := res.(*api.SessionCreateResult)
 		if err != nil || !ok || r == nil || r.SessionID == "" {
 			return res, err
 		}
@@ -133,7 +134,7 @@ func trackCreate(b Backend, h server.Handler) server.Handler {
 
 // trackAttach wraps session.attach: the session a client attached to is
 // where focus_history.reverse looks first until it moves focus elsewhere.
-func trackAttach(b Backend, h server.Handler) server.Handler {
+func trackAttach(b server.Backend, h server.Handler) server.Handler {
 	cm := commonOf(b)
 	if cm == nil {
 		return h
@@ -150,7 +151,7 @@ func trackAttach(b Backend, h server.Handler) server.Handler {
 	}
 }
 
-func commonOf(b Backend) *Common {
+func commonOf(b server.Backend) *Common {
 	if x, ok := b.(interface{ common() *Common }); ok {
 		return x.common()
 	}
@@ -184,14 +185,14 @@ func (c *Common) focusIn(ctx context.Context, caller *server.Client, sid string)
 	if f, ok := c.Self.(FocusPlacer); ok {
 		return f.FocusPlace(ctx, sid)
 	}
-	v, err := c.Self.SessionView(ctx, caller, &SessionViewParams{SessionID: sid})
+	v, err := c.Self.SessionView(ctx, caller, &api.SessionViewParams{SessionID: sid})
 	if err != nil {
 		return server.Place{}, err
 	}
 	return placeIn(v, sid), nil
 }
 
-func placeIn(v *View, sid string) server.Place {
+func placeIn(v *api.View, sid string) server.Place {
 	at := server.Place{SessionID: sid}
 	if v == nil || v.ActiveWindowID == nil {
 		return at
@@ -209,7 +210,7 @@ func placeIn(v *View, sid string) server.Place {
 // that the filters allow, other than where focus is, and focuses it through
 // the implementation's session.focus_block, which must also activate the
 // block's window.
-func (c *Common) FocusHistoryReverse(ctx context.Context, caller *server.Client, p *FocusHistoryReverseParams) (*FocusHistoryReverseResult, error) {
+func (c *Common) FocusHistoryReverse(ctx context.Context, caller *server.Client, p *api.FocusHistoryReverseParams) (*api.FocusHistoryReverseResult, error) {
 	str := func(s *string) string {
 		if s == nil {
 			return ""
@@ -266,7 +267,7 @@ func (c *Common) FocusHistoryReverse(ctx context.Context, caller *server.Client,
 	// ReverseFocus calls exists under its history lock, so exists reads
 	// only views fetched beforehand. A session it has no view of yet counts
 	// as missing; the search runs again once that view is fetched.
-	views := map[string]*View{}
+	views := map[string]*api.View{}
 	var (
 		at, missing server.Place
 		next        int
@@ -287,18 +288,18 @@ func (c *Common) FocusHistoryReverse(ctx context.Context, caller *server.Client,
 		if missing.SessionID == "" {
 			break
 		}
-		v, _ := c.Self.SessionView(ctx, caller, &SessionViewParams{SessionID: missing.SessionID})
+		v, _ := c.Self.SessionView(ctx, caller, &api.SessionViewParams{SessionID: missing.SessionID})
 		views[missing.SessionID] = v
 	}
 	if !ok {
-		return &FocusHistoryReverseResult{}, nil
+		return &api.FocusHistoryReverseResult{}, nil
 	}
-	if _, err := c.Self.SessionFocusBlock(ctx, caller, &SessionFocusBlockParams{SessionID: at.SessionID, BlockID: &at.BlockID}); err != nil {
+	if _, err := c.Self.SessionFocusBlock(ctx, caller, &api.SessionFocusBlockParams{SessionID: at.SessionID, BlockID: &at.BlockID}); err != nil {
 		return nil, err
 	}
 	c.setClientSession(caller.ID, at.SessionID)
 	c.Srv.RecordReverseFocus(caller, at)
-	res := &FocusHistoryReverseResult{Reversed: true, SessionID: &at.SessionID, WindowID: &at.WindowID, BlockID: &at.BlockID}
+	res := &api.FocusHistoryReverseResult{Reversed: true, SessionID: &at.SessionID, WindowID: &at.WindowID, BlockID: &at.BlockID}
 	if next != 0 {
 		n := int64(next)
 		res.Cursor = &n
@@ -308,7 +309,7 @@ func (c *Common) FocusHistoryReverse(ctx context.Context, caller *server.Client,
 
 // hasBlock reports whether a view holds the block in the window, or in any
 // window when windowID is empty.
-func hasBlock(v *View, windowID, blockID string) bool {
+func hasBlock(v *api.View, windowID, blockID string) bool {
 	for _, w := range v.Windows {
 		if windowID != "" && (w.WindowID == nil || *w.WindowID != windowID) {
 			continue
@@ -325,7 +326,7 @@ func hasBlock(v *View, windowID, blockID string) bool {
 }
 
 // blocksOf lists the blocks in a view.
-func blocksOf(v *View) []string {
+func blocksOf(v *api.View) []string {
 	var out []string
 	for _, w := range v.Windows {
 		for _, l := range w.Layers {

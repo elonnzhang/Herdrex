@@ -1,4 +1,4 @@
-package backend
+package common
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/elonnzhang/herdrex/pkg/rex"
+	"github.com/elonnzhang/herdrex/pkg/rex/api"
 	"github.com/elonnzhang/herdrex/pkg/rex/server"
 	"github.com/elonnzhang/herdrex/pkg/rex/termcodec"
 )
@@ -22,7 +23,7 @@ func newBlobStores() (blobs, clipboards *blobStore) {
 	return newBlobStore(5*time.Minute, 16<<20), newBlobStore(2*time.Minute, 4<<20)
 }
 
-func (c *Common) TerminalBlobRead(ctx context.Context, cl *server.Client, t BlockTarget, p *TerminalBlobReadParams) (*TerminalBlobReadResult, error) {
+func (c *Common) TerminalBlobRead(ctx context.Context, cl *server.Client, t api.BlockTarget, p *api.TerminalBlobReadParams) (*api.TerminalBlobReadResult, error) {
 	if t.BlockID == "" {
 		return nil, badRequest("block_id is required")
 	}
@@ -35,7 +36,7 @@ func (c *Common) TerminalBlobRead(ctx context.Context, cl *server.Client, t Bloc
 	return readBlob(c.blobs, t.BlockID, p)
 }
 
-func (c *Common) TerminalClipboardRead(ctx context.Context, cl *server.Client, t BlockTarget, p *TerminalClipboardReadParams) (*TerminalClipboardReadResult, error) {
+func (c *Common) TerminalClipboardRead(ctx context.Context, cl *server.Client, t api.BlockTarget, p *api.TerminalClipboardReadParams) (*api.TerminalClipboardReadResult, error) {
 	if t.BlockID == "" {
 		return nil, badRequest("block_id is required")
 	}
@@ -48,7 +49,7 @@ func (c *Common) TerminalClipboardRead(ctx context.Context, cl *server.Client, t
 	return readBlob(c.clipboards, t.BlockID, p)
 }
 
-func readBlob(s *blobStore, block string, p *TerminalBlobReadParams) (*TerminalBlobReadResult, error) {
+func readBlob(s *blobStore, block string, p *api.TerminalBlobReadParams) (*api.TerminalBlobReadResult, error) {
 	if s == nil {
 		return nil, rex.NewError(rex.CodeNotFound, "stored result not found", 404)
 	}
@@ -62,25 +63,25 @@ func readBlob(s *blobStore, block string, p *TerminalBlobReadParams) (*TerminalB
 	if err != nil {
 		return nil, err
 	}
-	return &TerminalBlobReadResult{ID: int64(id), Data: data, Total: int64(total), Eof: eof}, nil
+	return &api.TerminalBlobReadResult{ID: int64(id), Data: data, Total: int64(total), Eof: eof}, nil
 }
 
 // Page answers terminal.format with content, cut to maxBytes when the
 // caller set it. The whole content is kept for blob_read when it does not
 // fit, under the id the result gives.
-func (c *Common) Page(block, content string, maxBytes *int64) (*TerminalFormatResult, error) {
+func (c *Common) Page(block, content string, maxBytes *int64) (*api.TerminalFormatResult, error) {
 	// The blob store keeps valid UTF-8, so total and the first chunk must
 	// count the same bytes blob_read will serve.
 	content = strings.ToValidUTF8(content, "\uFFFD")
 	if maxBytes == nil || *maxBytes == 0 {
-		return &TerminalFormatResult{Content: content}, nil
+		return &api.TerminalFormatResult{Content: content}, nil
 	}
 	if *maxBytes < 0 {
 		return nil, badRequest("max_bytes must not be negative")
 	}
 	chunk := cutJSONString(content, int(min(*maxBytes, maxBlobReadBytes)))
 	eof := len(chunk) >= len(content)
-	res := &TerminalFormatResult{Content: chunk, Eof: &eof}
+	res := &api.TerminalFormatResult{Content: chunk, Eof: &eof}
 	if len(content) > 0 {
 		total := int64(len(content))
 		res.Total = &total
@@ -118,7 +119,7 @@ func (c *Common) ClipboardWritten(sid, block, b64 string) {
 		return
 	}
 	text := strings.ToValidUTF8(string(raw), "\uFFFD")
-	var p ClipboardWritten
+	var p api.ClipboardWritten
 	if id, ok := c.clipboards.put(block, text); ok {
 		p.ID = new(int64(id))
 	}
@@ -128,7 +129,7 @@ func (c *Common) ClipboardWritten(sid, block, b64 string) {
 			p.Text = &text
 		}
 	}
-	SendBlockEvent(c.Srv, sid, block, p)
+	server.SendBlockEvent(c.Srv, sid, block, p)
 }
 
 // ForgetBlock drops what Common keeps for a block that closed: its stored

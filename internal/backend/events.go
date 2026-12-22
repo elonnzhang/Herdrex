@@ -1,8 +1,7 @@
 package backend
 
 import (
-	"encoding/json"
-
+	"github.com/elonnzhang/herdrex/internal/backend/common"
 	"github.com/elonnzhang/herdrex/pkg/rex/api"
 	"github.com/elonnzhang/herdrex/pkg/rex/server"
 )
@@ -58,15 +57,9 @@ func EmitSessionMoved(s *server.Server, sid, before string) {
 	server.EmitSessionMoved(s, sid, before)
 }
 
-// SizeChangedOf is the size_changed payload for size s. As in Rex, a size a
-// client asked for has an empty owner object, even for a block nobody owns,
-// and any other size a null one.
+// SizeChangedOf is the size_changed payload for size s.
 func SizeChangedOf(s Size, asked bool) SizeChanged {
-	p := SizeChanged{Columns: int64(s.Cols), Rows: int64(s.Rows), CellWidthPx: int64(s.CellWidthPx), CellHeightPx: int64(s.CellHeightPx)}
-	if asked {
-		p.Owner = json.RawMessage("{}")
-	}
-	return p
+	return common.SizeChangedOf(s, asked)
 }
 
 // StatusAttention is what a desktop notification says of an agent whose

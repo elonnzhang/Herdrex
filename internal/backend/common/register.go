@@ -1,11 +1,11 @@
-package backend
+package common
 
 import "github.com/elonnzhang/herdrex/pkg/rex/server"
 
 // Register serves b on srv: binds Common when embedded, attaches Common's
 // focus/session tracking middleware, and delegates method dispatch,
 // block.method, data streams, hooks, and help.all to pkg/rex/server.
-func Register(srv *server.Server, b Backend) error {
+func Register(srv *server.Server, b server.Backend) error {
 	if c, ok := b.(binder); ok {
 		c.bind(srv, b)
 	}

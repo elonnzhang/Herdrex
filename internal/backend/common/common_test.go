@@ -1,4 +1,4 @@
-package backend
+package common
 
 import (
 	"context"
@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/elonnzhang/herdrex/pkg/rex"
+	"github.com/elonnzhang/herdrex/pkg/rex/api"
 	"github.com/elonnzhang/herdrex/pkg/rex/client"
 	"github.com/elonnzhang/herdrex/pkg/rex/server"
 )
@@ -25,65 +26,65 @@ type oneSession struct {
 	written map[string]string
 }
 
-func (o *oneSession) TerminalPwd(context.Context, *server.Client, BlockTarget) (*TerminalPwdResult, error) {
-	return &TerminalPwdResult{Pwd: &o.pwd}, nil
+func (o *oneSession) TerminalPwd(context.Context, *server.Client, api.BlockTarget) (*api.TerminalPwdResult, error) {
+	return &api.TerminalPwdResult{Pwd: &o.pwd}, nil
 }
 
-func (o *oneSession) SessionList(context.Context, *server.Client) (*SessionListResult, error) {
-	return &SessionListResult{Sessions: []SessionInfo{{SessionID: "s1", Label: "one"}}}, nil
+func (o *oneSession) SessionList(context.Context, *server.Client) (*api.SessionListResult, error) {
+	return &api.SessionListResult{Sessions: []api.SessionInfo{{SessionID: "s1", Label: "one"}}}, nil
 }
 
-func (o *oneSession) SessionView(_ context.Context, _ *server.Client, p *SessionViewParams) (*SessionViewResult, error) {
+func (o *oneSession) SessionView(_ context.Context, _ *server.Client, p *api.SessionViewParams) (*api.SessionViewResult, error) {
 	if p.SessionID != "s1" {
 		return nil, rex.NewError(rex.CodeNotFound, "session not found", 404)
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	str := func(s string) *string { return &s }
-	var blocks []BlockInfo
+	var blocks []api.BlockInfo
 	for _, id := range []string{"b1", "b2"} {
-		b := BlockInfo{BlockID: str(id)}
+		b := api.BlockInfo{BlockID: str(id)}
 		if owner := o.Owner(id); owner != "" {
 			b.Owner = &owner
 		}
 		blocks = append(blocks, b)
 	}
-	return &View{SessionID: str("s1"), ActiveWindowID: str("w1"), Windows: []WindowInfo{{
+	return &api.View{SessionID: str("s1"), ActiveWindowID: str("w1"), Windows: []api.WindowInfo{{
 		WindowID: str("w1"), FocusedBlockID: str(o.focused),
-		Layers: []LayerInfo{{LayerID: str("l1"), Kind: "tiled", Blocks: blocks}},
+		Layers: []api.LayerInfo{{LayerID: str("l1"), Kind: "tiled", Blocks: blocks}},
 	}}}, nil
 }
 
-func (o *oneSession) SessionAttach(ctx context.Context, c *server.Client, p *SessionAttachParams) (*SessionAttachResult, error) {
+func (o *oneSession) SessionAttach(ctx context.Context, c *server.Client, p *api.SessionAttachParams) (*api.SessionAttachResult, error) {
 	v, err := o.SessionView(ctx, c, p)
 	if err != nil {
 		return nil, err
 	}
 	o.Srv.Attach(c, p.SessionID)
-	return &SessionAttachResult{ClientID: c.ID, View: *v}, nil
+	return &api.SessionAttachResult{ClientID: c.ID, View: *v}, nil
 }
 
-func (o *oneSession) SessionFocusBlock(_ context.Context, _ *server.Client, p *SessionFocusBlockParams) (*SessionFocusBlockResult, error) {
+func (o *oneSession) SessionFocusBlock(_ context.Context, _ *server.Client, p *api.SessionFocusBlockParams) (*api.SessionFocusBlockResult, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.focused = *p.BlockID
-	return &SessionFocusBlockResult{}, nil
+	return &api.SessionFocusBlockResult{}, nil
 }
 
-func (o *oneSession) TerminalWrite(_ context.Context, _ *server.Client, t BlockTarget, p *TerminalWriteParams) (*TerminalWriteResult, error) {
+func (o *oneSession) TerminalWrite(_ context.Context, _ *server.Client, t api.BlockTarget, p *api.TerminalWriteParams) (*api.TerminalWriteResult, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.written[t.BlockID] += p.Data
-	return &TerminalWriteResult{BytesWritten: int64(len(p.Data))}, nil
+	return &api.TerminalWriteResult{BytesWritten: int64(len(p.Data))}, nil
 }
 
-func (o *oneSession) BlockSize(_ context.Context, t BlockTarget) (Size, error) {
+func (o *oneSession) BlockSize(_ context.Context, t api.BlockTarget) (Size, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return o.sizes[t.BlockID], nil
 }
 
-func (o *oneSession) ApplyBlockSize(_ context.Context, t BlockTarget, s Size) (bool, error) {
+func (o *oneSession) ApplyBlockSize(_ context.Context, t api.BlockTarget, s Size) (bool, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.sizes[t.BlockID] == s {
@@ -128,9 +129,9 @@ func call(t *testing.T, conn *client.Conn, method string, payload, out any) {
 }
 
 // attach attaches conn to s1 and returns its client ID.
-func attach(t *testing.T, conn *client.Conn) SessionAttachResult {
+func attach(t *testing.T, conn *client.Conn) api.SessionAttachResult {
 	t.Helper()
-	var r SessionAttachResult
+	var r api.SessionAttachResult
 	call(t, conn, "session.attach", map[string]any{"session_id": "s1"}, &r)
 	return r
 }
@@ -154,13 +155,13 @@ func TestPerformAndReply(t *testing.T) {
 	_, dial := serveOneSession(t)
 	target, caller := dial(), dial()
 	me := attach(t, target)
-	var km ClientKeymapResult
+	var km api.ClientKeymapResult
 	call(t, target, "client.keymap", map[string]any{"actions": []any{map[string]any{"name": "app.hello", "title": "Hello"}}}, &km)
 	if len(km.Actions) == 0 || km.Bindings == nil {
 		t.Fatalf("keymap = %+v; want terminal block actions and empty bindings", km)
 	}
 
-	var in ClientInspectResult
+	var in api.ClientInspectResult
 	call(t, caller, "client.inspect", map[string]any{"client_id": me.ClientID}, &in)
 	if in.Client.ClientID != me.ClientID || len(in.Actions) != 1 || in.Actions[0].Name != "app.hello" {
 		t.Fatalf("inspect = %+v", in)
@@ -170,7 +171,7 @@ func TestPerformAndReply(t *testing.T) {
 	}
 
 	done := make(chan error, 1)
-	var res ClientPerformResult
+	var res api.ClientPerformResult
 	go func() {
 		done <- caller.Call(t.Context(), "client.perform", map[string]any{"client_id": me.ClientID, "action": "app.hello"}, &res)
 	}()
@@ -201,7 +202,7 @@ func TestOwnerSizes(t *testing.T) {
 		}
 	}
 	o.WantSize(bc, "b2", Size{Cols: 90, Rows: 20})
-	if s, _ := o.BlockSize(t.Context(), BlockTarget{SessionID: "s1", BlockID: "b2"}); s.Cols != 0 {
+	if s, _ := o.BlockSize(t.Context(), api.BlockTarget{SessionID: "s1", BlockID: "b2"}); s.Cols != 0 {
 		t.Fatalf("WantSize applied a size: %+v", s)
 	}
 	o.ClaimCreated(bc, "s1", "b2")
@@ -209,11 +210,11 @@ func TestOwnerSizes(t *testing.T) {
 	if o.Owner("b2") != idb.ClientID {
 		t.Fatalf("owner of a created block = %q; want its creator", o.Owner("b2"))
 	}
-	if s, _ := o.BlockSize(t.Context(), BlockTarget{SessionID: "s1", BlockID: "b2"}); s.Cols != 90 || s.Rows != 20 || s.CellWidthPx != defaultCellW {
+	if s, _ := o.BlockSize(t.Context(), api.BlockTarget{SessionID: "s1", BlockID: "b2"}); s.Cols != 90 || s.Rows != 20 || s.CellWidthPx != defaultCellW {
 		t.Fatalf("size of a created block = %+v; want the one its creator wanted", s)
 	}
 
-	var own SessionOwnBlockResult
+	var own api.SessionOwnBlockResult
 	call(t, a, "session.own_block", map[string]any{"session_id": "s1", "block_ids": []string{"b1"}}, &own)
 	if len(own.Blocks) != 1 || *own.Blocks[0].Owner != ida.ClientID || o.Owner("b1") != ida.ClientID {
 		t.Fatalf("own_block = %+v", own)
@@ -226,11 +227,11 @@ func TestOwnerSizes(t *testing.T) {
 			"args": map[string]any{"columns": cols, "rows": rows}}, nil)
 	}
 	resize(b, 100, 30)
-	if s, _ := o.BlockSize(t.Context(), BlockTarget{SessionID: "s1", BlockID: "b1"}); s.Cols != 0 {
+	if s, _ := o.BlockSize(t.Context(), api.BlockTarget{SessionID: "s1", BlockID: "b1"}); s.Cols != 0 {
 		t.Fatalf("a non-owner's resize applied: %+v", s)
 	}
 	resize(a, 80, 24)
-	var size TerminalSizeResult
+	var size api.TerminalSizeResult
 	call(t, b, "block.method", map[string]any{"session_id": "s1", "block_id": "b1", "method": "size"}, &size)
 	if size.Columns != 80 || size.Rows != 24 || *size.Owner != ida.ClientID || len(size.Desired) != 2 {
 		t.Fatalf("size = %+v", size)
@@ -243,14 +244,14 @@ func TestOwnerSizes(t *testing.T) {
 	a.Close()
 	deadline := time.Now().Add(5 * time.Second)
 	handedOver := func() bool {
-		s, _ := o.BlockSize(t.Context(), BlockTarget{SessionID: "s1", BlockID: "b1"})
+		s, _ := o.BlockSize(t.Context(), api.BlockTarget{SessionID: "s1", BlockID: "b1"})
 		return o.Owner("b1") == idb.ClientID && s.Cols == 100 && s.Rows == 30
 	}
 	for !handedOver() && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	if !handedOver() {
-		s, _ := o.BlockSize(t.Context(), BlockTarget{SessionID: "s1", BlockID: "b1"})
+		s, _ := o.BlockSize(t.Context(), api.BlockTarget{SessionID: "s1", BlockID: "b1"})
 		t.Fatalf("after the owner left: owner %q, size %+v; want the waiting client and its size", o.Owner("b1"), s)
 	}
 }
@@ -258,12 +259,12 @@ func TestOwnerSizes(t *testing.T) {
 func TestConfigGenerationAndAttachedSession(t *testing.T) {
 	o, dial := serveOneSession(t)
 	conn := dial()
-	var km ClientKeymapResult
+	var km api.ClientKeymapResult
 	call(t, conn, "client.keymap", map[string]any{}, &km)
 	if km.Config.Generation != 1 {
 		t.Fatalf("generation at start = %d; want 1", km.Config.Generation)
 	}
-	var reload ServerConfigReloadResult
+	var reload api.ServerConfigReloadResult
 	call(t, conn, "server.config_reload", map[string]any{}, &reload)
 	if reload.Generation != 2 || o.ConfigGeneration() != 2 {
 		t.Fatalf("generation after a reload = %d; want 2", reload.Generation)
@@ -293,7 +294,7 @@ func TestFocusHistoryAndAction(t *testing.T) {
 	conn := dial()
 	call(t, conn, "session.attach", map[string]any{"session_id": "s1"}, nil)
 	call(t, conn, "session.focus_block", map[string]any{"session_id": "s1", "block_id": "b2"}, nil)
-	var rev FocusHistoryReverseResult
+	var rev api.FocusHistoryReverseResult
 	call(t, conn, "focus_history.reverse", map[string]any{}, &rev)
 	if !rev.Reversed || *rev.BlockID != "b1" || o.focused != "b1" {
 		t.Fatalf("reverse = %+v, focused %s; want b1", rev, o.focused)
@@ -310,7 +311,7 @@ func TestFocusHistoryAndAction(t *testing.T) {
 		t.Fatalf("session.help of an unknown session: %v", err)
 	}
 
-	var act ClientActionResult
+	var act api.ClientActionResult
 	call(t, conn, "client.action", map[string]any{"action": rex.TerminalCreator + ".write", "session_id": "s1", "args": map[string]any{"data": "ls\r"}}, &act)
 	if o.written["b1"] != "ls\r" || act.ClientActions == nil {
 		t.Fatalf("action wrote %v, result %+v; want ls to the focused block", o.written, act)
@@ -327,51 +328,51 @@ type twoSessions struct {
 	moved map[string]bool
 }
 
-func (o *twoSessions) SessionList(context.Context, *server.Client) (*SessionListResult, error) {
-	return &SessionListResult{Sessions: []SessionInfo{{SessionID: "s1", Label: "one"}, {SessionID: "s2", Label: "two"}}}, nil
+func (o *twoSessions) SessionList(context.Context, *server.Client) (*api.SessionListResult, error) {
+	return &api.SessionListResult{Sessions: []api.SessionInfo{{SessionID: "s1", Label: "one"}, {SessionID: "s2", Label: "two"}}}, nil
 }
 
-func (o *twoSessions) SessionView(_ context.Context, _ *server.Client, p *SessionViewParams) (*SessionViewResult, error) {
+func (o *twoSessions) SessionView(_ context.Context, _ *server.Client, p *api.SessionViewParams) (*api.SessionViewResult, error) {
 	if p.SessionID != "s1" && p.SessionID != "s2" {
 		return nil, rex.NewError(rex.CodeSessionNotFound, "session not found", 404)
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	str := func(s string) *string { return &s }
-	var blocks []BlockInfo
+	var blocks []api.BlockInfo
 	focused := ""
 	for _, id := range []string{"b1", "b2"} {
 		if o.moved[id] == (p.SessionID == "s2") {
-			blocks = append(blocks, BlockInfo{BlockID: str(id)})
+			blocks = append(blocks, api.BlockInfo{BlockID: str(id)})
 			if focused == "" {
 				focused = id
 			}
 		}
 	}
-	if p.SessionID == "s1" && slices.ContainsFunc(blocks, func(b BlockInfo) bool { return *b.BlockID == o.focused }) {
+	if p.SessionID == "s1" && slices.ContainsFunc(blocks, func(b api.BlockInfo) bool { return *b.BlockID == o.focused }) {
 		focused = o.focused
 	}
 	w := "w-" + p.SessionID
-	return &View{SessionID: str(p.SessionID), ActiveWindowID: str(w), Windows: []WindowInfo{{
+	return &api.View{SessionID: str(p.SessionID), ActiveWindowID: str(w), Windows: []api.WindowInfo{{
 		WindowID: str(w), FocusedBlockID: str(focused),
-		Layers: []LayerInfo{{LayerID: str("l-" + p.SessionID), Kind: "tiled", Blocks: blocks}},
+		Layers: []api.LayerInfo{{LayerID: str("l-" + p.SessionID), Kind: "tiled", Blocks: blocks}},
 	}}}, nil
 }
 
-func (o *twoSessions) SessionAttach(ctx context.Context, c *server.Client, p *SessionAttachParams) (*SessionAttachResult, error) {
-	v, err := o.SessionView(ctx, c, &SessionViewParams{SessionID: p.SessionID})
+func (o *twoSessions) SessionAttach(ctx context.Context, c *server.Client, p *api.SessionAttachParams) (*api.SessionAttachResult, error) {
+	v, err := o.SessionView(ctx, c, &api.SessionViewParams{SessionID: p.SessionID})
 	if err != nil {
 		return nil, err
 	}
 	o.Srv.Attach(c, p.SessionID)
-	return &SessionAttachResult{ClientID: c.ID, View: *v}, nil
+	return &api.SessionAttachResult{ClientID: c.ID, View: *v}, nil
 }
 
-func (o *twoSessions) SessionTransferWindow(_ context.Context, _ *server.Client, p *SessionTransferWindowParams) (*SessionTransferWindowResult, error) {
+func (o *twoSessions) SessionTransferWindow(_ context.Context, _ *server.Client, p *api.SessionTransferWindowParams) (*api.SessionTransferWindowResult, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.moved["b1"], o.moved["b2"] = true, true
-	return &SessionTransferWindowResult{}, nil
+	return &api.SessionTransferWindowResult{}, nil
 }
 
 func serveTwoSessions(t *testing.T) (*twoSessions, func() *client.Conn) {
@@ -503,7 +504,7 @@ func TestTopLevelResizeWithoutSession(t *testing.T) {
 	if owner, ok := ev.Event.Payload.Payload["owner"].(map[string]any); !ok || len(owner) != 0 {
 		t.Fatalf("size_changed.owner = %#v; want {} for a client's resize", ev.Event.Payload.Payload["owner"])
 	}
-	var size TerminalSizeResult
+	var size api.TerminalSizeResult
 	call(t, conn, rex.TerminalCreator+".size", map[string]any{"block_id": "b1"}, &size)
 	if size.Columns != 90 || size.Rows != 30 {
 		t.Fatalf("size = %+v; want 90x30", size)
@@ -522,7 +523,7 @@ func TestFocusHistoryCursorAndUnattached(t *testing.T) {
 	// A CLI on the same host shares the principal's history but is
 	// attached nowhere; it still knows focus is on b2 and goes back to b1.
 	cli := dial()
-	var rev FocusHistoryReverseResult
+	var rev api.FocusHistoryReverseResult
 	call(t, cli, "focus_history.reverse", map[string]any{}, &rev)
 	if !rev.Reversed || *rev.BlockID != "b1" {
 		t.Fatalf("unattached reverse = %+v; want b1", rev)

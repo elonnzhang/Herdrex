@@ -1,4 +1,4 @@
-package backend
+package common
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/elonnzhang/herdrex/pkg/rex"
+	"github.com/elonnzhang/herdrex/pkg/rex/api"
 	"github.com/elonnzhang/herdrex/pkg/rex/server"
 )
 
@@ -16,21 +17,21 @@ import (
 // An implementation embeds it and is used as a pointer:
 //
 //	type Tmux struct {
-//		backend.Common
+//		common.Common
 //		...
 //	}
 //
-//	var _ backend.Backend = (*Tmux)(nil)
+//	var _ server.Backend = (*Tmux)(nil)
 //
 // Go has no virtual methods, so Register hands Common the implementation as
 // Self: Common's stateful calls reach overrides through it, such as
 // SessionView to find a session's blocks. Those calls work only on a
 // registered Common.
 type Common struct {
-	Unsupported
+	server.Unsupported
 
 	Srv     *server.Server // set by Register
-	Self    Backend        // the implementation embedding Common; set by Register
+	Self    server.Backend // the implementation embedding Common; set by Register
 	Version string         // rex_version in server.version, such as "herdrex/0.1"
 	HostID  string         // the Rex host the blocks run on, for block_creator.list
 
@@ -52,10 +53,10 @@ type Common struct {
 }
 
 type binder interface {
-	bind(*server.Server, Backend)
+	bind(*server.Server, server.Backend)
 }
 
-func (c *Common) bind(srv *server.Server, self Backend) {
+func (c *Common) bind(srv *server.Server, self server.Backend) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.Srv, c.Self = srv, self
@@ -125,14 +126,14 @@ type Size struct {
 // Sizer; a backend without it keeps its own sizes.
 type Sizer interface {
 	// BlockSize reports a block's current size.
-	BlockSize(ctx context.Context, t BlockTarget) (Size, error)
+	BlockSize(ctx context.Context, t api.BlockTarget) (Size, error)
 	// ApplyBlockSize resizes a block and reports whether its size changed.
-	ApplyBlockSize(ctx context.Context, t BlockTarget, s Size) (bool, error)
+	ApplyBlockSize(ctx context.Context, t api.BlockTarget, s Size) (bool, error)
 }
 
-func (c *Common) ServerVersion(context.Context, *server.Client) (*ServerVersionResult, error) {
+func (c *Common) ServerVersion(context.Context, *server.Client) (*api.ServerVersionResult, error) {
 	rev, minRev := int64(rex.APIRevision), int64(rex.APIMinRevision)
-	v := &ServerVersionResult{
+	v := &api.ServerVersionResult{
 		RexVersion:     c.Version,
 		Platform:       runtime.GOOS + "_" + runtime.GOARCH,
 		APIRevision:    &rev,
@@ -155,7 +156,7 @@ func (c *Common) ServerVersion(context.Context, *server.Client) (*ServerVersionR
 
 // ServerConfigReload has no configuration to read; it tells clients to
 // fetch their keymaps again.
-func (c *Common) ServerConfigReload(context.Context, *server.Client) (*ServerConfigReloadResult, error) {
+func (c *Common) ServerConfigReload(context.Context, *server.Client) (*api.ServerConfigReloadResult, error) {
 	c.mu.Lock()
 	c.configGen++
 	gen := c.configGen
@@ -163,18 +164,18 @@ func (c *Common) ServerConfigReload(context.Context, *server.Client) (*ServerCon
 	if c.Srv != nil {
 		c.Srv.Emit("keymap_changed", "", map[string]any{"generation": gen, "hash": ""})
 	}
-	return &ServerConfigReloadResult{Generation: gen, Diagnostics: []Diagnostic{}}, nil
+	return &api.ServerConfigReloadResult{Generation: gen, Diagnostics: []api.Diagnostic{}}, nil
 }
 
-func (c *Common) HostsList(context.Context, *server.Client) (*HostsListResult, error) {
-	return &HostsListResult{Hosts: []Host{}, Diagnostics: []Diagnostic{}}, nil
+func (c *Common) HostsList(context.Context, *server.Client) (*api.HostsListResult, error) {
+	return &api.HostsListResult{Hosts: []api.Host{}, Diagnostics: []api.Diagnostic{}}, nil
 }
 
-func (c *Common) HostsPut(context.Context, *server.Client, *HostsPutParams) (*HostsPutResult, error) {
+func (c *Common) HostsPut(context.Context, *server.Client, *api.HostsPutParams) (*api.HostsPutResult, error) {
 	return nil, unsupported("Herdrex does not manage remote hosts")
 }
 
-func (c *Common) HostsRemove(_ context.Context, _ *server.Client, p *HostsRemoveParams) (*HostsRemoveResult, error) {
+func (c *Common) HostsRemove(_ context.Context, _ *server.Client, p *api.HostsRemoveParams) (*api.HostsRemoveResult, error) {
 	if p.ID == "" {
 		return nil, rex.NewError(rex.CodeBadRequest, "id is required", 400)
 	}
@@ -182,46 +183,46 @@ func (c *Common) HostsRemove(_ context.Context, _ *server.Client, p *HostsRemove
 }
 
 // ClientSetScript accepts no scripts: Herdrex runs no client Lua.
-func (c *Common) ClientSetScript(_ context.Context, _ *server.Client, p *ClientSetScriptParams) (*ClientSetScriptResult, error) {
+func (c *Common) ClientSetScript(_ context.Context, _ *server.Client, p *api.ClientSetScriptParams) (*api.ClientSetScriptResult, error) {
 	if len(p.Scripts) > 0 {
 		return nil, unsupported("Herdrex does not run client Lua scripts")
 	}
-	return &ClientSetScriptResult{Bindings: []string{}, Diagnostics: []Diagnostic{}}, nil
+	return &api.ClientSetScriptResult{Bindings: []string{}, Diagnostics: []api.Diagnostic{}}, nil
 }
 
 // SessionHelp answers with the help.all document for a session the
 // implementation's SessionView knows.
-func (c *Common) SessionHelp(ctx context.Context, cl *server.Client, p *SessionHelpParams) (*SessionHelpResult, error) {
-	if _, err := c.Self.SessionView(ctx, cl, &SessionViewParams{SessionID: p.SessionID}); err != nil {
+func (c *Common) SessionHelp(ctx context.Context, cl *server.Client, p *api.SessionHelpParams) (*api.SessionHelpResult, error) {
+	if _, err := c.Self.SessionView(ctx, cl, &api.SessionViewParams{SessionID: p.SessionID}); err != nil {
 		return nil, err
 	}
 	doc, err := json.Marshal(c.Srv.Help())
 	if err != nil {
 		return nil, err
 	}
-	res := SessionHelpResult(doc)
+	res := api.SessionHelpResult(doc)
 	return &res, nil
 }
 
 // ClientUndoClose has nothing to undo: no backend keeps closed blocks.
-func (c *Common) ClientUndoClose(context.Context, *server.Client) (*ClientUndoCloseResult, error) {
+func (c *Common) ClientUndoClose(context.Context, *server.Client) (*api.ClientUndoCloseResult, error) {
 	return nil, rex.NewError(rex.CodeNotFound, "nothing to undo", 404)
 }
 
 // TerminalPorts gives Rex's answer for a terminal whose server cannot list
 // listening ports.
-func (c *Common) TerminalPorts(ctx context.Context, cl *server.Client, t BlockTarget) (*TerminalPortsResult, error) {
+func (c *Common) TerminalPorts(ctx context.Context, cl *server.Client, t api.BlockTarget) (*api.TerminalPortsResult, error) {
 	if err := c.checkBlockExists(ctx, cl, t); err != nil {
 		return nil, err
 	}
-	return &TerminalPortsResult{Status: "unsupported", Ports: []Port{}, Processes: []Process{}}, nil
+	return &api.TerminalPortsResult{Status: "unsupported", Ports: []api.Port{}, Processes: []api.Process{}}, nil
 }
 
-func (c *Common) TerminalProgramResumeRecords(ctx context.Context, cl *server.Client, t BlockTarget) (*TerminalProgramResumeRecordsResult, error) {
+func (c *Common) TerminalProgramResumeRecords(ctx context.Context, cl *server.Client, t api.BlockTarget) (*api.TerminalProgramResumeRecordsResult, error) {
 	if err := c.checkBlockExists(ctx, cl, t); err != nil {
 		return nil, err
 	}
-	return &TerminalProgramResumeRecordsResult{Records: []Record{}}, nil
+	return &api.TerminalProgramResumeRecordsResult{Records: []api.Record{}}, nil
 }
 
 func unsupported(msg string) error {
