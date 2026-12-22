@@ -182,26 +182,21 @@ func renderInitialSnapshot(c tmuxctl.PaneCapture) []byte {
 	out.WriteString("\x1b[H\x1b[2J")
 	width := max(c.Width, 1)
 	paint := func(rows [][]byte, cy, cx int) {
+		// capture-pane without -N trims trailing spaces, so pre-fill up to
+		// the cursor column on the cursor row with default-colored spaces
+		// before painting any rows (whose SGR attributes carry across lines
+		// in tmux's capture-pane -e output).
+		if cy >= 0 && cy < len(rows) && cx > 0 {
+			fmt.Fprintf(&out, "\x1b[%d;1H%s", cy+1, strings.Repeat(" ", min(cx, width)))
+		}
 		for i, row := range rows {
-			pad := 0
-			if i == cy && cx > 0 {
-				pad = min(cx, width)
-			}
-			if len(row) == 0 && pad == 0 {
+			if len(row) == 0 {
 				continue
 			}
-			// capture-pane without -N trims trailing spaces, so pre-fill up to
-			// the cursor column on the cursor row with real spaces before
-			// painting the row text over them.
-			if pad > 0 {
-				fmt.Fprintf(&out, "\x1b[%d;1H%s", i+1, strings.Repeat(" ", pad))
-			}
-			if len(row) > 0 {
-				fmt.Fprintf(&out, "\x1b[%d;1H", i+1)
-				out.Write(row)
-				out.WriteString("\x1b[0m")
-			}
+			fmt.Fprintf(&out, "\x1b[%d;1H", i+1)
+			out.Write(row)
 		}
+		out.WriteString("\x1b[0m")
 	}
 	if c.AlternateOn {
 		paint(c.NormalVisible, c.SavedCursorY, c.SavedCursorX)

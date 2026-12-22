@@ -516,18 +516,19 @@ func (s *sessionStream) SubscribeAndCapture(ctx context.Context, paneID string, 
 	// pane text in a control mode answer could hold a line that ends it.
 	t := tq(paneID)
 	tag := fmt.Sprintf("herdrex-cap-%s-%d", pasteTag, pastes.Add(1))
-	mainBuf, altBuf := tag+"-m", tag+"-a"
+	screenBuf, histBuf, altBuf := tag+"-s", tag+"-h", tag+"-a"
 	res, err := s.batch(ctx, []string{
 		"display-message -p -t " + t + " " + tq(info),
-		// The history and the screen in one: the last pane_height lines
-		// are the screen.
-		"capture-pane -b " + tq(mainBuf) + " -e -C -t " + t + " -S -" + strconv.Itoa(captureHistoryLines),
+		// Capture the visible screen on its own so its first row starts from
+		// default SGR rather than inheriting attributes from history lines.
+		"capture-pane -b " + tq(screenBuf) + " -e -C -t " + t,
+		"capture-pane -q -b " + tq(histBuf) + " -e -C -t " + t + " -S -" + strconv.Itoa(captureHistoryLines) + " -E -1",
 		"capture-pane -a -q -b " + tq(altBuf) + " -e -C -t " + t,
 	}, func() { sub.active.Store(true) })
 	cleanup := func() {
 		cctx, ccancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer ccancel()
-		for _, b := range []string{mainBuf, altBuf} { // one at a time: a missing one fails
+		for _, b := range []string{screenBuf, histBuf, altBuf} { // one at a time: a missing one fails
 			_, _ = s.exec(cctx, "delete-buffer -b "+tq(b))
 		}
 	}
@@ -552,10 +553,19 @@ func (s *sessionStream) SubscribeAndCapture(ctx context.Context, paneID string, 
 	if len(f) < 14 {
 		return fail(fmt.Errorf("tmux: pane info for %s has %d fields", paneID, len(f)))
 	}
-	alternate := f[5] != "" && f[5] != "0"
-	mainLines, err := s.readBuffer(ctx, mainBuf)
+	atoi := func(i int) int { n, _ := strconv.Atoi(f[i]); return n }
+	flag := func(i int) bool { return f[i] != "" && f[i] != "0" }
+	alternate := flag(5)
+	histWant := min(atoi(13), captureHistoryLines)
+	screenLines, err := s.readBuffer(ctx, screenBuf)
 	if err != nil {
 		return fail(err)
+	}
+	var histLines []string
+	if !alternate && histWant > 0 {
+		if histLines, err = s.readBuffer(ctx, histBuf); err != nil {
+			return fail(err)
+		}
 	}
 	var altLines []string
 	if alternate {
@@ -564,8 +574,6 @@ func (s *sessionStream) SubscribeAndCapture(ctx context.Context, paneID string, 
 		}
 	}
 	cleanup()
-	atoi := func(i int) int { n, _ := strconv.Atoi(f[i]); return n }
-	flag := func(i int) bool { return f[i] != "" && f[i] != "0" }
 	width, height := atoi(0), atoi(1)
 	savedX, savedY := atoi(6), atoi(7)
 	if !alternate || savedX < 0 || savedX >= max(width, 1) {
@@ -576,7 +584,7 @@ func (s *sessionStream) SubscribeAndCapture(ctx context.Context, paneID string, 
 	}
 	c := PaneCapture{
 		Width: width, Height: height, CursorX: atoi(2), CursorY: atoi(3), CursorVisible: flag(4),
-		AlternateOn: flag(5), SavedCursorX: savedX, SavedCursorY: savedY,
+		AlternateOn: alternate, SavedCursorX: savedX, SavedCursorY: savedY,
 		BracketPaste: flag(8), MouseAny: flag(9), MouseSGR: flag(10), MouseButton: flag(11), MouseAll: flag(12),
 	}
 	rows := func(lines []string, n int) [][]byte {
@@ -590,17 +598,15 @@ func (s *sessionStream) SubscribeAndCapture(ctx context.Context, paneID string, 
 		}
 		return out
 	}
-	split := max(len(mainLines)-c.Height, 0)
-	history, screen := mainLines[:split], mainLines[split:]
 	if c.AlternateOn {
 		c.NormalVisible = rows(altLines, c.Height)
-		c.AltVisible = rows(screen, c.Height)
+		c.AltVisible = rows(screenLines, c.Height)
 	} else {
-		c.NormalVisible = rows(screen, c.Height)
-		if n := min(atoi(13), captureHistoryLines); n > 0 {
-			h := history
-			if len(h) > n {
-				h = h[len(h)-n:]
+		c.NormalVisible = rows(screenLines, c.Height)
+		if histWant > 0 {
+			h := histLines
+			if len(h) > histWant {
+				h = h[len(h)-histWant:]
 			}
 			for _, l := range h {
 				c.History = append(c.History, unescapeCapture(l))

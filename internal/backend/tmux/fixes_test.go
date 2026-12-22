@@ -404,3 +404,90 @@ func TestRenderInitialSnapshotPreservesSpaceBeforeCursor(t *testing.T) {
 		t.Fatalf("replayed screen lost space before btop: %q", screen)
 	}
 }
+
+func TestRenderInitialSnapshotPreservesCarriedSGR(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux is not installed")
+	}
+	t.Setenv("TMUX", "")
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	srv, err := tmuxctl.StartIsolatedServer(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { srv.Stop(context.Background()) })
+	d := tmuxctl.NewCLIDriver(srv.Target)
+
+	// Pane A: scroll a black-background normal line into history, then enter
+	// the alternate screen and paint 3 full-width black-background rows (as
+	// btop does). tmux's capture-pane -e carries SGR across lines and across
+	// history->screen unless screen is captured separately and paint avoids
+	// injecting \x1b[0m between rows.
+	src, err := d.NewSession(ctx, tmuxctl.SpawnParams{
+		SessionName: "sgrsrc",
+		Width:       12,
+		Height:      4,
+		Argv:        []string{"sh", "-c", `printf '\033[48;2;0;0;0mHHHHHHHHHHHH\r\n\r\n\r\n\r\n\033[?1049h\033[H\033[38;2;255;255;255m\033[48;2;0;0;0m111111111111\033[2;1H222222222222\033[3;1H333333333333'; exec sleep 60`},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if s, err := d.FormatPane(ctx, src.PaneID, false, false, 0); err == nil && strings.Contains(s, "333333333333") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("source pane never rendered alt screen rows")
+		}
+	}
+
+	conn, err := d.OpenSessionStream(ctx, src.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	capt, unsub, err := conn.SubscribeAndCapture(ctx, src.PaneID, func([]byte) {}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unsub()
+	if !capt.AlternateOn {
+		t.Fatalf("expected AlternateOn=true, got %+v", capt)
+	}
+
+	snapBytes := renderInitialSnapshot(capt)
+	payload := filepath.Join(t.TempDir(), "alt.snap")
+	if err := os.WriteFile(payload, snapBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dst, err := d.NewSession(ctx, tmuxctl.SpawnParams{
+		SessionName: "sgrdst",
+		Width:       12,
+		Height:      4,
+		Argv:        []string{"sh", "-c", "stty raw -echo; cat " + tmuxctl.ShellQuote(payload) + "; exec sleep 60"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if s, err := d.FormatPane(ctx, dst.PaneID, false, false, 0); err == nil && strings.Contains(s, "333333333333") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("replayed pane never rendered alt screen rows")
+		}
+	}
+
+	want, err := d.FormatPane(ctx, src.PaneID, true, true, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := d.FormatPane(ctx, dst.PaneID, true, true, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatalf("replayed alt-screen SGR lost carried attributes:\ngot:  %q\nwant: %q", got, want)
+	}
+}
