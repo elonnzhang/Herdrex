@@ -46,6 +46,20 @@ func NewReporterForWriter(w io.Writer, title string) *Reporter {
 	}
 }
 
+// SetApp updates the app identifier included on subsequent reports when app is
+// empty or a valid OSC 7501 app name. Invalid names are ignored.
+func (r *Reporter) SetApp(app string) {
+	if r == nil {
+		return
+	}
+	if app != "" && validateApp(app) != nil {
+		return
+	}
+	r.mu.Lock()
+	r.app = app
+	r.mu.Unlock()
+}
+
 // SetTitle updates the title included on subsequent non-clear reports.
 func (r *Reporter) SetTitle(title string) {
 	if r == nil {

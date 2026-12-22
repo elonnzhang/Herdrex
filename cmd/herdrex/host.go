@@ -22,8 +22,8 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/elonnzhang/herdrex/internal/backend"
-	"github.com/elonnzhang/herdrex/internal/programstatus"
 	"github.com/elonnzhang/herdrex/internal/registry"
+	"github.com/elonnzhang/herdrex/pkg/programstatus"
 	"github.com/elonnzhang/herdrex/pkg/util"
 )
 

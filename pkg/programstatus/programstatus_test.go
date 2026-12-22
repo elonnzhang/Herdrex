@@ -201,3 +201,18 @@ func TestReporterConcurrent(t *testing.T) {
 		t.Fatalf("expected clear suffix, got %q", buf.String())
 	}
 }
+
+func TestReporterSetApp(t *testing.T) {
+	var buf bytes.Buffer
+	r := NewReporterForWriter(&buf, "task")
+	r.SetApp("my-cli")
+	r.SetApp("bad app!") // ignored
+	r.Report(StateWorking, "running")
+	if !strings.Contains(buf.String(), ":app=my-cli:") {
+		t.Fatalf("expected custom app in output, got %q", buf.String())
+	}
+	r.Clear()
+	if !strings.HasSuffix(buf.String(), "\x1b]7501;state=clear:app=my-cli\x1b\\") {
+		t.Fatalf("expected custom app clear suffix, got %q", buf.String())
+	}
+}

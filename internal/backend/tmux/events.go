@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/elonnzhang/herdrex/internal/backend"
-	"github.com/elonnzhang/herdrex/internal/programstatus"
+	"github.com/elonnzhang/herdrex/pkg/programstatus"
 	tmuxctl "github.com/elonnzhang/herdrex/pkg/tmux"
 )
 
