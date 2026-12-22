@@ -279,6 +279,9 @@ func (s *Server) detach(c *Client, sid string, callHook bool) {
 	maps.DeleteFunc(s.tickets, func(_ string, t ticket) bool {
 		return t.client == c && (t.serve != nil || t.upload != nil) && t.req.SessionID == sid
 	})
+	if callHook {
+		s.cancelSessionStreamsLocked(c.ID, sid)
+	}
 	s.mu.Unlock()
 	if was {
 		s.SessionEvent(sid, "client_disconnected", map[string]any{"client_id": c.ID, "principal": c.principal})

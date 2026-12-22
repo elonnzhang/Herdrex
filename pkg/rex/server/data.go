@@ -19,8 +19,7 @@ import (
 )
 
 const (
-	ticketTTL    = 60 * time.Second
-	streamKeepMS = 60000
+	ticketTTL = 60 * time.Second
 	// maxUploadFrame is the most one frame of an upload stream carries. Rex
 	// appends the frames, so this only bounds a single message.
 	maxUploadFrame = 32 << 20
@@ -53,10 +52,14 @@ type DataStream struct {
 
 	conn *websocket.Conn
 	mu   sync.Mutex
+	rs   *resumableStream
 }
 
 // Send writes the next bytes of the stream, in frames of at most 64 KiB.
 func (st *DataStream) Send(ctx context.Context, p []byte) error {
+	if st.rs != nil {
+		return st.rs.send(ctx, p)
+	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	for len(p) > 0 {
@@ -74,6 +77,10 @@ func (st *DataStream) Send(ctx context.Context, p []byte) error {
 
 // Close ends the connection with a close code, such as rex.CloseBlockClosed.
 func (st *DataStream) Close(code int, reason string) {
+	if st.rs != nil {
+		st.rs.closeFromBackend(code, reason)
+		return
+	}
 	st.conn.Close(websocket.StatusCode(code), reason)
 }
 
@@ -225,23 +232,29 @@ func (s *Server) serveData(w http.ResponseWriter, r *http.Request) {
 	hctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	typ, msg, err := conn.Read(hctx)
 	cancel()
-	hello, ok := termstream.ParseHello(msg)
-	if err != nil || typ != websocket.MessageBinary || !ok {
-		if err == nil && typ == websocket.MessageBinary {
-			if _, _, rok := termstream.ParseResume(msg); rok {
-				reject(conn, termstream.RejectUnknownTicket, websocket.StatusPolicyViolation)
-				return
-			}
-		}
+	if err != nil || typ != websocket.MessageBinary {
 		reject(conn, termstream.RejectMalformed, websocket.StatusProtocolError)
 		return
 	}
+	if hello, ok := termstream.ParseHello(msg); ok {
+		s.serveDataHello(r, conn, sub, hello)
+		return
+	}
+	if tok, consumed, ok := termstream.ParseResume(msg); ok {
+		s.serveDataResume(r, conn, sub, tok, consumed)
+		return
+	}
+	reject(conn, termstream.RejectMalformed, websocket.StatusProtocolError)
+}
+
+func (s *Server) serveDataHello(r *http.Request, conn *websocket.Conn, sub string, hello [16]byte) {
 	tk, ok := s.redeem(hello)
 	if !ok {
 		reject(conn, termstream.RejectUnknownTicket, websocket.StatusPolicyViolation)
 		return
 	}
-	if tk.client != nil && principalKey(s.principalOf(r)) != principalKey(tk.client.Principal()) {
+	pkey := principalKey(s.principalOf(r))
+	if tk.client != nil && pkey != principalKey(tk.client.Principal()) {
 		reject(conn, termstream.RejectUnknownTicket, websocket.StatusPolicyViolation)
 		return
 	}
@@ -257,20 +270,86 @@ func (s *Server) serveData(w http.ResponseWriter, r *http.Request) {
 	if tk.upload != nil {
 		conn.SetReadLimit(maxUploadFrame)
 		st := &UploadStream{Client: tk.client, Request: tk.req, Nonce: nonce, conn: conn}
-		if conn.Write(r.Context(), websocket.MessageBinary, termstream.Welcome(token, streamKeepMS, nonce)) != nil {
+		if conn.Write(r.Context(), websocket.MessageBinary, termstream.Welcome(token, 0, nonce)) != nil {
 			return
 		}
 		tk.upload(r.Context(), st)
 		return
 	}
-	st := &DataStream{
-		Client: tk.client, Request: tk.req,
-		Nonce: nonce,
-		conn:  conn,
-	}
-	ctx := conn.CloseRead(r.Context()) // answers pings, ignores client messages
-	if st.Send(ctx, termstream.Welcome(token, streamKeepMS, st.Nonce)) != nil {
+	if sub != rex.DataProtocol {
+		st := &DataStream{
+			Client: tk.client, Request: tk.req,
+			Nonce: nonce,
+			conn:  conn,
+		}
+		ctx := conn.CloseRead(r.Context()) // answers pings, ignores client messages
+		wctx, wcancel := context.WithTimeout(ctx, 5*time.Second)
+		err := conn.Write(wctx, websocket.MessageBinary, termstream.Welcome(token, 0, st.Nonce))
+		wcancel()
+		if err != nil {
+			return
+		}
+		tk.serve(ctx, st)
 		return
 	}
-	tk.serve(ctx, st)
+
+	wctx, wcancel := context.WithTimeout(r.Context(), 5*time.Second)
+	err := conn.Write(wctx, websocket.MessageBinary, termstream.Welcome(token, s.keepMillis(), nonce))
+	wcancel()
+	if err != nil {
+		return
+	}
+
+	var clientID string
+	if tk.client != nil {
+		clientID = tk.client.ID
+	}
+	rs := newResumableStream(s, token, nonce, pkey, clientID, tk.req.SessionID)
+	sctx, scancel := context.WithCancel(r.Context())
+	sess := &connSession{
+		conn:   conn,
+		ctx:    sctx,
+		cancel: scancel,
+		cursor: 0,
+	}
+	rs.active = sess
+	s.mu.Lock()
+	if s.streams == nil {
+		s.streams = map[[16]byte]*resumableStream{}
+	}
+	s.streams[token] = rs
+	s.mu.Unlock()
+
+	st := &DataStream{
+		Client:  tk.client,
+		Request: tk.req,
+		Nonce:   nonce,
+		rs:      rs,
+	}
+	go func() {
+		defer rs.onServeDone()
+		tk.serve(rs.streamCtx, st)
+	}()
+	rs.serveConn(sess)
+}
+
+func (s *Server) serveDataResume(r *http.Request, conn *websocket.Conn, sub string, tok [16]byte, consumed uint64) {
+	if sub != rex.DataProtocol {
+		reject(conn, termstream.RejectSubprotocol, websocket.StatusProtocolError)
+		return
+	}
+	pkey := principalKey(s.principalOf(r))
+	rs, sess, newToken, reason, code := s.attachResume(r.Context(), conn, pkey, tok, consumed)
+	if reason != 0 {
+		reject(conn, reason, code)
+		return
+	}
+	wctx, wcancel := context.WithTimeout(sess.ctx, 5*time.Second)
+	err := conn.Write(wctx, websocket.MessageBinary, termstream.Welcome(newToken, s.keepMillis(), rs.nonce))
+	wcancel()
+	if err != nil {
+		rs.detachConn(sess, false)
+		return
+	}
+	rs.serveConn(sess)
 }

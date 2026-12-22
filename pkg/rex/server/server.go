@@ -66,16 +66,19 @@ type Server struct {
 	// their transport (unix socket or TCP remote address).
 	PrincipalFunc func(*http.Request) map[string]any
 
-	mu          sync.Mutex
-	handlers    map[string]Handler
-	since       map[string]int // the first API revision that has a method
-	clients     map[*Client]struct{}
-	reconnects  map[string]savedClient
-	tickets     map[string]ticket
-	ticketSweep time.Time
-	help        helpCatalog
-	idem        idempotency
-	focus       focusHistory
+	mu           sync.Mutex
+	handlers     map[string]Handler
+	since        map[string]int // the first API revision that has a method
+	clients      map[*Client]struct{}
+	reconnects   map[string]savedClient
+	tickets      map[string]ticket
+	ticketSweep  time.Time
+	streams      map[[16]byte]*resumableStream
+	streamKeep   time.Duration // optional override for tests; 0 uses defaultStreamKeep
+	streamBufCap int           // optional override for tests; 0 uses defaultStreamBufCap
+	help         helpCatalog
+	idem         idempotency
+	focus        focusHistory
 }
 
 const reconnectTTL = 60 * time.Second
@@ -97,6 +100,7 @@ func New() *Server {
 		clients:    map[*Client]struct{}{},
 		reconnects: map[string]savedClient{},
 		tickets:    map[string]ticket{},
+		streams:    map[[16]byte]*resumableStream{},
 	}
 	s.Handle("server.whoami", whoami)
 	s.Handle("client.set_label", setLabel)
