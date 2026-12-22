@@ -335,7 +335,7 @@
         "child": {
           "argv0": "/bin/zsh",
           "cwd": "/tmp/pin/sub",
-          "name": "nvim",
+          "name": "zsh",
           "pid": 40,
           "user": "\u003cuser\u003e",
           "user_id": "\u003cuid\u003e"

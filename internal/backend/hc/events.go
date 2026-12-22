@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -168,7 +169,7 @@ func (b *Backend) sendStatusChanges(prev, cur *World) {
 // forgetClosed drops what herdrex kept of the terminals and sessions that
 // prev has and cur lacks.
 func (b *Backend) forgetClosed(prev, cur *World) {
-	labelsChanged := false
+	docChanged := false
 	var deadBlocks []string
 	b.mu.Lock()
 	for addr := range prev.ByAddr {
@@ -185,17 +186,24 @@ func (b *Backend) forgetClosed(prev, cur *World) {
 		if cur.BySess[sk] != nil {
 			continue
 		}
-		delete(b.winOrd, sk)
+		if _, had := b.winOrd[sk]; had {
+			delete(b.winOrd, sk)
+			docChanged = true
+		}
+		if idx := slices.Index(b.wantSessOrd, sk); idx >= 0 {
+			b.wantSessOrd = slices.Delete(b.wantSessOrd, idx, idx+1)
+			docChanged = true
+		}
 		if _, had := b.customLabels[sk]; had {
 			delete(b.customLabels, sk)
-			labelsChanged = true
+			docChanged = true
 		}
 	}
 	b.mu.Unlock()
 	for _, block := range deadBlocks {
 		b.ForgetBlock(block)
 	}
-	if labelsChanged {
+	if docChanged {
 		b.scheduleDocSave()
 	}
 }

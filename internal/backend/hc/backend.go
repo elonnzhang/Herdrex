@@ -295,6 +295,14 @@ func (b *Backend) loadLayoutDoc(ctx context.Context) {
 			b.customLabels[k] = lbl
 		}
 	}
+	if len(b.wantSessOrd) == 0 && len(doc.WantSessOrd) > 0 {
+		b.wantSessOrd = slices.Clone(doc.WantSessOrd)
+	}
+	for k, ord := range doc.WinOrd {
+		if _, exists := b.winOrd[k]; !exists && len(ord) > 0 {
+			b.winOrd[k] = slices.Clone(ord)
+		}
+	}
 	b.mu.Unlock()
 }
 
@@ -331,12 +339,21 @@ func (b *Backend) snapshotLayoutDocLocked() (layoutDoc, uint64, uint64, bool) {
 		Windows:      make(map[string]*windowState, len(b.wins)),
 		Active:       make(map[string]string, len(b.active)),
 		CustomLabels: make(map[string]string, len(b.customLabels)),
+		WantSessOrd:  slices.Clone(b.wantSessOrd),
 	}
 	for k, ws := range b.wins {
 		doc.Windows[k] = ws.clone()
 	}
 	maps.Copy(doc.Active, b.active)
 	maps.Copy(doc.CustomLabels, b.customLabels)
+	if len(b.winOrd) > 0 {
+		doc.WinOrd = make(map[string][]string, len(b.winOrd))
+		for k, ord := range b.winOrd {
+			if len(ord) > 0 {
+				doc.WinOrd[k] = slices.Clone(ord)
+			}
+		}
+	}
 	return doc, b.docVer, b.docGen, true
 }
 

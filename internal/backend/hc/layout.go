@@ -228,6 +228,24 @@ func swapLeaves(n *layoutNode, a, b string) bool {
 	return true
 }
 
+// replaceLeaf replaces leaf oldAddr with newAddr in-place.
+func replaceLeaf(n *layoutNode, oldAddr, newAddr string) bool {
+	if n == nil || oldAddr == "" || newAddr == "" {
+		return false
+	}
+	if n.isLeaf() {
+		if n.Addr == oldAddr {
+			n.Addr = newAddr
+			return true
+		}
+		return false
+	}
+	if replaceLeaf(n.Before, oldAddr, newAddr) {
+		return true
+	}
+	return replaceLeaf(n.After, oldAddr, newAddr)
+}
+
 // windowState holds bridge-owned layout state for one ResolvedWindow.
 type windowState struct {
 	Tree          *layoutNode     `json:"tree,omitempty"`
@@ -782,4 +800,6 @@ type layoutDoc struct {
 	Windows      map[string]*windowState `json:"windows,omitempty"`
 	Active       map[string]string       `json:"active,omitempty"`
 	CustomLabels map[string]string       `json:"custom_labels,omitempty"`
+	WantSessOrd  []string                `json:"want_sess_ord,omitempty"`
+	WinOrd       map[string][]string     `json:"win_ord,omitempty"`
 }

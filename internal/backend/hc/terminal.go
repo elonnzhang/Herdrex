@@ -1,13 +1,13 @@
 package hc
 
 import (
-	"cmp"
 	"context"
 	"os"
-	"os/user"
+	"path/filepath"
 	"strings"
 
 	"github.com/elonnzhang/herdrex/internal/backend"
+	hcctl "github.com/elonnzhang/herdrex/pkg/hc"
 	"github.com/elonnzhang/herdrex/pkg/rex"
 	"github.com/elonnzhang/herdrex/pkg/rex/server"
 	"github.com/elonnzhang/herdrex/pkg/rex/termcodec"
@@ -72,6 +72,21 @@ func (b *Backend) TerminalTitle(ctx context.Context, _ *server.Client, t backend
 	return &backend.TerminalTitleResult{Title: term.Title}, nil
 }
 
+func rootProcessName(t hcctl.Terminal) string {
+	if len(t.Argv) > 0 && t.Argv[0] != "" {
+		if base := strings.TrimPrefix(filepath.Base(t.Argv[0]), "-"); base != "" {
+			return base
+		}
+	}
+	if t.Foreground != nil && t.Foreground.PID == t.PID && t.Foreground.Name != "" {
+		return t.Foreground.Name
+	}
+	if t.Template != "" {
+		return t.Template
+	}
+	return "shell"
+}
+
 func (b *Backend) TerminalProcess(ctx context.Context, _ *server.Client, t backend.BlockTarget) (*backend.TerminalProcessResult, error) {
 	addr, _, err := b.checkBlockInSession(ctx, t.SessionID, t.BlockID)
 	if err != nil {
@@ -85,10 +100,7 @@ func (b *Backend) TerminalProcess(ctx context.Context, _ *server.Client, t backe
 	var uid int64
 	var uname *string
 	if local {
-		uid = int64(os.Getuid())
-		if u, err := user.Current(); err == nil {
-			uname = &u.Username
-		}
+		uid, uname = int64(os.Getuid()), backend.LocalUser()
 	}
 	res := &backend.TerminalProcessResult{}
 	if term.MachineName() == "" {
@@ -100,11 +112,14 @@ func (b *Backend) TerminalProcess(ctx context.Context, _ *server.Client, t backe
 			PID:    int64(term.PID),
 			UserID: uid,
 			User:   uname,
-			Name:   cmp.Or(foregroundOrCmd(term), "shell"),
+			Name:   rootProcessName(term),
 			Cwd:    backend.Optional(term.CWD),
 		}
 		if len(term.Argv) > 0 {
 			child.Argv0 = backend.Ptr(term.Argv[0])
+		}
+		if local {
+			b.Procs.Fill(child, int64(term.PID))
 		}
 		res.Child = child
 	}
@@ -112,8 +127,11 @@ func (b *Backend) TerminalProcess(ctx context.Context, _ *server.Client, t backe
 		fg.User = uname
 		res.Foreground, res.Ancestors = fg, ancestors
 	}
-	if term.ExitCode != nil {
-		res.LastExit = &backend.LastExit{ExitCode: int64(*term.ExitCode)}
+	if term.ExitCode != nil || term.Signal != "" {
+		ce := childExited(term)
+		res.LastExit = &backend.LastExit{ExitCode: ce.ExitCode, Error: ce.Error}
+	} else if term.State == "finished" && term.Reason != "" {
+		res.LastExit = &backend.LastExit{ExitCode: -1, Error: backend.Ptr(term.Reason)}
 	}
 	return res, nil
 }

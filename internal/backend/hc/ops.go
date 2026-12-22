@@ -124,10 +124,26 @@ func (b *Backend) leafSpawnSpec(ctx context.Context, n backend.P, fallbackCWD, m
 		}
 	}
 
+	var extraArgs []string
+	switch rawArgs := opts["args"].(type) {
+	case []any:
+		for _, item := range rawArgs {
+			if s, ok := item.(string); ok {
+				extraArgs = append(extraArgs, s)
+			}
+		}
+	case []string:
+		extraArgs = append(extraArgs, rawArgs...)
+	}
+
 	switch cmd := opts["command"].(type) {
 	case string:
-		if strings.TrimSpace(cmd) != "" {
-			spec.line = cmd
+		if trimmed := strings.TrimSpace(cmd); trimmed != "" {
+			if len(extraArgs) > 0 {
+				spec.argv = append([]string{trimmed}, extraArgs...)
+			} else {
+				spec.line = cmd
+			}
 		}
 	case []any:
 		for _, item := range cmd {
@@ -135,17 +151,19 @@ func (b *Backend) leafSpawnSpec(ctx context.Context, n backend.P, fallbackCWD, m
 				spec.argv = append(spec.argv, s)
 			}
 		}
+		if len(spec.argv) > 0 && len(extraArgs) > 0 {
+			spec.argv = append(spec.argv, extraArgs...)
+		}
+	case []string:
+		spec.argv = append(spec.argv, cmd...)
+		if len(spec.argv) > 0 && len(extraArgs) > 0 {
+			spec.argv = append(spec.argv, extraArgs...)
+		}
 	}
 	if len(spec.argv) == 0 && spec.line == "" {
 		if sh := strings.TrimSpace(opts.Str("shell")); sh != "" && sh != "none" {
 			spec.argv = append(spec.argv, sh)
-			if rawArgs, _ := opts["args"].([]any); len(rawArgs) > 0 {
-				for _, item := range rawArgs {
-					if s, ok := item.(string); ok {
-						spec.argv = append(spec.argv, s)
-					}
-				}
-			}
+			spec.argv = append(spec.argv, extraArgs...)
 		}
 	}
 	if theme := opts.Obj("theme"); len(theme) > 0 {
@@ -730,6 +748,7 @@ func (b *Backend) SessionMove(ctx context.Context, _ *server.Client, p *backend.
 	if !ok {
 		return rex.NewError(rex.CodeSessionNotFound, "unknown session", 404)
 	}
+	b.scheduleDocSave()
 	_ = b.Refresh(ctx)
 	return nil
 }
@@ -991,6 +1010,7 @@ func (b *Backend) SessionMoveWindow(ctx context.Context, _ *server.Client, p *ba
 	b.mu.Lock()
 	b.winOrd[sk] = next
 	b.mu.Unlock()
+	b.scheduleDocSave()
 	return revision(b.settle(ctx, sk)), nil
 }
 
@@ -1444,6 +1464,47 @@ func (b *Backend) SessionZoomBlock(ctx context.Context, _ *server.Client, p *bac
 	}, nil
 }
 
+func windowTransferKVs(dstWin *ResolvedWindow, sess *ResolvedSession, moving hcctl.Terminal) []string {
+	winLabels := windowLabelsForExisting(dstWin)
+	var kvs []string
+	if v := winLabels["rex.window"]; v != "" {
+		kvs = append(kvs, "rex.window="+v, "herdr.tab=")
+	} else if v := winLabels["herdr.tab"]; v != "" {
+		kvs = append(kvs, "herdr.tab="+v, "rex.window=")
+	}
+	if wl := firstLabel(dstWin.Blocks, "rex.window_label"); wl != "" {
+		kvs = append(kvs, "rex.window_label="+wl)
+	} else {
+		kvs = append(kvs, "rex.window_label=")
+	}
+	if sess != nil && moving.Labels["rex.session"] == "" && moving.Labels["herdr.space"] == "" {
+		suffix := sessionKeySuffix(sess.Key)
+		switch {
+		case strings.HasPrefix(suffix, "s:"):
+			kvs = append(kvs, "rex.session="+encodeNamedSessionValue(strings.TrimPrefix(suffix, "s:")))
+		case strings.HasPrefix(suffix, "dir:"):
+			kvs = append(kvs, "rex.session="+suffix)
+		case strings.HasPrefix(suffix, "hspace:"):
+			kvs = append(kvs, "herdr.space="+strings.TrimPrefix(suffix, "hspace:"))
+		}
+		if sess.HasCustom {
+			kvs = append(kvs, "rex.session_label="+sess.Label)
+		}
+	}
+	return kvs
+}
+
+func restoreTerminalLabels(t hcctl.Terminal) []string {
+	return []string{
+		"rex.window=" + t.Labels["rex.window"],
+		"herdr.tab=" + t.Labels["herdr.tab"],
+		"rex.window_label=" + t.Labels["rex.window_label"],
+		"rex.session=" + t.Labels["rex.session"],
+		"herdr.space=" + t.Labels["herdr.space"],
+		"rex.session_label=" + t.Labels["rex.session_label"],
+	}
+}
+
 func (b *Backend) SessionSwapBlocks(ctx context.Context, _ *server.Client, p *backend.SessionSwapBlocksParams) (*backend.SessionSwapBlocksResult, error) {
 	a, _, err := b.checkBlockInSession(ctx, p.SessionID, backend.Val(p.BlockID))
 	if err != nil {
@@ -1453,24 +1514,150 @@ func (b *Backend) SessionSwapBlocks(ctx context.Context, _ *server.Client, p *ba
 	if err != nil {
 		return nil, err
 	}
-	wkA, wkO := w.WinOf[a], w.WinOf[o]
-	if wkA == "" || wkA != wkO {
-		return nil, badRequest("blocks must be in the same window")
-	}
-	sk := w.SessOf[a]
-	b.mu.Lock()
-	ws := b.ensureWindowStateLocked(wkA)
-	if ws.isFloating(a) || ws.isFloating(o) {
-		b.mu.Unlock()
-		return nil, badRequest("cannot swap floating blocks")
-	}
-	ok := swapLeaves(ws.Tree, a, o)
-	b.mu.Unlock()
-	if !ok {
+	if a == o {
 		return nil, badRequest("cannot swap blocks")
 	}
+	wkA, wkO := w.WinOf[a], w.WinOf[o]
+	sk := w.SessOf[a]
+	if wkA == "" || wkO == "" || sk == "" || sk != w.SessOf[o] {
+		return nil, badRequest("blocks must be in the same session")
+	}
+	blkA, blkO := w.ByAddr[a], w.ByAddr[o]
+	if blkA != nil && blkO != nil && blkA.Machine != blkO.Machine {
+		return nil, rex.NewError(rex.CodeConflict, "cannot swap blocks across hc machines", 409)
+	}
+
+	if wkA == wkO {
+		b.mu.Lock()
+		ws := b.ensureWindowStateLocked(wkA)
+		idxA := slices.IndexFunc(ws.Floats, func(f backend.Float) bool { return f.PaneID == a })
+		idxO := slices.IndexFunc(ws.Floats, func(f backend.Float) bool { return f.PaneID == o })
+		switch {
+		case idxA < 0 && idxO < 0:
+			if !swapLeaves(ws.Tree, a, o) {
+				b.mu.Unlock()
+				return nil, badRequest("cannot swap blocks")
+			}
+		case idxA >= 0 && idxO >= 0:
+			ws.Floats[idxA].PaneID, ws.Floats[idxO].PaneID = o, a
+			if ws.Tree.has(a) && ws.Tree.has(o) {
+				swapLeaves(ws.Tree, a, o)
+			}
+		case idxA >= 0:
+			ws.Floats[idxA].PaneID = o
+			if ws.Tree.has(a) && ws.Tree.has(o) {
+				swapLeaves(ws.Tree, a, o)
+			} else if !replaceLeaf(ws.Tree, o, a) {
+				ws.Tree = insertMasterStack(ws.Tree, a)
+			}
+		default:
+			ws.Floats[idxO].PaneID = a
+			if ws.Tree.has(a) && ws.Tree.has(o) {
+				swapLeaves(ws.Tree, a, o)
+			} else if !replaceLeaf(ws.Tree, a, o) {
+				ws.Tree = insertMasterStack(ws.Tree, o)
+			}
+		}
+		if ws.ZoomedAddr != "" && ws.isFloating(ws.ZoomedAddr) {
+			ws.ZoomedAddr = ""
+		}
+		if ws.FloatZoomAddr != "" && (!ws.isFloating(ws.FloatZoomAddr) || ws.isMinimizedFloat(ws.FloatZoomAddr) || ws.FloatZoomAddr != ws.Focused) {
+			ws.FloatZoomAddr = ""
+		}
+		if ws.isMinimizedFloat(ws.Focused) {
+			other := o
+			if ws.Focused == o {
+				other = a
+			}
+			if !ws.isMinimizedFloat(other) {
+				ws.focusAddrLocked(other)
+			} else if vis := ws.visibleOrder(w.ByWin[wkA]); len(vis) > 0 {
+				ws.focusAddrLocked(vis[0])
+			}
+		}
+		b.mu.Unlock()
+		b.scheduleDocSave()
+		return revision(b.bump(sk)), nil
+	}
+
+	winA, winO := w.ByWin[wkA], w.ByWin[wkO]
+	if winA == nil || winO == nil {
+		return nil, rex.NewError(rex.CodeNotFound, "window not found", 404)
+	}
+	sess := w.BySess[sk]
+	kvsForA := windowTransferKVs(winO, sess, blkA.Terminal)
+	kvsForO := windowTransferKVs(winA, sess, blkO.Terminal)
+
+	if err := b.pinWindowSiblings(ctx, winA, a); err != nil {
+		return nil, err
+	}
+	if err := b.pinWindowSiblings(ctx, winO, o); err != nil {
+		return nil, err
+	}
+	if err := b.HC.SetLabels(ctx, a, kvsForA...); err != nil {
+		return nil, hcError(err)
+	}
+	if err := b.HC.SetLabels(ctx, o, kvsForO...); err != nil {
+		_ = b.HC.SetLabels(ctx, a, restoreTerminalLabels(blkA.Terminal)...)
+		b.requestRefresh()
+		return nil, hcError(err)
+	}
+
+	b.mu.Lock()
+	wsA := b.ensureWindowStateLocked(wkA)
+	wsO := b.ensureWindowStateLocked(wkO)
+	idxA := slices.IndexFunc(wsA.Floats, func(f backend.Float) bool { return f.PaneID == a })
+	idxO := slices.IndexFunc(wsO.Floats, func(f backend.Float) bool { return f.PaneID == o })
+
+	wsA.Tree = removeLeaf(wsA.Tree, o)
+	if !replaceLeaf(wsA.Tree, a, o) {
+		wsA.Tree = insertMasterStack(wsA.Tree, o)
+	}
+	wsO.Tree = removeLeaf(wsO.Tree, a)
+	if !replaceLeaf(wsO.Tree, o, a) {
+		wsO.Tree = insertMasterStack(wsO.Tree, a)
+	}
+
+	if idxA >= 0 {
+		wsA.Floats[idxA].PaneID = o
+	}
+	if idxO >= 0 {
+		wsO.Floats[idxO].PaneID = a
+	}
+
+	updateCrossWinState := func(ws *windowState, outAddr, inAddr string, floatIdx int) {
+		if ws.Focused == outAddr {
+			ws.Focused = inAddr
+		}
+		if ws.ZoomedAddr == outAddr {
+			if floatIdx < 0 {
+				ws.ZoomedAddr = inAddr
+			} else {
+				ws.ZoomedAddr = ""
+			}
+		}
+		if ws.FloatZoomAddr == outAddr {
+			if floatIdx >= 0 && !ws.Floats[floatIdx].Minimized && ws.Focused == inAddr {
+				ws.FloatZoomAddr = inAddr
+			} else {
+				ws.FloatZoomAddr = ""
+			}
+		}
+		if ws.ZoomedAddr != "" && ws.isFloating(ws.ZoomedAddr) {
+			ws.ZoomedAddr = ""
+		}
+		if ws.FloatZoomAddr != "" && (!ws.isFloating(ws.FloatZoomAddr) || ws.isMinimizedFloat(ws.FloatZoomAddr) || ws.FloatZoomAddr != ws.Focused) {
+			ws.FloatZoomAddr = ""
+		}
+	}
+	updateCrossWinState(wsA, a, o, idxA)
+	updateCrossWinState(wsO, o, a, idxO)
+	b.markBornLocked(sk, wkA, o)
+	b.markBornLocked(sk, wkO, a)
+	b.mu.Unlock()
+
 	b.scheduleDocSave()
-	return revision(b.bump(sk)), nil
+	return revision(b.settle(ctx, sk)), nil
 }
 
 func (b *Backend) SessionResizePane(ctx context.Context, _ *server.Client, p *backend.SessionResizePaneParams) (*backend.SessionResizePaneResult, error) {
