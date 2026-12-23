@@ -6,6 +6,8 @@ Bridge of herdr/hc/tmux and Rex. [中文](README.zh-CN.md)
 
 Herdrex serves a Herdr server, a herdr-core (`hc`) daemon or a tmux server as a Rex host. Rex.app and the `rex` CLI connect to it like any other host and see Herdr's workspaces as sessions, its tabs as windows and its panes as blocks; with tmux, its sessions, windows and panes. Typing, pasting, mouse and wheel input go to the pane, and the pane's screen streams back from the backend.
 
+https://github.com/user-attachments/assets/cd593644-6c46-46bb-bd8b-d7b2c5e89e24
+
 ![Herdr workspaces shown in Rex.app](imgs/herdrex-in-rex.png)
 
 ## Requirements
