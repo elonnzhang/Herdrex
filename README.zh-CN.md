@@ -2,7 +2,7 @@
 
 <img src="web/assets/herdrex.svg" width="64" height="64" alt="Herdrex logo">
 
-Bridge of Herdr and Rex. [English](README.md)
+Bridge of herdr/hc/tmux and Rex. [English](README.md)
 
 Herdrex 把一个 Herdr server、herdr-core(`hc`)守护进程或 tmux server 当作 Rex host 提供出去。Rex.app 和 `rex` 命令行像连普通 host 一样连它:Herdr 的 workspace 显示为 session, tab 显示为 window, pane 显示为 block;tmux 的 session、window、pane 分别对应 session、window、block。打字、粘贴、鼠标和滚轮都送到 pane, pane 的画面从后端传回来。
 
@@ -239,6 +239,7 @@ pane 里的 agent 需要处理(blocked)或完成(done)时,桥接给 Rex.app 发 
 ## 文档
 
 - [使用说明](docs/USAGE.md)介绍本地与远端用法、监听方式和常见问题。
+- [能力差异矩阵](docs/capacity.md)逐条对比 Rex、Herdr、hc、tmux 在全部 102 个 Rex API、启动参数、事件与数据面上的支持情况及演进路线。
 - [Herdr 方法表](docs/ref/herdr-methods.md)和 [Rex 方法表](docs/ref/rex-methods.md)列出 API 字段。
 - [架构](docs/ARCHITECTURE.md)说明 backend 层:每个 Rex 调用一个 Go 方法、共用的 Common,以及 Herdr、hc、tmux 三个后端。
 

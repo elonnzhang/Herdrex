@@ -2,7 +2,7 @@
 
 <img src="web/assets/herdrex.svg" width="64" height="64" alt="Herdrex logo">
 
-Bridge of Herdr and Rex. [中文](README.zh-CN.md)
+Bridge of herdr/hc/tmux and Rex. [中文](README.zh-CN.md)
 
 Herdrex serves a Herdr server, a herdr-core (`hc`) daemon or a tmux server as a Rex host. Rex.app and the `rex` CLI connect to it like any other host and see Herdr's workspaces as sessions, its tabs as windows and its panes as blocks; with tmux, its sessions, windows and panes. Typing, pasting, mouse and wheel input go to the pane, and the pane's screen streams back from the backend.
 
@@ -238,6 +238,7 @@ Run `sh scripts/check.sh` for the build, vet, and offline tests. See [CONTRIBUTI
 The docs are in Chinese.
 
 - [Usage guide](docs/USAGE.md) covers local and remote setups, listeners, and troubleshooting.
+- [Capability matrix](docs/capacity.md) compares all 102 Rex APIs, spawn options, events, and trade-offs across Rex, Herdr, hc, and tmux.
 - [Herdr method reference](docs/ref/herdr-methods.md) and [Rex method reference](docs/ref/rex-methods.md) list API fields.
 - [Architecture](docs/ARCHITECTURE.md) explains the backend layer: one Go method per Rex call, the shared Common, and the Herdr, hc and tmux backends.
 
