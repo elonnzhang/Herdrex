@@ -41,10 +41,18 @@ func TestProcsFill(t *testing.T) {
 	anc := p.Fill(fg, 2522)
 	raw, _ := json.Marshal(ProcessChanged{Generation: 4, Foreground: fg, Ancestors: anc})
 	want := `{"generation":4,"foreground":{"pid":2614,"user_id":501,"name":"btop","path":"/opt/homebrew/Cellar/btop/1.4.8/bin/btop","invoked_path":"/opt/homebrew/bin/btop"},"ancestors":[` +
-		`{"pid":2523,"user_id":501,"user":` + string(mustJSON(userName(501))) + `,"name":"zsh","path":"/bin/zsh","invoked_path":"/bin/zsh"},` +
-		`{"pid":2522,"user_id":0,"user":` + string(mustJSON(userName(0))) + `,"name":"login","path":"/usr/bin/login"}]}`
+		`{"pid":2523,"user_id":501` + userField(501) + `,"name":"zsh","path":"/bin/zsh","invoked_path":"/bin/zsh"},` +
+		`{"pid":2522,"user_id":0` + userField(0) + `,"name":"login","path":"/usr/bin/login"}]}`
 	if string(raw) != want {
 		t.Fatalf("process_changed:\n got %s\nwant %s", raw, want)
+	}
+	// Verify omitempty when user lookup fails (e.g. non-existent UID on Linux CI).
+	unknownUID := 999999
+	if userName(unknownUID) == nil {
+		rawUnknown, _ := json.Marshal(Process{PID: 99, UserID: int64(unknownUID), User: userName(unknownUID), Name: "sh"})
+		if got, wantUnknown := string(rawUnknown), `{"pid":99,"user_id":999999,"name":"sh"}`; got != wantUnknown {
+			t.Fatalf("unknown uid marshal:\n got %s\nwant %s", got, wantUnknown)
+		}
 	}
 	n := reads
 	p.Fill(&Child{PID: 2614, Name: "btop"}, 2522)
@@ -69,6 +77,13 @@ func TestProcsFill(t *testing.T) {
 }
 
 func mustJSON(v any) []byte { b, _ := json.Marshal(v); return b }
+
+func userField(uid int) string {
+	if u := userName(uid); u != nil {
+		return `,"user":` + string(mustJSON(u))
+	}
+	return ""
+}
 
 // When a PID is reused by another process with the same name (or an ancestor
 // changes), Procs invalidates the cached entry instead of returning stale
