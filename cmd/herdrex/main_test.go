@@ -6,9 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -50,17 +48,7 @@ func TestDaemonReady(t *testing.T) {
 	if f := daemonReady(); f != nil {
 		t.Fatalf("daemonReady() = %v outside a --daemon child", f)
 	}
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close()
-	fd, err := syscall.Dup(int(w.Fd()))
-	w.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv(readyEnv, strconv.Itoa(fd))
+	readReady := setupDaemonReadyEnv(t)
 	f := daemonReady()
 	if f == nil {
 		t.Fatal("daemonReady() = nil in a --daemon child")
@@ -70,7 +58,7 @@ func TestDaemonReady(t *testing.T) {
 	}
 	f.WriteString(readyMsg)
 	f.Close()
-	if msg, _ := io.ReadAll(r); string(msg) != readyMsg {
+	if msg := readReady(); msg != readyMsg {
 		t.Errorf("read %q, want %q", msg, readyMsg)
 	}
 	// The descriptor was the ready file's alone, so a file that reuses its

@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -249,7 +248,7 @@ func TestStopOwnServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitGone(t, pid)
-	if err := syscall.Kill(otherPid, 0); err != nil {
+	if err := checkProcessAlive(otherPid); err != nil {
 		t.Errorf("the other server %d: %v", otherPid, err)
 	}
 	for _, line := range f.log("args") {
@@ -285,7 +284,7 @@ func TestStopHeldOutput(t *testing.T) {
 func TestStopAfterExit(t *testing.T) {
 	f := newFake(t)
 	s := start(t, f.server())
-	if err := syscall.Kill(s.cmd.Process.Pid, syscall.SIGKILL); err != nil {
+	if err := s.cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
 	select {

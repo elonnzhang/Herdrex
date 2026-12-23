@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -416,9 +415,7 @@ func TestSSHUploadsStatRegular(t *testing.T) {
 		assertRexError(t, err, rexpkg.CodeBadRequest, 400)
 
 		fifo := filepath.Join(dir, "pipe.fifo")
-		if err := syscall.Mkfifo(fifo, 0o600); err != nil {
-			t.Fatal(err)
-		}
+		makeTestFIFO(t, fifo)
 		_, err = s.StatRegular(t.Context(), fifo)
 		assertRexError(t, err, rexpkg.CodeBadRequest, 400)
 	})
@@ -522,9 +519,7 @@ func TestSSHUploadsReadRegular(t *testing.T) {
 
 	t.Run("fifo_rejected_without_hanging", func(t *testing.T) {
 		fifo := filepath.Join(dir, "read.fifo")
-		if err := syscall.Mkfifo(fifo, 0o600); err != nil {
-			t.Fatal(err)
-		}
+		makeTestFIFO(t, fifo)
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
 		var got bytes.Buffer

@@ -9,9 +9,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -289,17 +287,7 @@ func TestServeHostForegroundProgramStatus(t *testing.T) {
 		}
 		t.Cleanup(func() { newStatusReporter = oldReporter })
 
-		r, w, err := os.Pipe()
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer r.Close()
-		fd, err := syscall.Dup(int(w.Fd()))
-		w.Close()
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Setenv(readyEnv, strconv.Itoa(fd))
+		setupDaemonReadyEnv(t)
 		t.Setenv(daemonLogEnv, "/tmp/test-daemon.log")
 
 		ctx, cancel := context.WithCancel(t.Context())

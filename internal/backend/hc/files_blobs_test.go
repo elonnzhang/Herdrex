@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -336,9 +335,7 @@ func TestLocalListDirAndDownloadBegin(t *testing.T) {
 	if err := os.Chtimes(filePath, oldTime, oldTime); err != nil {
 		t.Fatal(err)
 	}
-	if err := syscall.Mkfifo(filepath.Join(dir, "named.pipe"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	hasLocalFIFO := makeTestFIFO(t, filepath.Join(dir, "named.pipe"))
 
 	fs, b, ts := startTestBackend(t, "")
 	addr := fs.AddTerminal(hcctl.Terminal{Name: "local", CWD: dir})
@@ -433,11 +430,13 @@ func TestLocalListDirAndDownloadBegin(t *testing.T) {
 	}
 
 	// FIFO rejected -> 400 bad_request.
-	if err := rc.Call(ctx, "block.method", map[string]any{
-		"session_id": sid, "block_id": bid, "method": "download_begin",
-		"args": map[string]any{"ref": "download:11111111-1111-4111-8111-111111111111", "path": "named.pipe"},
-	}, nil); !errors.As(err, &re) || re.Code != rex.CodeBadRequest || re.Status != 400 {
-		t.Fatalf("FIFO download_begin err = %v, want 400 bad_request", err)
+	if hasLocalFIFO {
+		if err := rc.Call(ctx, "block.method", map[string]any{
+			"session_id": sid, "block_id": bid, "method": "download_begin",
+			"args": map[string]any{"ref": "download:11111111-1111-4111-8111-111111111111", "path": "named.pipe"},
+		}, nil); !errors.As(err, &re) || re.Code != rex.CodeBadRequest || re.Status != 400 {
+			t.Fatalf("FIFO download_begin err = %v, want 400 bad_request", err)
+		}
 	}
 
 	// file:// URL with literal %20 downloads exact bytes.
@@ -522,9 +521,7 @@ func TestRemoteListDirAndDownloadBeginViaMachineExec(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "recent.txt"), []byte("fresh"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := syscall.Mkfifo(filepath.Join(dir, "remote.fifo"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	hasRemoteFIFO := makeTestFIFO(t, filepath.Join(dir, "remote.fifo"))
 
 	bigPath := filepath.Join(dir, "huge.bin")
 	bf, err := os.Create(bigPath)
@@ -661,11 +658,13 @@ func TestRemoteListDirAndDownloadBeginViaMachineExec(t *testing.T) {
 	}
 
 	var re *rex.Error
-	if err := rc.Call(ctx, "block.method", map[string]any{
-		"session_id": sid, "block_id": bid, "method": "download_begin",
-		"args": map[string]any{"ref": "download:88888888-8888-4888-8888-888888888888", "path": "remote.fifo"},
-	}, nil); !errors.As(err, &re) || re.Code != rex.CodeBadRequest || re.Status != 400 {
-		t.Fatalf("remote FIFO err = %v, want 400 bad_request", err)
+	if hasRemoteFIFO {
+		if err := rc.Call(ctx, "block.method", map[string]any{
+			"session_id": sid, "block_id": bid, "method": "download_begin",
+			"args": map[string]any{"ref": "download:88888888-8888-4888-8888-888888888888", "path": "remote.fifo"},
+		}, nil); !errors.As(err, &re) || re.Code != rex.CodeBadRequest || re.Status != 400 {
+			t.Fatalf("remote FIFO err = %v, want 400 bad_request", err)
+		}
 	}
 
 	if err := rc.Call(ctx, "block.method", map[string]any{

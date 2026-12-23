@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -191,7 +190,7 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 func waitGone(t *testing.T, pid int) {
 	t.Helper()
 	waitFor(t, "process "+strconv.Itoa(pid)+" to exit", func() bool {
-		return syscall.Kill(pid, 0) == syscall.ESRCH
+		return processGone(pid)
 	})
 }
 
