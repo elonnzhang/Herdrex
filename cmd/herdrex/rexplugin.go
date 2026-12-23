@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -153,6 +154,11 @@ func rexConfigFile(ctx context.Context) (string, error) {
 		return filepath.Abs(cfg)
 	}
 	dir := os.Getenv("XDG_CONFIG_HOME")
+	if dir == "" && runtime.GOOS == "windows" {
+		if d, err := os.UserConfigDir(); err == nil && d != "" {
+			dir = d
+		}
+	}
 	if dir == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {

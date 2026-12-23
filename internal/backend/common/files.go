@@ -150,7 +150,7 @@ func dirErrStatus(err error) string {
 }
 
 func (LocalFiles) StatRegular(_ context.Context, path string) (FileMeta, error) {
-	f, err := os.OpenFile(path, syscall.O_RDONLY|syscall.O_NONBLOCK, 0)
+	f, err := openReadOnlyNonBlock(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return FileMeta{}, rex.NewError(rex.CodeNotFound, "file not found: "+path, 404)
@@ -173,7 +173,7 @@ func (LocalFiles) StatRegular(_ context.Context, path string) (FileMeta, error) 
 }
 
 func (LocalFiles) ReadRegular(_ context.Context, path string, w io.Writer) error {
-	f, err := os.OpenFile(path, syscall.O_RDONLY|syscall.O_NONBLOCK, 0)
+	f, err := openReadOnlyNonBlock(path)
 	if err != nil {
 		return err
 	}

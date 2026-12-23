@@ -33,17 +33,7 @@ func ListenUnix(path string) (net.Listener, error) {
 	if err := removeStaleSocket(path); err != nil {
 		return nil, err
 	}
-	old := syscall.Umask(0o177) // no window in which others may connect
-	ln, err := net.Listen("unix", path)
-	syscall.Umask(old)
-	if err != nil {
-		return nil, fmt.Errorf("unix socket %s: %w", path, err)
-	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		ln.Close()
-		return nil, fmt.Errorf("unix socket %s: %w", path, err)
-	}
-	return ln, nil
+	return listenUnixPrivate(path)
 }
 
 // removeStaleSocket removes a socket at path that nothing listens on. It
@@ -76,7 +66,7 @@ func removeStaleSocket(path string) error {
 // maxSocketPath is the longest socket path the kernel takes: sun_path less
 // its terminating NUL.
 func maxSocketPath() int {
-	if runtime.GOOS == "linux" {
+	if runtime.GOOS == "linux" || runtime.GOOS == "windows" {
 		return 107
 	}
 	return 103

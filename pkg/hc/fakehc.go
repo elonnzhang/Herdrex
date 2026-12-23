@@ -1126,12 +1126,9 @@ func (fs *FakeServer) handleExec(raw json.RawMessage, sendOK func(any), sendErr 
 	} else {
 		cmd = exec.CommandContext(ctx, "/bin/sh", "-c", p.Line)
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	setProcessGroup(cmd)
 	cmd.Cancel = func() error {
-		if cmd.Process != nil {
-			return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		}
-		return nil
+		return killProcessGroup(cmd)
 	}
 	cmd.WaitDelay = 200 * time.Millisecond
 	if p.CWD != "" {

@@ -15,7 +15,7 @@ Herdrex 把一个 Herdr server、herdr-core(`hc`)守护进程或 tmux server 当
 - [hc: herdr-core](https://herdr.dev/core/)
 - [tmux](https://github.com/tmux/tmux/wiki) 3.2 及以上,用于 `herdrex tmux`
 - 用 `herdrex BACKEND --remote` 时,本机要有 `ssh`,另一台机器上要有对应的后端(Herdr、`hc`,或 3.2 及以上的 tmux)。
-- macOS 或 Linux。Herdrex 不能直接在 Windows 上运行;在 Windows 上请把它和 Herdr 都装在 [WSL](https://learn.microsoft.com/windows/wsl/) 里,WSL 就是 Linux。
+- macOS、Linux 或 Windows。Windows 原生二进制（GitHub Release 提供 `amd64`/`arm64` `.zip` 包）支持 `--remote ssh://...` 远端桥接与 Rex 插件管理；若要在 Windows 本机直接运行 Herdr、`hc` 或 tmux，请装在 [WSL](https://learn.microsoft.com/windows/wsl/) 里。
 
 ## 安装
 
@@ -27,11 +27,11 @@ brew install elonnzhang/tap/herdrex
 brew update && brew upgrade elonnzhang/tap/herdrex
 # 或
 go install github.com/elonnzhang/herdrex/cmd/herdrex@latest
-# 或下载 Release 里的二进制(macOS、Linux,amd64、arm64)
+# 或下载 Release 里的二进制（macOS/Linux 用 install.sh；Windows 直接在 GitHub Releases 下载 .zip）
 curl -fsSL https://raw.githubusercontent.com/elonnzhang/Herdrex/main/install.sh | sh
 ```
 
-`install.sh` 按你的系统从最新的 [GitHub Release](https://github.com/elonnzhang/Herdrex/releases) 下载压缩包,用 `checksums.txt` 校验后,装到 PATH 上已有的 `herdrex` 旁边,没有就装到 `/usr/local/bin` 或 `~/.local/bin`。Homebrew 装的不动,提示改用 `brew upgrade`。再运行一次就是更新。`checksums.txt` 没有签名,和压缩包来自同一个 Release,只能发现下载损坏,发现不了 Release 被整个替换。`HERDREX_VERSION=v0.1.0` 指定版本,`HERDREX_INSTALL_DIR` 指定目录。推送 `v*` 标签后,GitHub Actions(`.github/workflows/release.yml`)会自动构建四个平台的压缩包并发布。`scripts/release.sh vX.Y.Z` 打标签并推送、等发布工作流跑完、核对压缩包,再更新 `elonnzhang/homebrew-tap` 里的 Homebrew formula(`scripts/bump-tap.sh`)。
+`install.sh` 按你的系统从最新的 [GitHub Release](https://github.com/elonnzhang/Herdrex/releases) 下载压缩包,用 `checksums.txt` 校验后,装到 PATH 上已有的 `herdrex` 旁边,没有就装到 `/usr/local/bin` 或 `~/.local/bin`。Homebrew 装的不动,提示改用 `brew upgrade`。再运行一次就是更新。`checksums.txt` 没有签名,和压缩包来自同一个 Release,只能发现下载损坏,发现不了 Release 被整个替换。`HERDREX_VERSION=v0.1.0` 指定版本,`HERDREX_INSTALL_DIR` 指定目录。推送 `v*` 标签后,GitHub Actions(`.github/workflows/release.yml`)会自动构建六个平台（macOS、Linux、Windows 的 `amd64` 和 `arm64`）的压缩包并发布。`scripts/release.sh vX.Y.Z` 打标签并推送、等发布工作流跑完、核对压缩包,再更新 `elonnzhang/homebrew-tap` 里的 Homebrew formula(`scripts/bump-tap.sh`)。
 
 `herdrex update`(或 `herdrex upgrade`)按安装渠道升级:Homebrew 安装执行 `brew update` 和 `brew upgrade`,二进制在 `$GOBIN` 或 `$GOPATH/bin` 时执行 `go install ...@latest`,`install.sh` 装的则运行最新 release 标签下的 `install.sh`(不用 `main` 上的)。二进制在其他位置(例如自己编译的)时用 `--channel brew|go|script` 指定;`--dry-run` 只打印命令不执行。升级完成后会自动调用新二进制的 `herdrex restart` 重启正在运行的后台 `--daemon` 桥接（`--restart=false` 可跳过；前台桥接以及 `--new`/`--start` 启动了后端 server 的桥接保持运行不动）。如果通过 `brew upgrade`、`go install` 或本地编译升级，直接运行 `herdrex restart`（或 `herdrex restart PID`）即可将已有后台 daemon 原地切到新版本。
 

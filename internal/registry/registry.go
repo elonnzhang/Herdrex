@@ -12,12 +12,10 @@ import (
 	"fmt"
 	"iter"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -97,17 +95,6 @@ func Write(dir string, r Record) (remove func(), err error) {
 // program's name must be herdrex too.
 var alive = defaultAlive
 
-func defaultAlive(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	if err := syscall.Kill(pid, 0); err != nil {
-		return false
-	}
-	out, err := exec.Command("ps", "-o", "comm=", "-p", strconv.Itoa(pid)).Output()
-	return err == nil && filepath.Base(strings.TrimSpace(string(out))) == "herdrex"
-}
-
 // All yields the records in dir of bridges that still run, oldest first.
 // It removes the records of processes that are gone. A missing dir yields
 // nothing.
@@ -173,7 +160,7 @@ func Stop(dir string, pid int, wait time.Duration) error {
 	if _, ok := Find(dir, pid); !ok {
 		return fmt.Errorf("no herdrex bridge runs as pid %d", pid)
 	}
-	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
+	if err := stopProcess(pid); err != nil {
 		return fmt.Errorf("stop pid %d: %w", pid, err)
 	}
 	deadline := time.Now().Add(wait)

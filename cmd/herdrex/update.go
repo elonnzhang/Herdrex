@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -250,7 +251,15 @@ func updatedBinary(channel, exe, installDir string) string {
 	return resolveUpdatedBinary(channel, exe, installDir, os.Getenv("GOBIN"), os.Getenv("GOPATH"), home, fileExists, lookPath)
 }
 
+func herdrexBinName() string {
+	if runtime.GOOS == "windows" {
+		return "herdrex.exe"
+	}
+	return "herdrex"
+}
+
 func resolveUpdatedBinary(channel, exe, installDir, gobin, gopath, home string, exists func(string) bool, look func(string) (string, error)) string {
+	binName := herdrexBinName()
 	switch channel {
 	case channelBrew:
 		if candidate := brewBinFromCellar(exe, exists); candidate != "" {
@@ -259,18 +268,18 @@ func resolveUpdatedBinary(channel, exe, installDir, gobin, gopath, home string, 
 		if exe != "" && exists(exe) {
 			return exe
 		}
-		if p, err := look("herdrex"); err == nil {
+		if p, err := look(binName); err == nil {
 			return p
 		}
 		return exe
 	case channelScript:
 		if installDir != "" {
-			return filepath.Join(installDir, "herdrex")
+			return filepath.Join(installDir, binName)
 		}
 		return exe
 	case channelGo:
 		if gobin != "" {
-			candidate := filepath.Join(filepath.Clean(gobin), "herdrex")
+			candidate := filepath.Join(filepath.Clean(gobin), binName)
 			if exists(candidate) {
 				return candidate
 			}
@@ -283,13 +292,13 @@ func resolveUpdatedBinary(channel, exe, installDir, gobin, gopath, home string, 
 				gopaths = []string{filepath.Join(home, "go")}
 			}
 			for _, p := range gopaths {
-				candidate := filepath.Join(p, "bin", "herdrex")
+				candidate := filepath.Join(p, "bin", binName)
 				if exists(candidate) {
 					return candidate
 				}
 			}
 		}
-		if p, err := look("herdrex"); err == nil {
+		if p, err := look(binName); err == nil {
 			return p
 		}
 		return exe

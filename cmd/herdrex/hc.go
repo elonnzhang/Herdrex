@@ -19,7 +19,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/elonnzhang/herdrex/internal/backend"
@@ -173,7 +172,7 @@ func startTempHC(ctx context.Context) (*tempHCServer, error) {
 	c := exec.CommandContext(ctx, "hc", "server", "start")
 	c.Env = env
 	c.WaitDelay = time.Second
-	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	setProcessGroup(c)
 	if out, err := c.CombinedOutput(); err != nil {
 		if !(errors.Is(err, exec.ErrWaitDelay) && c.ProcessState != nil && c.ProcessState.ExitCode() == 0) {
 			stopCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)

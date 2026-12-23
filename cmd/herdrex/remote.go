@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -188,6 +189,11 @@ func openRemote(host, dest string, sshArgs []string) (*remote, error) {
 	}
 	keepAlive := []string{"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"}
 	r := &remote{ssh: sshPath, args: sshArgs, host: host, dest: dest}
+	if runtime.GOOS == "windows" {
+		// Windows OpenSSH does not support ControlMaster/ControlPersist.
+		r.base = append(slices.Clone(sshArgs), keepAlive...)
+		return r, nil
+	}
 	if userControlPath(sshPath, sshArgs, host) {
 		log.Printf("herdrex: using the SSH master connection that your SSH config sets up for %s", host)
 		r.base = append(slices.Clone(sshArgs), keepAlive...)

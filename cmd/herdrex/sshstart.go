@@ -8,7 +8,6 @@ import (
 	"log"
 	"os/exec"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/elonnzhang/herdrex/pkg/herdr"
@@ -90,7 +89,7 @@ func startRemoteHerdr(ctx context.Context, sshPath string, base []string, host, 
 	// Not CommandContext, and its own process group: Ctrl+C reaches herdrex,
 	// which ends the server by closing the session's stdin in stop.
 	h.cmd = exec.Command(sshPath, args...)
-	h.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	setProcessGroup(h.cmd)
 	h.cmd.Stdout, h.cmd.Stderr = h.out, h.out
 	var err error
 	if h.stdin, err = h.cmd.StdinPipe(); err != nil {

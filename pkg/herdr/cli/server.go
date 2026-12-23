@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -78,7 +77,7 @@ func (c *CLI) StartServer(ctx context.Context) (*Server, error) {
 	s.cmd.Stderr = s.stderr
 	// Its own process group, so that Ctrl+C in the terminal reaches only
 	// the caller, which then stops the server with Stop.
-	s.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	setProcessGroup(s.cmd)
 	if err := s.cmd.Start(); err != nil {
 		return nil, err
 	}
@@ -236,7 +235,7 @@ func (s *Server) end(ctx context.Context) error {
 		return s.exitErr()
 	default:
 	}
-	_ = s.cmd.Process.Signal(syscall.SIGTERM)
+	terminateProcess(s.cmd.Process)
 	timer := time.NewTimer(termWait)
 	defer timer.Stop()
 	var err error

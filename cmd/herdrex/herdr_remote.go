@@ -85,7 +85,7 @@ func openRemoteHerdr(ctx context.Context, r *remote, o *options, undo *undoStack
 		return "", "", nil, err
 	}
 	remoteSocket := status.Server.Socket
-	if !status.Server.Running || remoteSocket == "" || !filepath.IsAbs(remoteSocket) {
+	if !status.Server.Running || remoteSocket == "" || !strings.HasPrefix(remoteSocket, "/") {
 		return "", "", nil, fmt.Errorf("Herdr is not running on %s or did not report an absolute socket path", dest)
 	}
 	remoteClientSocket := herdr.ClientSocket(remoteSocket)

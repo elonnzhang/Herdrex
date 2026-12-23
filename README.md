@@ -15,7 +15,7 @@ Herdrex serves a Herdr server, a herdr-core (`hc`) daemon or a tmux server as a 
 - [hc: herdr-core](https://herdr.dev/core/)
 - [tmux](https://github.com/tmux/tmux/wiki) 3.2 or newer, for `herdrex tmux`
 - For `herdrex BACKEND --remote`: `ssh` on this machine, and the backend (Herdr, `hc`, or tmux 3.2 or newer) on the other one.
-- macOS or Linux. Herdrex does not run on Windows itself; there, run it and Herdr inside [WSL](https://learn.microsoft.com/windows/wsl/), which is Linux.
+- macOS, Linux, or Windows. On Windows, native binaries (`amd64`/`arm64` `.zip` archives on GitHub Releases) support `--remote ssh://...` bridges and Rex plugin management; to serve a local Herdr, `hc`, or tmux on Windows, run inside [WSL](https://learn.microsoft.com/windows/wsl/).
 
 ## Install
 
@@ -27,11 +27,11 @@ brew install elonnzhang/tap/herdrex
 brew update && brew upgrade elonnzhang/tap/herdrex
 # or
 go install github.com/elonnzhang/herdrex/cmd/herdrex@latest
-# or download the release binary (macOS and Linux, amd64 and arm64)
+# or download the release binary (macOS/Linux via install.sh; Windows .zip on GitHub Releases)
 curl -fsSL https://raw.githubusercontent.com/elonnzhang/Herdrex/main/install.sh | sh
 ```
 
-`install.sh` downloads the archive for your system from the latest [GitHub Release](https://github.com/elonnzhang/Herdrex/releases), checks it against `checksums.txt`, and installs `herdrex` beside the one already on your PATH, else in `/usr/local/bin` or `~/.local/bin`. It leaves a Homebrew install alone and tells you to run `brew upgrade` instead. Run it again to update. `checksums.txt` is not signed and comes from the same Release as the archive, so it catches a damaged download but not a replaced Release. `HERDREX_VERSION=v0.1.0` picks a release, `HERDREX_INSTALL_DIR` the directory. Pushing a `v*` tag builds the archives for all four platforms in GitHub Actions (`.github/workflows/release.yml`). `scripts/release.sh vX.Y.Z` tags and pushes the release, waits for the workflow, checks the archive, and bumps the Homebrew formula in `elonnzhang/homebrew-tap` (`scripts/bump-tap.sh`).
+`install.sh` downloads the archive for your system from the latest [GitHub Release](https://github.com/elonnzhang/Herdrex/releases), checks it against `checksums.txt`, and installs `herdrex` beside the one already on your PATH, else in `/usr/local/bin` or `~/.local/bin`. It leaves a Homebrew install alone and tells you to run `brew upgrade` instead. Run it again to update. `checksums.txt` is not signed and comes from the same Release as the archive, so it catches a damaged download but not a replaced Release. `HERDREX_VERSION=v0.1.0` picks a release, `HERDREX_INSTALL_DIR` the directory. Pushing a `v*` tag builds the archives for all six platforms (macOS, Linux, and Windows on `amd64` and `arm64`) in GitHub Actions (`.github/workflows/release.yml`). `scripts/release.sh vX.Y.Z` tags and pushes the release, waits for the workflow, checks the archive, and bumps the Homebrew formula in `elonnzhang/homebrew-tap` (`scripts/bump-tap.sh`).
 
 `herdrex update` (or `herdrex upgrade`) does the upgrade for you through the way you installed it: `brew update` and `brew upgrade` for a Homebrew install, `go install ...@latest` when the binary is in `$GOBIN` or `$GOPATH/bin`, and, for a binary `install.sh` installed, the `install.sh` of the latest release tag (never the one on `main`). For a binary anywhere else, such as one built from source, pick with `--channel brew|go|script`; `--dry-run` prints the commands without running them. After updating, running background (`--daemon`) bridges are automatically restarted on the new binary via `herdrex restart` (`--restart=false` skips restarting; foreground bridges and `--new`/`--start` bridges that own a backend server are left running). If you upgraded outside `herdrex update` (e.g., `brew upgrade`, `go install`, or a local build), run `herdrex restart` (or `herdrex restart PID`) to switch running daemons onto the new binary immediately.
 
