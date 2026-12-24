@@ -8,9 +8,13 @@
 # The running Rex server is left alone. The lowest API revision served comes
 # from rex.APIMinRevision in pkg/rex/rex.go; raise rex.APIRevision there by
 # hand when the new server's revision is higher.
+#
+# It also records the API revision history in docs/ref/rex-revisions.{json,md}
+# from the Rex app, which carries it and the server does not: REX_APP names
+# the app's executable, /Applications/Rex.app/Contents/MacOS/Rex by default.
 set -eu
 
-[ $# -eq 1 ] || { sed -n 2,10p "$0"; exit 2; }
+[ $# -eq 1 ] || { sed -n 2,14p "$0"; exit 2; }
 rex=$1
 # A relative path with a slash is relative to where the script was run.
 case $rex in
@@ -65,3 +69,10 @@ python3 -I tools/apidoc/gogen.py --rex-version "$version" --rex-commit "$commit"
 	--backend-aliases internal/backend \
 	pkg/rex/api/rex-help.json pkg/rex
 gofmt -w pkg/rex internal/backend
+
+app=${REX_APP:-/Applications/Rex.app/Contents/MacOS/Rex}
+if [ -x "$app" ]; then
+	python3 -I tools/apidoc/rex-revisions.py "$app" docs/ref
+else
+	echo "update-rex: no Rex app at $app, so docs/ref/rex-revisions.* is unchanged; set REX_APP" >&2
+fi
