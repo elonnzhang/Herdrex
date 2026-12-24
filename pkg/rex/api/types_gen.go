@@ -7,11 +7,11 @@ import "encoding/json"
 var _ json.RawMessage
 
 type BlockCloseParams struct {
-	SessionID string  `json:"session_id"`
-	BlockID   *string `json:"block_id,omitempty"`
-	WindowID  *string `json:"window_id,omitempty"`
-	KeepLast  *bool   `json:"keep_last,omitempty"`
-	Undoable  *bool   `json:"undoable,omitempty"`
+	SessionID       string  `json:"session_id"`
+	BlockID         *string `json:"block_id,omitempty"`
+	WindowID        *string `json:"window_id,omitempty"`
+	KeepLast        *bool   `json:"keep_last,omitempty"`
+	UndoableForSecs *int64  `json:"undoable_for_secs,omitempty"`
 }
 
 type BlockCloseResult struct {
@@ -31,17 +31,20 @@ type Event struct {
 }
 
 type BlockCreatorListResult struct {
-	Creators []Creator `json:"creators"`
+	Creators   []Creator `json:"creators"`
+	Generation *int64    `json:"generation,omitempty"`
 }
 
 type Creator struct {
-	Name        string   `json:"name"`
-	Title       string   `json:"title"`
-	Description string   `json:"description"`
-	HostID      *string  `json:"host_id,omitempty"`
-	Flavors     []Flavor `json:"flavors"`
-	API         API      `json:"api"`
-	Features    []string `json:"features,omitempty"`
+	Name         string        `json:"name"`
+	Title        string        `json:"title"`
+	Description  string        `json:"description"`
+	HostID       *string       `json:"host_id,omitempty"`
+	Flavors      []Flavor      `json:"flavors"`
+	API          API           `json:"api"`
+	Features     []string      `json:"features,omitempty"`
+	Plugin       *string       `json:"plugin,omitempty"`
+	Availability *Availability `json:"availability,omitempty"`
 }
 
 type Flavor struct {
@@ -50,6 +53,16 @@ type Flavor struct {
 	Title         string          `json:"title"`
 	Description   string          `json:"description"`
 	OptionsSchema json.RawMessage `json:"options_schema,omitempty"`
+	Ui            []string        `json:"ui,omitempty"`
+	Drag          *bool           `json:"drag,omitempty"`
+	Drop          []string        `json:"drop,omitempty"`
+	Open          []Open          `json:"open,omitempty"`
+}
+
+type Open struct {
+	Types []string `json:"types"`
+	Rank  *string  `json:"rank,omitempty"`
+	Many  *bool    `json:"many,omitempty"`
 }
 
 type API struct {
@@ -72,6 +85,13 @@ type Action struct {
 	Keywords    *string         `json:"keywords,omitempty"`
 	Args        json.RawMessage `json:"args,omitempty"`
 	Repeats     *bool           `json:"repeats,omitempty"`
+}
+
+type Availability struct {
+	State   string  `json:"state"`
+	Reason  string  `json:"reason"`
+	Message *string `json:"message,omitempty"`
+	RetryAt *string `json:"retry_at,omitempty"`
 }
 
 type ClientActionParams struct {
@@ -418,19 +438,27 @@ type ServerPairingOpenResult struct {
 	Link    string  `json:"link"`
 }
 
+type ServerPluginRestartParams struct {
+	Name string `json:"name"`
+}
+
 type ServerStatusResult struct {
-	PID            int64                    `json:"pid"`
-	InstanceID     string                   `json:"instance_id"`
-	HostID         *string                  `json:"host_id,omitempty"`
-	StartedAt      string                   `json:"started_at"`
-	ExitEmpty      bool                     `json:"exit_empty"`
-	SessionCount   int64                    `json:"session_count"`
-	Tailscale      *Tailscale               `json:"tailscale,omitempty"`
-	Pairing        *Pairing                 `json:"pairing,omitempty"`
-	APIRevision    *int64                   `json:"api_revision,omitempty"`
-	APIMinRevision *int64                   `json:"api_min_revision,omitempty"`
-	Config         ServerStatusResultConfig `json:"config"`
-	Listeners      []Listener               `json:"listeners,omitempty"`
+	PID               int64                    `json:"pid"`
+	InstanceID        string                   `json:"instance_id"`
+	HostID            *string                  `json:"host_id,omitempty"`
+	StartedAt         string                   `json:"started_at"`
+	ExitEmpty         bool                     `json:"exit_empty"`
+	SessionCount      int64                    `json:"session_count"`
+	Tailscale         *Tailscale               `json:"tailscale,omitempty"`
+	Pairing           *Pairing                 `json:"pairing,omitempty"`
+	APIRevision       *int64                   `json:"api_revision,omitempty"`
+	APIMinRevision    *int64                   `json:"api_min_revision,omitempty"`
+	Config            ServerStatusResultConfig `json:"config"`
+	Listeners         []Listener               `json:"listeners,omitempty"`
+	DevicePolicy      *DevicePolicy            `json:"device_policy,omitempty"`
+	Plugins           []Plugin                 `json:"plugins,omitempty"`
+	PluginsGeneration *int64                   `json:"plugins_generation,omitempty"`
+	NetworkPlugins    []NetworkPlugin          `json:"network_plugins,omitempty"`
 }
 
 type Tailscale struct {
@@ -444,6 +472,7 @@ type Tailscale struct {
 	Tags                []string `json:"tags,omitempty"`
 	Https               *Https   `json:"https,omitempty"`
 	ControlURL          *string  `json:"control_url,omitempty"`
+	Outbound            *bool    `json:"outbound,omitempty"`
 }
 
 type Account struct {
@@ -468,6 +497,83 @@ type Listener struct {
 	Primary   *bool    `json:"primary,omitempty"`
 }
 
+type DevicePolicy struct {
+	Managed          bool             `json:"managed"`
+	ManagedBy        *string          `json:"managed_by,omitempty"`
+	MinimumVersion   *string          `json:"minimum_version,omitempty"`
+	Untrusted        *bool            `json:"untrusted,omitempty"`
+	RemoteAccess     RemoteAccess     `json:"remote_access"`
+	Tailscale        RemoteAccess     `json:"tailscale"`
+	Anonymous        RemoteAccess     `json:"anonymous"`
+	Pairing          RemoteAccess     `json:"pairing"`
+	NetworkPlugins   *RemoteAccess    `json:"network_plugins,omitempty"`
+	WebsocketOrigins WebsocketOrigins `json:"websocket_origins"`
+	Stores           []Store          `json:"stores,omitempty"`
+	Warnings         []string         `json:"warnings,omitempty"`
+	Disabled         []Disabled       `json:"disabled,omitempty"`
+	RestartRequired  []Disabled       `json:"restart_required,omitempty"`
+}
+
+type RemoteAccess struct {
+	Allowed bool    `json:"allowed"`
+	Cause   *string `json:"cause,omitempty"`
+	Key     *string `json:"key,omitempty"`
+	Store   *string `json:"store,omitempty"`
+	Reason  *string `json:"reason,omitempty"`
+}
+
+type WebsocketOrigins struct {
+	Any      bool     `json:"any"`
+	Patterns []string `json:"patterns,omitempty"`
+	Cause    *string  `json:"cause,omitempty"`
+	Store    *string  `json:"store,omitempty"`
+	Reason   *string  `json:"reason,omitempty"`
+}
+
+type Store struct {
+	Kind     string  `json:"kind"`
+	Location *string `json:"location,omitempty"`
+	State    string  `json:"state"`
+	Scope    *string `json:"scope,omitempty"`
+	Error    *string `json:"error,omitempty"`
+}
+
+type Disabled struct {
+	Setting string  `json:"setting"`
+	Name    string  `json:"name"`
+	Source  *string `json:"source,omitempty"`
+	Cause   *string `json:"cause,omitempty"`
+	Key     *string `json:"key,omitempty"`
+	Store   *string `json:"store,omitempty"`
+	Reason  *string `json:"reason,omitempty"`
+}
+
+type Plugin struct {
+	Name          string        `json:"name"`
+	Availability  *Availability `json:"availability,omitempty"`
+	PID           *int64        `json:"pid,omitempty"`
+	Version       *string       `json:"version,omitempty"`
+	Restarts      *int64        `json:"restarts,omitempty"`
+	LastError     *LastError    `json:"last_error,omitempty"`
+	Creators      []string      `json:"creators,omitempty"`
+	UpdatePending *bool         `json:"update_pending,omitempty"`
+}
+
+type LastError struct {
+	Message       string  `json:"message"`
+	PluginMessage *string `json:"plugin_message,omitempty"`
+	At            *string `json:"at,omitempty"`
+}
+
+type NetworkPlugin struct {
+	Network   string   `json:"network"`
+	Addresses []string `json:"addresses,omitempty"`
+	State     string   `json:"state"`
+	Address   *string  `json:"address,omitempty"`
+	AuthURL   *string  `json:"auth_url,omitempty"`
+	Error     *string  `json:"error,omitempty"`
+}
+
 type ServerStopParams struct {
 	IfIdle *bool `json:"if_idle,omitempty"`
 }
@@ -482,6 +588,7 @@ type ServerTailscaleEnableParams struct {
 	AuthKey             *string  `json:"auth_key,omitempty"`
 	AdvertiseTags       []string `json:"advertise_tags,omitempty"`
 	ControlURL          *string  `json:"control_url,omitempty"`
+	Outbound            *bool    `json:"outbound,omitempty"`
 }
 
 type ServerTailscaleRenameParams struct {
@@ -553,12 +660,17 @@ type Split struct {
 }
 
 type BlockInfo struct {
-	BlockID     *string `json:"block_id"`
-	Label       *string `json:"label,omitempty"`
-	CreatorName *string `json:"creator_name,omitempty"`
-	Flavor      *string `json:"flavor,omitempty"`
-	HostID      *string `json:"host_id,omitempty"`
-	Owner       *string `json:"owner,omitempty"`
+	BlockID      *string       `json:"block_id"`
+	Label        *string       `json:"label,omitempty"`
+	CreatorName  *string       `json:"creator_name,omitempty"`
+	Flavor       *string       `json:"flavor,omitempty"`
+	HostID       *string       `json:"host_id,omitempty"`
+	Host         *string       `json:"host,omitempty"`
+	Owner        *string       `json:"owner,omitempty"`
+	Availability *Availability `json:"availability,omitempty"`
+	Ui           []string      `json:"ui,omitempty"`
+	Drag         *bool         `json:"drag,omitempty"`
+	Drop         []string      `json:"drop,omitempty"`
 }
 
 type SessionAttachAllParams struct {
@@ -625,9 +737,9 @@ type SessionCloseLayerResult struct {
 }
 
 type SessionCloseWindowParams struct {
-	SessionID string  `json:"session_id"`
-	WindowID  *string `json:"window_id,omitempty"`
-	Undoable  *bool   `json:"undoable,omitempty"`
+	SessionID       string  `json:"session_id"`
+	WindowID        *string `json:"window_id,omitempty"`
+	UndoableForSecs *int64  `json:"undoable_for_secs,omitempty"`
 }
 
 type SessionCreateParams struct {
@@ -663,19 +775,25 @@ type SessionDescribeBlockResult struct {
 }
 
 type SessionDescribeBlockResultBlockInfo struct {
-	BlockID     *string `json:"block_id"`
-	Label       string  `json:"label"`
-	CreatorName *string `json:"creator_name,omitempty"`
-	Flavor      *string `json:"flavor,omitempty"`
-	HostID      *string `json:"host_id,omitempty"`
-	Placement   string  `json:"placement"`
-	WindowID    *string `json:"window_id,omitempty"`
-	Owner       *string `json:"owner,omitempty"`
+	BlockID      *string       `json:"block_id"`
+	Label        string        `json:"label"`
+	CreatorName  *string       `json:"creator_name,omitempty"`
+	Flavor       *string       `json:"flavor,omitempty"`
+	HostID       *string       `json:"host_id,omitempty"`
+	Placement    string        `json:"placement"`
+	WindowID     *string       `json:"window_id,omitempty"`
+	LayerID      *string       `json:"layer_id,omitempty"`
+	Host         *string       `json:"host,omitempty"`
+	Owner        *string       `json:"owner,omitempty"`
+	Availability *Availability `json:"availability,omitempty"`
+	Ui           []string      `json:"ui,omitempty"`
+	Drag         *bool         `json:"drag,omitempty"`
+	Drop         []string      `json:"drop,omitempty"`
 }
 
 type SessionDestroyParams struct {
-	SessionID string `json:"session_id"`
-	Undoable  *bool  `json:"undoable,omitempty"`
+	SessionID       string `json:"session_id"`
+	UndoableForSecs *int64 `json:"undoable_for_secs,omitempty"`
 }
 
 type SessionDisownBlockParams struct {
@@ -773,6 +891,7 @@ type SessionNewBlockParams struct {
 	Flavor         string          `json:"flavor"`
 	Options        json.RawMessage `json:"options,omitempty"`
 	Label          *string         `json:"label,omitempty"`
+	Host           *string         `json:"host,omitempty"`
 	IdempotencyKey *string         `json:"idempotency_key,omitempty"`
 }
 
@@ -827,6 +946,32 @@ type SessionNewWindowResult struct {
 	WindowID *string  `json:"window_id"`
 	BlockIDs []string `json:"block_ids"`
 	Revision int64    `json:"revision"`
+}
+
+type SessionOpenItemsParams struct {
+	SessionID      string  `json:"session_id"`
+	Items          []Item  `json:"items"`
+	Index          *int64  `json:"index,omitempty"`
+	Opener         *string `json:"opener,omitempty"`
+	With           *string `json:"with,omitempty"`
+	Direction      *string `json:"direction,omitempty"`
+	IdempotencyKey *string `json:"idempotency_key,omitempty"`
+}
+
+type Item struct {
+	Kind   string  `json:"kind"`
+	Name   *string `json:"name,omitempty"`
+	Mime   *string `json:"mime,omitempty"`
+	Size   *int64  `json:"size,omitempty"`
+	Path   *string `json:"path,omitempty"`
+	HostID *string `json:"host_id,omitempty"`
+}
+
+type SessionOpenItemsResult struct {
+	BlockID  *string `json:"block_id"`
+	Flavor   string  `json:"flavor"`
+	Mime     string  `json:"mime"`
+	Revision int64   `json:"revision"`
 }
 
 type SessionOwnBlockParams struct {
@@ -937,6 +1082,7 @@ type TargetInfo struct {
 	Kind      string  `json:"kind"`
 	SessionID *string `json:"session_id,omitempty"`
 	WindowID  *string `json:"window_id,omitempty"`
+	LayerID   *string `json:"layer_id,omitempty"`
 	BlockID   *string `json:"block_id,omitempty"`
 	ClientID  *string `json:"client_id,omitempty"`
 	Label     string  `json:"label"`
@@ -967,6 +1113,7 @@ type ResultTargetInfo struct {
 	Kind      string  `json:"kind"`
 	SessionID *string `json:"session_id,omitempty"`
 	WindowID  *string `json:"window_id,omitempty"`
+	LayerID   *string `json:"layer_id,omitempty"`
 	BlockID   *string `json:"block_id,omitempty"`
 	ClientID  *string `json:"client_id,omitempty"`
 	Label     string  `json:"label"`
@@ -1004,8 +1151,38 @@ type TerminalDownloadBeginResult struct {
 	Version     *string `json:"version,omitempty"`
 }
 
+type TerminalDropParams struct {
+	At    *At                      `json:"at,omitempty"`
+	Items []TerminalDropParamsItem `json:"items,omitempty"`
+}
+
+type At struct {
+	X int64 `json:"x"`
+	Y int64 `json:"y"`
+}
+
+type TerminalDropParamsItem struct {
+	Kind string  `json:"kind"`
+	Name *string `json:"name,omitempty"`
+	Mime *string `json:"mime,omitempty"`
+	Size *int64  `json:"size,omitempty"`
+	Path *string `json:"path,omitempty"`
+	Data *string `json:"data,omitempty"`
+	Ref  *string `json:"ref,omitempty"`
+}
+
+type TerminalDropResult struct {
+	Send []Send `json:"send,omitempty"`
+}
+
+type Send struct {
+	Item int64  `json:"item"`
+	Ref  string `json:"ref"`
+}
+
 type TerminalFormatParams struct {
 	Format               *string `json:"format,omitempty"`
+	Area                 *Area   `json:"area,omitempty"`
 	Trim                 *bool   `json:"trim,omitempty"`
 	Unwrap               *bool   `json:"unwrap,omitempty"`
 	ExtraCharsets        *bool   `json:"extra_charsets,omitempty"`
@@ -1023,11 +1200,31 @@ type TerminalFormatParams struct {
 	MaxBytes             *int64  `json:"max_bytes,omitempty"`
 }
 
+type Area struct {
+	From      json.RawMessage `json:"from,omitempty"`
+	To        json.RawMessage `json:"to,omitempty"`
+	Rectangle *bool           `json:"rectangle,omitempty"`
+}
+
 type TerminalFormatResult struct {
 	Content string `json:"content"`
 	ID      *int64 `json:"id,omitempty"`
 	Total   *int64 `json:"total,omitempty"`
 	Eof     *bool  `json:"eof,omitempty"`
+}
+
+type TerminalInputParams struct {
+	Parts []Part `json:"parts"`
+}
+
+type Part struct {
+	Text  *string `json:"text,omitempty"`
+	Paste *string `json:"paste,omitempty"`
+	Key   *string `json:"key,omitempty"`
+}
+
+type TerminalInputResult struct {
+	BytesWritten int64 `json:"bytes_written"`
 }
 
 type TerminalInputModeResult struct {
@@ -1140,6 +1337,7 @@ type Record struct {
 	Command         []string `json:"command"`
 	ReportedCommand []string `json:"reported_command,omitempty"`
 	Env             []string `json:"env,omitempty"`
+	ProgramPath     *string  `json:"program_path,omitempty"`
 }
 
 type Owner struct {
@@ -1226,10 +1424,6 @@ type TerminalUploadBeginResult struct {
 
 type TerminalWriteParams struct {
 	Data string `json:"data"`
-}
-
-type TerminalWriteResult struct {
-	BytesWritten int64 `json:"bytes_written"`
 }
 
 type HelpAllResult = json.RawMessage
@@ -1323,3 +1517,5 @@ type SessionViewResult = View
 type TerminalClipboardReadParams = TerminalBlobReadParams
 
 type TerminalClipboardReadResult = TerminalBlobReadResult
+
+type TerminalWriteResult = TerminalInputResult

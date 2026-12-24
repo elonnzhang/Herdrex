@@ -266,9 +266,9 @@ Go 没有虚方法，`Common` 里调用 `c.SessionView(...)` 只会调到自己�
 `internal/backend` 对应 Rex 的一个具体版本，版本信息记录在 `api_gen.go`：
 
 ```go
-RexVersion     = "1.0.1"
-RexCommit      = "fd6318a2..."
-APIRevision    = 31
+RexVersion     = "1.1.0-preview.2"
+RexCommit      = "be7e4dfe..."
+APIRevision    = 64
 APIMinRevision = 7
 SchemaSHA256   = "..."
 ```

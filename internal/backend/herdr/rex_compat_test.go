@@ -101,8 +101,8 @@ func TestRexHelp(t *testing.T) {
 		t.Fatal("HTTP and control discovery disagree")
 	}
 	for _, help := range []document{control, httpHelp} {
-		if len(help.Methods) != 82 {
-			t.Fatalf("got %d control methods, want 82", len(help.Methods))
+		if len(help.Methods) != 84 {
+			t.Fatalf("got %d control methods, want 84", len(help.Methods))
 		}
 		for _, want := range []string{
 			"help.all", "server.stop", "client.perform", "client.reply", "client.action",
@@ -118,8 +118,8 @@ func TestRexHelp(t *testing.T) {
 			t.Fatal("discovery did not advertise exactly the terminal creator")
 		}
 		methods := help.BlockTypes[0].Methods
-		if len(methods) != 20 {
-			t.Fatalf("got %d terminal methods, want 20", len(methods))
+		if len(methods) != 22 {
+			t.Fatalf("got %d terminal methods, want 22", len(methods))
 		}
 		for _, want := range []string{
 			"upload_begin", "download_begin", "list_dir", "blob_read",

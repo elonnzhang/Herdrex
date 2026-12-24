@@ -100,6 +100,10 @@ func (Unsupported) ServerPairingRemove(context.Context, *Client, *api.ServerPair
 	return nil, notSupported("server.pairing.remove")
 }
 
+func (Unsupported) ServerPluginRestart(context.Context, *Client, *api.ServerPluginRestartParams) error {
+	return notSupported("server.plugin_restart")
+}
+
 func (Unsupported) ServerStatus(context.Context, *Client) (*api.ServerStatusResult, error) {
 	return nil, notSupported("server.status")
 }
@@ -252,6 +256,10 @@ func (Unsupported) SessionNewWindow(context.Context, *Client, *api.SessionNewWin
 	return nil, notSupported("session.new_window")
 }
 
+func (Unsupported) SessionOpenItems(context.Context, *Client, *api.SessionOpenItemsParams) (*api.SessionOpenItemsResult, error) {
+	return nil, notSupported("session.open_items")
+}
+
 func (Unsupported) SessionOwnBlock(context.Context, *Client, *api.SessionOwnBlockParams) (*api.SessionOwnBlockResult, error) {
 	return nil, notSupported("session.own_block")
 }
@@ -324,8 +332,16 @@ func (Unsupported) TerminalDownloadBegin(context.Context, *Client, api.BlockTarg
 	return nil, notSupported("com.superlogical.terminal.download_begin")
 }
 
+func (Unsupported) TerminalDrop(context.Context, *Client, api.BlockTarget, *api.TerminalDropParams) (*api.TerminalDropResult, error) {
+	return nil, notSupported("com.superlogical.terminal.drop")
+}
+
 func (Unsupported) TerminalFormat(context.Context, *Client, api.BlockTarget, *api.TerminalFormatParams) (*api.TerminalFormatResult, error) {
 	return nil, notSupported("com.superlogical.terminal.format")
+}
+
+func (Unsupported) TerminalInput(context.Context, *Client, api.BlockTarget, *api.TerminalInputParams) (*api.TerminalInputResult, error) {
+	return nil, notSupported("com.superlogical.terminal.input")
 }
 
 func (Unsupported) TerminalInputMode(context.Context, *Client, api.BlockTarget) (*api.TerminalInputModeResult, error) {

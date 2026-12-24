@@ -7,7 +7,7 @@
 - **Client SDK（`pkg/rex/client`）**：通过分类强类型子对象连接任意 Rex Server（原生 Rex 或自定义桥接/宿主），支持事件解码、终端流与断流续传、以及字节流上传/下载。
 - **Server SDK（`pkg/rex/server`）**：快速实现一个兼容 Rex 协议的服务端，把你自己的终端复用器、容器运行时或 Agent 宿主直接接入 Rex.app 与 `rex` CLI 生态。
 
-> 当前对齐 **Rex 1.0.1**（API revision `7..31`，schema 位于 `pkg/rex/api/rex-help.json`）。`pkg/rex` 下所有子包均零依赖 Herdrex 内部实现，第三方依赖只有 `github.com/coder/websocket`（`pkg/rex/server` 额外使用 `github.com/google/uuid`）。
+> 当前对齐 **Rex 1.1.0-preview.2**（API revision `7..64`，schema 位于 `pkg/rex/api/rex-help.json`）。`pkg/rex` 下所有子包均零依赖 Herdrex 内部实现，第三方依赖只有 `github.com/coder/websocket`（`pkg/rex/server` 额外使用 `github.com/google/uuid`）。
 
 ## 包结构
 

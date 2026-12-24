@@ -41,6 +41,8 @@ SINCE = {
     "server.pairing.reject": 30,
     "server.pairing.remove": 30,
     "server.pairing.close": 30,
+    "server.plugin_restart": 44,
+    "session.open_items": 59,
 }
 
 # Rex calls pkg/rex/server answers itself, or dispatches to other methods.
@@ -62,8 +64,9 @@ UNTYPED_RESULT = {
 }
 
 CATEGORIES = [
-    ("Server", "reports on and stops the server.", [
-        "server.status", "server.version", "server.stop", "server.config_reload"]),
+    ("Server", "reports on and stops the server and restarts its plugins.", [
+        "server.status", "server.version", "server.stop", "server.config_reload",
+        "server.plugin_restart"]),
     ("Platform", "is the real Rex server's macOS permissions, pairing and Tailscale management.", [
         "server.apple.privacy_status", "server.apple.grant_file_access",
         "server.pairing.open", "server.pairing.confirm", "server.pairing.reject",
@@ -82,7 +85,7 @@ CATEGORIES = [
         "block_creator.list", "session.new_split", "session.new_block", "block.close",
         "session.set_block_label", "session.describe_block", "session.list_blocks",
         "session.detach_block", "session.move_block", "session.swap_blocks",
-        "session.zoom_block", "session.resize_pane"]),
+        "session.zoom_block", "session.resize_pane", "session.open_items"]),
     ("Layer", "manages floating layers.", [
         "session.float_block", "session.new_layer", "session.close_layer",
         "session.resize_layer", "session.raise_layer", "session.lower_layer",
@@ -106,6 +109,7 @@ CLIENT_GROUPS = [
         ("server.version", "Version"),
         ("server.stop", "Stop"),
         ("server.config_reload", "ConfigReload"),
+        ("server.plugin_restart", "PluginRestart"),
         ("server.whoami", "Whoami"),
         ("help.all", "HelpAll"),
     ]),
@@ -160,6 +164,7 @@ CLIENT_GROUPS = [
         ("session.swap_blocks", "Swap"),
         ("session.zoom_block", "Zoom"),
         ("session.resize_pane", "ResizePane"),
+        ("session.open_items", "OpenItems"),
         ("block.event", "Event"),
     ]),
     ("Layer", "LayerClient", "calls floating layer management methods.", [

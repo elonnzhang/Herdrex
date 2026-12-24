@@ -212,6 +212,15 @@ var handlers = map[string]func(b Backend) Handler{
 			return result(b.ServerPairingRemove(ctx, c, p))
 		}
 	},
+	"server.plugin_restart": func(b Backend) Handler {
+		return func(ctx context.Context, c *Client, raw json.RawMessage) (any, error) {
+			p := new(api.ServerPluginRestartParams)
+			if err := decode(raw, p, "name"); err != nil {
+				return nil, err
+			}
+			return nil, b.ServerPluginRestart(ctx, c, p)
+		}
+	},
 	"server.status": func(b Backend) Handler {
 		return func(ctx context.Context, c *Client, raw json.RawMessage) (any, error) {
 			if err := checkObject(raw); err != nil {
@@ -548,6 +557,15 @@ var handlers = map[string]func(b Backend) Handler{
 			return result(b.SessionNewWindow(ctx, c, p))
 		}
 	},
+	"session.open_items": func(b Backend) Handler {
+		return func(ctx context.Context, c *Client, raw json.RawMessage) (any, error) {
+			p := new(api.SessionOpenItemsParams)
+			if err := decode(raw, p, "session_id", "items?"); err != nil {
+				return nil, err
+			}
+			return result(b.SessionOpenItems(ctx, c, p))
+		}
+	},
 	"session.own_block": func(b Backend) Handler {
 		return func(ctx context.Context, c *Client, raw json.RawMessage) (any, error) {
 			p := new(api.SessionOwnBlockParams)
@@ -714,6 +732,15 @@ var blockMethods = map[string]func(b Backend) blockHandler{
 			return result(b.TerminalDownloadBegin(ctx, c, t, p))
 		}
 	},
+	"drop": func(b Backend) blockHandler {
+		return func(ctx context.Context, c *Client, t api.BlockTarget, raw json.RawMessage) (any, error) {
+			p := new(api.TerminalDropParams)
+			if err := decode(raw, p); err != nil {
+				return nil, err
+			}
+			return result(b.TerminalDrop(ctx, c, t, p))
+		}
+	},
 	"format": func(b Backend) blockHandler {
 		return func(ctx context.Context, c *Client, t api.BlockTarget, raw json.RawMessage) (any, error) {
 			p := new(api.TerminalFormatParams)
@@ -721,6 +748,15 @@ var blockMethods = map[string]func(b Backend) blockHandler{
 				return nil, err
 			}
 			return result(b.TerminalFormat(ctx, c, t, p))
+		}
+	},
+	"input": func(b Backend) blockHandler {
+		return func(ctx context.Context, c *Client, t api.BlockTarget, raw json.RawMessage) (any, error) {
+			p := new(api.TerminalInputParams)
+			if err := decode(raw, p, "parts?"); err != nil {
+				return nil, err
+			}
+			return result(b.TerminalInput(ctx, c, t, p))
 		}
 	},
 	"input_mode": func(b Backend) blockHandler {

@@ -138,9 +138,10 @@ func TestWelcomeNegotiatesRevision(t *testing.T) {
 		accept int // the revision agreed, or 0 for a refusal
 	}{
 		{"Rex 1.0.1", `{"type":"hello","api_revision":31}`, 31},
-		{"newer client", `{"type":"hello","api_revision":40,"api_min_revision":0}`, 31},
+		{"Rex 1.1.0-preview.2", `{"type":"hello","api_revision":64}`, 64},
+		{"newer client", `{"type":"hello","api_revision":70,"api_min_revision":0}`, 64},
 		{"preview client", `{"type":"hello","api_revision":18,"api_min_revision":0}`, 18},
-		{"client newer than the server can go", `{"type":"hello","api_revision":40,"api_min_revision":32}`, 0},
+		{"client newer than the server can go", `{"type":"hello","api_revision":70,"api_min_revision":65}`, 0},
 		{"older client", `{"type":"hello","api_revision":6}`, 0},
 		{"missing revisions", `{"type":"hello"}`, 0},
 	} {
@@ -185,7 +186,7 @@ func TestRevisionTooLow(t *testing.T) {
 	defer old.Close()
 	var re *rex.Error
 	err = old.Call(ctx(t), "x.new", nil, nil)
-	want := `method "x.new" needs API revision 20, but this connection uses revision 19 (the server supports 7 to 31)`
+	want := `method "x.new" needs API revision 20, but this connection uses revision 19 (the server supports 7 to 64)`
 	if !errors.As(err, &re) || re.Code != rex.CodeRevisionTooLow || re.Message != want || re.Status != 400 {
 		t.Fatalf("at 19: %v", err)
 	}

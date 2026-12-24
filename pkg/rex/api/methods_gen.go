@@ -4,11 +4,11 @@ package api
 
 // The Rex server this package follows, and the schema it was generated from.
 const (
-	RexVersion     = "1.0.1"
-	RexCommit      = "fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0"
-	APIRevision    = 31
+	RexVersion     = "1.1.0-preview.2"
+	RexCommit      = "be7e4dfeaaa349aba882553a7f6ea50d7ee983e2"
+	APIRevision    = 64
 	APIMinRevision = 7
-	SchemaSHA256   = "05bf3a8d8a2b57a4718c71d3ef91a7ed23adb1dd089df28499ceb70b2fa78f18"
+	SchemaSHA256   = "12b3bdb94a37f7e82d160fcd1bd077e586d0daa9015333590d45ef0ee33c6a00"
 )
 
 // Methods lists every Rex call and the Go method that serves it.
@@ -41,6 +41,7 @@ var Methods = []Method{
 	{Rex: "server.pairing.open", Go: "ServerPairingOpen", Interface: "PlatformHandler", ServedBy: "", Since: 30},
 	{Rex: "server.pairing.reject", Go: "ServerPairingReject", Interface: "PlatformHandler", ServedBy: "", Since: 30},
 	{Rex: "server.pairing.remove", Go: "ServerPairingRemove", Interface: "PlatformHandler", ServedBy: "", Since: 30},
+	{Rex: "server.plugin_restart", Go: "ServerPluginRestart", Interface: "ServerHandler", ServedBy: "", Since: 44},
 	{Rex: "server.status", Go: "ServerStatus", Interface: "ServerHandler", ServedBy: ""},
 	{Rex: "server.stop", Go: "ServerStop", Interface: "ServerHandler", ServedBy: ""},
 	{Rex: "server.tailscale.disable", Go: "ServerTailscaleDisable", Interface: "PlatformHandler", ServedBy: ""},
@@ -81,6 +82,7 @@ var Methods = []Method{
 	{Rex: "session.new_layer", Go: "SessionNewLayer", Interface: "LayerHandler", ServedBy: "", Idempotent: true},
 	{Rex: "session.new_split", Go: "SessionNewSplit", Interface: "BlockHandler", ServedBy: "", Idempotent: true},
 	{Rex: "session.new_window", Go: "SessionNewWindow", Interface: "WindowHandler", ServedBy: "", Idempotent: true},
+	{Rex: "session.open_items", Go: "SessionOpenItems", Interface: "BlockHandler", ServedBy: "", Since: 59, Idempotent: true},
 	{Rex: "session.own_block", Go: "SessionOwnBlock", Interface: "OwnershipHandler", ServedBy: ""},
 	{Rex: "session.raise_layer", Go: "SessionRaiseLayer", Interface: "LayerHandler", ServedBy: ""},
 	{Rex: "session.resize_layer", Go: "SessionResizeLayer", Interface: "LayerHandler", ServedBy: ""},
@@ -99,7 +101,9 @@ var Methods = []Method{
 	{Rex: "com.superlogical.terminal.clear", Go: "TerminalClear", Interface: "TerminalHandler", BlockMethod: true},
 	{Rex: "com.superlogical.terminal.clipboard_read", Go: "TerminalClipboardRead", Interface: "TerminalHandler", BlockMethod: true},
 	{Rex: "com.superlogical.terminal.download_begin", Go: "TerminalDownloadBegin", Interface: "TerminalHandler", BlockMethod: true},
+	{Rex: "com.superlogical.terminal.drop", Go: "TerminalDrop", Interface: "TerminalHandler", BlockMethod: true},
 	{Rex: "com.superlogical.terminal.format", Go: "TerminalFormat", Interface: "TerminalHandler", BlockMethod: true},
+	{Rex: "com.superlogical.terminal.input", Go: "TerminalInput", Interface: "TerminalHandler", BlockMethod: true},
 	{Rex: "com.superlogical.terminal.input_mode", Go: "TerminalInputMode", Interface: "TerminalHandler", BlockMethod: true},
 	{Rex: "com.superlogical.terminal.list_dir", Go: "TerminalListDir", Interface: "TerminalHandler", BlockMethod: true},
 	{Rex: "com.superlogical.terminal.modes", Go: "TerminalModes", Interface: "TerminalHandler", BlockMethod: true},

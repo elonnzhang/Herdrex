@@ -8,7 +8,7 @@ import (
 	"github.com/elonnzhang/herdrex/pkg/rex/api"
 )
 
-// ServerHandler reports on and stops the server.
+// ServerHandler reports on and stops the server and restarts its plugins.
 type ServerHandler interface {
 	// server.status
 	ServerStatus(ctx context.Context, c *Client) (*api.ServerStatusResult, error)
@@ -18,6 +18,8 @@ type ServerHandler interface {
 	ServerStop(ctx context.Context, c *Client, p *api.ServerStopParams) error
 	// server.config_reload
 	ServerConfigReload(ctx context.Context, c *Client) (*api.ServerConfigReloadResult, error)
+	// server.plugin_restart
+	ServerPluginRestart(ctx context.Context, c *Client, p *api.ServerPluginRestartParams) error
 }
 
 // PlatformHandler is the real Rex server's macOS permissions, pairing and Tailscale management.
@@ -120,6 +122,8 @@ type BlockHandler interface {
 	SessionZoomBlock(ctx context.Context, c *Client, p *api.SessionZoomBlockParams) (*api.SessionZoomBlockResult, error)
 	// session.resize_pane
 	SessionResizePane(ctx context.Context, c *Client, p *api.SessionResizePaneParams) (*api.SessionResizePaneResult, error)
+	// session.open_items
+	SessionOpenItems(ctx context.Context, c *Client, p *api.SessionOpenItemsParams) (*api.SessionOpenItemsResult, error)
 }
 
 // LayerHandler manages floating layers.
@@ -213,8 +217,12 @@ type TerminalHandler interface {
 	TerminalClipboardRead(ctx context.Context, c *Client, t api.BlockTarget, p *api.TerminalClipboardReadParams) (*api.TerminalClipboardReadResult, error)
 	// com.superlogical.terminal.download_begin
 	TerminalDownloadBegin(ctx context.Context, c *Client, t api.BlockTarget, p *api.TerminalDownloadBeginParams) (*api.TerminalDownloadBeginResult, error)
+	// com.superlogical.terminal.drop
+	TerminalDrop(ctx context.Context, c *Client, t api.BlockTarget, p *api.TerminalDropParams) (*api.TerminalDropResult, error)
 	// com.superlogical.terminal.format
 	TerminalFormat(ctx context.Context, c *Client, t api.BlockTarget, p *api.TerminalFormatParams) (*api.TerminalFormatResult, error)
+	// com.superlogical.terminal.input
+	TerminalInput(ctx context.Context, c *Client, t api.BlockTarget, p *api.TerminalInputParams) (*api.TerminalInputResult, error)
 	// com.superlogical.terminal.input_mode
 	TerminalInputMode(ctx context.Context, c *Client, t api.BlockTarget) (*api.TerminalInputModeResult, error)
 	// com.superlogical.terminal.list_dir

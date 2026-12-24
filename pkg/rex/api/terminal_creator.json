@@ -806,14 +806,210 @@
      "additionalProperties": false
     }
    },
+   "drop": {
+    "description": "Tells the block that items were dropped on the cell at. Leave at out for a drop with no position, such as a paste. The output is empty when the block needs nothing more. An error with the code refused means the block declined the items, and its message says why. Call it only on a block whose flavor lists drop.",
+    "input_schema": {
+     "type": "object",
+     "properties": {
+      "at": {
+       "type": [
+        "null",
+        "object"
+       ],
+       "properties": {
+        "x": {
+         "type": "integer",
+         "description": "The column, counting from 0 at the block's left edge."
+        },
+        "y": {
+         "type": "integer",
+         "description": "The row, counting from 0 at the block's top edge."
+        }
+       },
+       "description": "The cell the items were dropped on, counted as in a mouse event. Left out when the drop has no position, as for a paste or a picked attachment. A drop with no position is not a drop on the top left cell.",
+       "required": [
+        "x",
+        "y"
+       ],
+       "additionalProperties": false
+      },
+      "items": {
+       "type": [
+        "null",
+        "array"
+       ],
+       "items": {
+        "type": "object",
+        "properties": {
+         "kind": {
+          "type": "string",
+          "description": "What the item is: file, directory or data. Treat any other value as data."
+         },
+         "name": {
+          "type": "string",
+          "description": "A single file name, such as report.pdf, never a path. Left out for data with no name."
+         },
+         "mime": {
+          "type": "string",
+          "description": "The media type without parameters, such as application/pdf. For a file it is usually guessed from the name. Left out when it is not known."
+         },
+         "size": {
+          "type": [
+           "null",
+           "integer"
+          ],
+          "description": "The size in bytes. Left out when it is not known, as for a folder. An empty file has a size of 0."
+         },
+         "path": {
+          "type": "string",
+          "description": "The absolute path of the item on the machine that holds it: the source block's machine, or the client's own for an item from the client. Send it to a target only when the target block has the same host_id as that machine. Even then it is only a hint."
+         },
+         "data": {
+          "type": "string",
+          "description": "Small content such as text, base64 encoded. At most 64 KiB in total for all the items of one drag.",
+          "contentEncoding": "base64"
+         },
+         "ref": {
+          "type": "string",
+          "description": "A data ref on the source block that serves the item's content. Never forward it to the target."
+         }
+        },
+        "required": [
+         "kind"
+        ],
+        "additionalProperties": false
+       },
+       "description": "The dropped items, from a source block's drag output or from the client's own machine. Include path only when the target block has the same host_id as the machine that holds the item. Never include ref."
+      }
+     },
+     "additionalProperties": false
+    },
+    "output_schema": {
+     "type": "object",
+     "properties": {
+      "send": {
+       "type": [
+        "null",
+        "array"
+       ],
+       "items": {
+        "type": "object",
+        "properties": {
+         "item": {
+          "type": "integer",
+          "description": "The index of the item in the drop input's items."
+         },
+         "ref": {
+          "type": "string",
+          "description": "The data ref on the target block to send the item's content to."
+         }
+        },
+        "required": [
+         "item",
+         "ref"
+        ],
+        "additionalProperties": false
+       },
+       "description": "The items whose content the target wants, each with the data ref to send it to. Left out when the target needs nothing more."
+      }
+     },
+     "additionalProperties": false
+    }
+   },
    "format": {
-    "description": "Get the screen and scrollback as plain text, HTML, or escape sequences.",
+    "description": "Get the screen and scrollback as plain text, HTML, or escape sequences. To get only part of the terminal, set area. Its from and to are each 'cursor' or a point such as {\"tag\": \"active\", \"x\": 0, \"y\": 0}. The tag 'active' counts rows from the top of the live screen, 'screen' counts from the top of the scrollback, and 'history' covers only the scrollback. While a full-screen program runs, 'active' and 'screen' both mean the program's screen. Examples: {\"area\": {\"from\": {\"tag\": \"active\", \"x\": 0, \"y\": 0}}} returns only the live screen. {\"area\": {\"to\": \"cursor\"}, \"trim\": true, \"unwrap\": true} returns everything up to the cursor. {\"area\": {\"from\": {\"tag\": \"active\", \"x\": 0, \"y\": 0}, \"to\": {\"tag\": \"active\", \"x\": 39, \"y\": 23}, \"rectangle\": true}} returns the left 40 columns of the live screen.",
     "input_schema": {
      "type": "object",
      "properties": {
       "format": {
        "type": "string",
        "description": "The format to return: 'text' for plain text, 'html' for HTML with inline styles, or 'vt' for escape sequences that redraw the screen with its colors and styles. Defaults to 'text'."
+      },
+      "area": {
+       "type": [
+        "null",
+        "object"
+       ],
+       "properties": {
+        "from": {
+         "type": [
+          "null",
+          "string",
+          "object"
+         ],
+         "description": "The first cell, either 'cursor' or a point such as {\"tag\": \"active\", \"x\": 0, \"y\": 0}. If left out, the area starts at the first cell of the scrollback.",
+         "anyOf": [
+          {
+           "type": "string",
+           "description": "A cell of the terminal. Either the string 'cursor', which is the cell the cursor is on, or an object such as {\"tag\": \"active\", \"x\": 0, \"y\": 0}."
+          },
+          {
+           "type": "object",
+           "properties": {
+            "tag": {
+             "type": "string",
+             "description": "Where x and y count from. 'active' counts from the top left of the live screen. 'screen' counts from the first row of the scrollback and continues through the live screen. 'history' counts from the first row of the scrollback and ends at the last row above the live screen. While a full-screen program uses the alternate screen, 'active' and 'screen' both mean that program's screen, and 'history' has no rows."
+            },
+            "x": {
+             "type": "integer",
+             "description": "The column, counted from 0 at the left edge.",
+             "minimum": 0
+            },
+            "y": {
+             "type": "integer",
+             "description": "The row, counted from 0 at the top.",
+             "minimum": 0
+            }
+           }
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "to": {
+         "type": [
+          "null",
+          "string",
+          "object"
+         ],
+         "description": "The last cell, either 'cursor' or a point such as {\"tag\": \"active\", \"x\": 79, \"y\": 23}. If left out, the area ends at the last cell of the live screen.",
+         "anyOf": [
+          {
+           "type": "string",
+           "description": "A cell of the terminal. Either the string 'cursor', which is the cell the cursor is on, or an object such as {\"tag\": \"active\", \"x\": 0, \"y\": 0}."
+          },
+          {
+           "type": "object",
+           "properties": {
+            "tag": {
+             "type": "string",
+             "description": "Where x and y count from. 'active' counts from the top left of the live screen. 'screen' counts from the first row of the scrollback and continues through the live screen. 'history' counts from the first row of the scrollback and ends at the last row above the live screen. While a full-screen program uses the alternate screen, 'active' and 'screen' both mean that program's screen, and 'history' has no rows."
+            },
+            "x": {
+             "type": "integer",
+             "description": "The column, counted from 0 at the left edge.",
+             "minimum": 0
+            },
+            "y": {
+             "type": "integer",
+             "description": "The row, counted from 0 at the top.",
+             "minimum": 0
+            }
+           }
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "rectangle": {
+         "type": "boolean",
+         "description": "If true, the area is the block of cells with from and to at opposite corners, such as one column of a full-screen program. If false or left out, the area is every cell from from to to, read like text."
+        }
+       },
+       "description": "Return only this part of the terminal. If left out, the reply holds the whole scrollback and live screen. Both ends are included, and they may be given in either order. If from is left out, the area starts at the first cell of the scrollback. If to is left out, it ends at the last cell of the live screen. For example, {\"from\": {\"tag\": \"active\", \"x\": 0, \"y\": 0}} is only the live screen, and {\"to\": \"cursor\"} is everything up to the cursor. Older servers ignore area and return everything, so the reply may hold more than the area.",
+       "additionalProperties": false
       },
       "trim": {
        "type": "boolean",
@@ -883,7 +1079,7 @@
      "properties": {
       "content": {
        "type": "string",
-       "description": "The screen and scrollback in the requested format. If id is set, this is only the first part."
+       "description": "The screen and scrollback in the requested format, or only the area if the request set one. If id is set, this is only the first part."
       },
       "id": {
        "type": "integer",
@@ -901,6 +1097,65 @@
      },
      "required": [
       "content"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "input": {
+    "description": "Send text, pastes, and key presses to the terminal in one write, so no other input can land between them. A paste followed by the enter key submits the text whether or not the program has turned on bracketed paste. If any part is of a kind this server does not know, the call fails and nothing is sent.",
+    "input_schema": {
+     "type": "object",
+     "properties": {
+      "parts": {
+       "type": [
+        "null",
+        "array"
+       ],
+       "items": {
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": [
+           "null",
+           "string"
+          ],
+          "description": "Text to send exactly as given, as write sends its data. It may contain escape sequences."
+         },
+         "paste": {
+          "type": [
+           "null",
+           "string"
+          ],
+          "description": "Text to send as a paste. If the program has turned on bracketed paste, the text is wrapped in paste markers. Otherwise each newline becomes a carriage return. Control characters that could act as commands are replaced with spaces."
+         },
+         "key": {
+          "type": [
+           "null",
+           "string"
+          ],
+          "description": "A key to press and release, such as enter or ctrl+c, written as in a key binding. It is encoded for the program's keyboard modes and does not trigger key bindings."
+         }
+        },
+        "additionalProperties": false
+       },
+       "description": "What to send, in order. Each part has exactly one of text, paste, or key. All parts are sent in one write, so no other input can land between them."
+      }
+     },
+     "required": [
+      "parts"
+     ],
+     "additionalProperties": false
+    },
+    "output_schema": {
+     "type": "object",
+     "properties": {
+      "bytes_written": {
+       "type": "integer",
+       "description": "The number of bytes queued once every part was encoded."
+      }
+     },
+     "required": [
+      "bytes_written"
      ],
      "additionalProperties": false
     }
@@ -1460,7 +1715,7 @@
          },
          "untrusted_reason": {
           "type": "string",
-          "description": "Why Rex doesn't trust the record. 'wrapped': its process runs under a program, such as bwrap, that running the command alone would leave out. 'no_rule': no trust rule names the command. 'program_differs': its process isn't the program the command starts. 'flag_not_listed': its process was started with a flag the rule doesn't list. 'flag_value': a flag's values don't fit the rule. 'word_excepted': its process was started with a subcommand, such as run in crush run, that the rule lists in except because it means there is no interactive session. 'flags_differ': the command goes on after the part the rule names, and the rule allows nothing there. 'extra_argument': a detected program's command line has an argument that the rule doesn't name. 'dir_not_allowed': the command would start outside the directories the rule allows. 'launch_unreadable': the server couldn't read its process's command line. 'config_incomplete': init.lua failed before it finished loading, so nothing is trusted. Treat a value you don't know as not trusted, for a reason you can't name. Left out when there is no reason to give."
+          "description": "Why Rex doesn't trust the record. 'wrapped': its process runs under a program, such as bwrap, that running the command alone would leave out. 'no_rule': no trust rule names the command. 'program_differs': its process isn't the program the command starts, or the command starts with a path that ends in the program's name but leads to a file other than the one its process runs. 'program_not_found': no absolute entry of the PATH its process was started with holds the command's program, or that PATH couldn't be read and the process the shell started isn't named after the program. 'program_in_dir': every file that PATH finds for the program lies inside the directory the command starts in, and none of them is the running program. 'flag_not_listed': its process was started with a flag the rule doesn't list. 'flag_value': a flag's values don't fit the rule. 'word_excepted': its process was started with a subcommand, such as run in crush run, that the rule lists in except because it means there is no interactive session. 'flags_differ': the command goes on after the part the rule names, and the rule allows nothing there. 'extra_argument': a detected program's command line has an argument that the rule doesn't name. 'dir_not_allowed': the command would start outside the directories the rule allows. 'launch_unreadable': the server couldn't read its process's command line. 'config_incomplete': init.lua failed before it finished loading, so nothing is trusted. Treat a value you don't know as not trusted, for a reason you can't name. Left out when there is no reason to give."
          },
          "command": {
           "type": "array",
@@ -1482,6 +1737,10 @@
            "type": "string"
           },
           "description": "The environment variables a restart would set for command, as NAME=value entries sorted by name. Set only for a trusted record, and left out when there are none. Rex reads them from the environment the process was started with, and the trust rule decides which of them come back. A value can hold a secret, so don't log it."
+         },
+         "program_path": {
+          "type": "string",
+          "description": "The absolute path of the file a restart runs for the first element of command, such as /opt/homebrew/bin/codex. Rex either found it in the PATH the process was started with, or took it from the start of the reported command after checking that it leads to the running program. Set only for a trusted record whose command starts with a bare name, and left out otherwise."
          }
         },
         "required": [

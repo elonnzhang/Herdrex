@@ -7,7 +7,7 @@ It provides two halves backed by one schema-generated type contract:
 - **Client SDK (`pkg/rex/client`)** — connect to any Rex server (native Rex or custom bridges/hosts) with categorized, strongly-typed API sub-objects, typed event decoding, terminal streaming/resume, and byte-stream upload/download.
 - **Server SDK (`pkg/rex/server`)** — implement a custom Rex-compatible server to plug your own terminal multiplexer, container runtime, or agent host directly into Rex.app and the `rex` CLI.
 
-> Follows **Rex 1.0.1** (API revisions `7..31`, schema in `pkg/rex/api/rex-help.json`). All packages under `pkg/rex` have zero internal Herdrex dependencies and only require `github.com/coder/websocket` (plus `github.com/google/uuid` for `pkg/rex/server`).
+> Follows **Rex 1.1.0-preview.2** (API revisions `7..64`, schema in `pkg/rex/api/rex-help.json`). All packages under `pkg/rex` have zero internal Herdrex dependencies and only require `github.com/coder/websocket` (plus `github.com/google/uuid` for `pkg/rex/server`).
 
 ## Packages
 

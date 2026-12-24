@@ -62,6 +62,15 @@ func (s ServerClient) ConfigReload(ctx context.Context) (*api.ServerConfigReload
 	return &out, nil
 }
 
+// PluginRestart calls server.plugin_restart.
+func (s ServerClient) PluginRestart(ctx context.Context, p *api.ServerPluginRestartParams) error {
+	var payload any
+	if p != nil {
+		payload = p
+	}
+	return s.c.Call(ctx, "server.plugin_restart", payload, nil)
+}
+
 // Whoami calls server.whoami.
 func (s ServerClient) Whoami(ctx context.Context) (*api.ServerWhoamiResult, error) {
 	var out api.ServerWhoamiResult
@@ -624,6 +633,19 @@ func (s BlockClient) ResizePane(ctx context.Context, p *api.SessionResizePanePar
 	return &out, nil
 }
 
+// OpenItems calls session.open_items.
+func (s BlockClient) OpenItems(ctx context.Context, p *api.SessionOpenItemsParams) (*api.SessionOpenItemsResult, error) {
+	var payload any
+	if p != nil {
+		payload = p
+	}
+	var out api.SessionOpenItemsResult
+	if err := s.c.Call(ctx, "session.open_items", payload, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // Event calls block.event.
 func (s BlockClient) Event(ctx context.Context, p *api.BlockEventParams) error {
 	var payload any
@@ -1064,6 +1086,20 @@ func (s TerminalClient) DownloadBegin(ctx context.Context, t api.BlockTarget, p 
 	return &out, nil
 }
 
+// Drop calls com.superlogical.terminal.drop via block.method.
+func (s TerminalClient) Drop(ctx context.Context, t api.BlockTarget, p *api.TerminalDropParams) (*api.TerminalDropResult, error) {
+	var args any = p
+	if p == nil {
+		args = map[string]any{}
+	}
+	req := map[string]any{"session_id": t.SessionID, "block_id": t.BlockID, "method": "drop", "args": args}
+	var out api.TerminalDropResult
+	if err := s.c.Call(ctx, "block.method", req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // Format calls com.superlogical.terminal.format via block.method.
 func (s TerminalClient) Format(ctx context.Context, t api.BlockTarget, p *api.TerminalFormatParams) (*api.TerminalFormatResult, error) {
 	var args any = p
@@ -1072,6 +1108,20 @@ func (s TerminalClient) Format(ctx context.Context, t api.BlockTarget, p *api.Te
 	}
 	req := map[string]any{"session_id": t.SessionID, "block_id": t.BlockID, "method": "format", "args": args}
 	var out api.TerminalFormatResult
+	if err := s.c.Call(ctx, "block.method", req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// Input calls com.superlogical.terminal.input via block.method.
+func (s TerminalClient) Input(ctx context.Context, t api.BlockTarget, p *api.TerminalInputParams) (*api.TerminalInputResult, error) {
+	var args any = p
+	if p == nil {
+		args = map[string]any{}
+	}
+	req := map[string]any{"session_id": t.SessionID, "block_id": t.BlockID, "method": "input", "args": args}
+	var out api.TerminalInputResult
 	if err := s.c.Call(ctx, "block.method", req, &out); err != nil {
 		return nil, err
 	}
