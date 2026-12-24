@@ -156,6 +156,60 @@ func (c *Conn) Upload(ctx context.Context, ticket string, r io.Reader) (int64, e
 	return written, nil
 }
 
+// SendData copies r to a block over the rex.data.bytes.v1 stream that
+// ticket opens, as a client sends a dropped item to the drop: ref of a
+// block's send: an empty message ends the input. It returns nil once the
+// block ended the stream with ok, and a *CloseError for any other code.
+func (c *Conn) SendData(ctx context.Context, ticket string, r io.Reader) error {
+	raw, err := decodeTicket(ticket)
+	if err != nil {
+		return err
+	}
+	ws, _, _, _, err := c.dialData(ctx, rex.DataBytesProtocol, termstream.Hello(raw))
+	if err != nil {
+		return err
+	}
+	defer ws.CloseNow()
+	// Read while writing, so a block that ends the stream early is seen; it
+	// sends nothing but the empty message that ends its output.
+	ended := make(chan error, 1)
+	go func() {
+		for {
+			if _, _, err := ws.Read(ctx); err != nil {
+				ended <- closeErr(err)
+				return
+			}
+		}
+	}()
+	buf := make([]byte, termstream.MaxFrame)
+	for {
+		n, rerr := r.Read(buf)
+		if n > 0 {
+			if err := ws.Write(ctx, websocket.MessageBinary, buf[:n]); err != nil {
+				return streamEnd(<-ended)
+			}
+		}
+		if errors.Is(rerr, io.EOF) {
+			break
+		}
+		if rerr != nil {
+			return rerr
+		}
+	}
+	if err := ws.Write(ctx, websocket.MessageBinary, nil); err != nil {
+		return streamEnd(<-ended)
+	}
+	return streamEnd(<-ended)
+}
+
+// streamEnd is nil for a stream that ended with ok, and err otherwise.
+func streamEnd(err error) error {
+	if ce, ok := errors.AsType[*CloseError](err); ok && ce.Code == rex.CloseNormal {
+		return nil
+	}
+	return err
+}
+
 // Download receives bytes from a rex.data.bytes.v1 stream authorized by ticket
 // (such as one returned by com.superlogical.terminal.download_begin) and writes
 // them to w.

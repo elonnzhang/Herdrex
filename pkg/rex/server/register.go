@@ -61,6 +61,9 @@ func (s *Server) Register(b Backend, opts ...RegisterOption) error {
 		}
 	}
 	s.Data = b.DataSource
+	if u, ok := b.(DataUploads); ok {
+		s.Uploads = u.DataUpload
+	}
 	s.OnDisconnect = b.ClientGone
 	s.OnDetach = b.ClientDetached
 	for _, m := range api.Methods {

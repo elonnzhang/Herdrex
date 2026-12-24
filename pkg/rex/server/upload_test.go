@@ -134,3 +134,69 @@ func mustWrite(t *testing.T, conn *websocket.Conn, b []byte) {
 		t.Fatal(err)
 	}
 }
+
+// A data ref that data.connect opens with rex.data.bytes.v1, such as a
+// viewer's drop: ref, is served by Uploads: the block ends its output at
+// once with an empty message, and the client's empty message ends its input,
+// as Rex 1.1.0-preview.2's viewer streams did.
+func TestDataConnectBytesRef(t *testing.T) {
+	s, url := newServer(t)
+	got := make(chan string, 1)
+	s.Uploads = func(ctx context.Context, c *rexsvr.Client, r rexsvr.DataRequest) (func(context.Context, *rexsvr.UploadStream), error) {
+		if r.DataRefID != "drop:A" {
+			return nil, nil
+		}
+		return func(ctx context.Context, st *rexsvr.UploadStream) {
+			if err := st.EndOutput(ctx); err != nil {
+				t.Error(err)
+			}
+			var all []byte
+			for {
+				msg, err := st.Read(ctx)
+				if err != nil {
+					got <- "aborted after " + string(all)
+					return
+				}
+				if len(msg) == 0 {
+					break
+				}
+				all = append(all, msg...)
+			}
+			got <- string(all)
+			st.Close(rex.CloseNormal, "")
+		}, nil
+	}
+	c := dial(t, url, "")
+	if err := c.Call(ctx(t), "session.attach", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	connect := func(ref, sub string) ([]byte, error) {
+		var tk struct{ Ticket string }
+		err := c.Call(ctx(t), "data.connect", map[string]any{"session_id": sid, "block_id": "block:b", "data_ref_id": ref, "subprotocol": sub}, &tk)
+		raw, _ := base64.RawURLEncoding.DecodeString(tk.Ticket)
+		return raw, err
+	}
+	raw, err := connect("drop:A", rex.DataBytesProtocol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := dialData(t, url, rex.DataBytesProtocol, raw)
+	if typ, msg, err := conn.Read(ctx(t)); err != nil || typ != websocket.MessageBinary || len(msg) != 0 {
+		t.Fatalf("first message %v %x %v, want an empty one ending the output", typ, msg, err)
+	}
+	mustWrite(t, conn, []byte("ab"))
+	mustWrite(t, conn, []byte("c"))
+	mustWrite(t, conn, nil)
+	_, _, err = conn.Read(ctx(t))
+	if code := websocket.CloseStatus(err); code != rex.CloseNormal {
+		t.Errorf("stream ended %v, want close %d", err, rex.CloseNormal)
+	}
+	if b := <-got; b != "abc" {
+		t.Errorf("block read %q, want abc", b)
+	}
+
+	// Refs Uploads does not serve keep data.connect's answer.
+	if _, err := connect("terminal", rex.DataBytesProtocol); !rex.IsErrorCode(err, rex.CodeBadRequest) {
+		t.Errorf("bytes on a terminal ref: %v, want bad_request", err)
+	}
+}

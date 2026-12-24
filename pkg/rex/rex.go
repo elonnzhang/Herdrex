@@ -75,6 +75,9 @@ const (
 	CloseProviderFailed      = 1011
 	CloseReconnectRequired   = 1013 // reconnect with a new ticket
 	CloseBlockClosed         = 4000 // do not reconnect
+	// ClosePolicy ends a stream whose client broke its rules, such as a
+	// drop whose tar was malformed or cut short (Rex 1.1.0-preview.2).
+	ClosePolicy = 4006
 )
 
 // Hello is the client's first message.

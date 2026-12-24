@@ -89,7 +89,9 @@ func (st *DataStream) Close(code int, reason string) {
 // the ticket that UploadTicket issued, then a WELCOME. Read returns the next
 // message the client sent; the frames carry the bytes in order, so the
 // caller appends them until the size it expects has arrived. It returns an
-// error once the client closed the connection.
+// error once the client closed the connection. On a ref that data.connect
+// opened, an empty message is the end of the client's input, and the block
+// ends its own output with EndOutput.
 type UploadStream struct {
 	Client  *Client // the control connection that asked for the ticket
 	Request DataRequest
@@ -103,6 +105,12 @@ type UploadStream struct {
 func (st *UploadStream) Read(ctx context.Context) ([]byte, error) {
 	_, data, err := st.conn.Read(ctx)
 	return data, err
+}
+
+// EndOutput tells the client the block sends nothing more: an empty
+// message, as a rex.data.bytes.v1 half-close.
+func (st *UploadStream) EndOutput(ctx context.Context) error {
+	return st.conn.Write(ctx, websocket.MessageBinary, nil)
 }
 
 // Close ends the connection with a close code, such as 1000 once the bytes
@@ -181,6 +189,15 @@ func (s *Server) dataConnect(ctx context.Context, c *Client, payload json.RawMes
 func (s *Server) IssueDataTicket(ctx context.Context, c *Client, r DataRequest) (DataTicket, error) {
 	if !c.Attached(r.SessionID) {
 		return DataTicket{}, rex.NewError(rex.CodeConflict, "connection is not attached to this session", 409)
+	}
+	if r.Subprotocol == rex.DataBytesProtocol && s.Uploads != nil {
+		serve, err := s.Uploads(ctx, c, r)
+		if err != nil {
+			return DataTicket{}, err
+		}
+		if serve != nil {
+			return s.newTicket(c, r, nil, serve, rex.DataBytesProtocol), nil
+		}
 	}
 	if s.Data == nil {
 		return DataTicket{}, rex.NewError(rex.CodeNotFound, "block has no data source "+r.DataRefID, 404)

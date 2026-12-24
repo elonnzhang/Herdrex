@@ -46,6 +46,12 @@ type Server struct {
 	// the ticket. When nil, data.connect fails with not_found.
 	Data func(ctx context.Context, c *Client, r DataRequest) (func(ctx context.Context, st *DataStream), error)
 
+	// Uploads checks a data.connect request for a ref that takes bytes on
+	// rex.data.bytes.v1, such as a viewer's drop: ref. It returns the
+	// function that serves the connection, or nil to leave the request to
+	// Data. When nil, data.connect serves no such refs.
+	Uploads func(ctx context.Context, c *Client, r DataRequest) (func(ctx context.Context, st *UploadStream), error)
+
 	// OnDisconnect runs after a client is gone: its attachments are ended
 	// and other clients told.
 	OnDisconnect func(c *Client)
