@@ -335,6 +335,37 @@ func TerminalCreator(hostID string) api.Creator {
 	return c
 }
 
+var parsedViewer = sync.OnceValues(func() (api.Creator, api.API) {
+	var c api.Creator
+	var a api.API
+	if err := json.Unmarshal(api.ViewerCreatorJSON, &c); err != nil {
+		panic(err)
+	}
+	if err := json.Unmarshal(api.ViewerBlockAPIJSON, &a); err != nil {
+		panic(err)
+	}
+	return c, a
+})
+
+// ViewerCreator is the block_creator.list entry for the viewer blocks of
+// the Rex host hostID, as Rex 1.1.0-preview.2 gave its own.
+// Every result shares one parsed API, which callers must not change.
+func ViewerCreator(hostID string) api.Creator {
+	c, _ := parsedViewer()
+	if hostID != "" {
+		c.HostID = &hostID
+	}
+	return c
+}
+
+// ViewerBlockAPI is the api session.describe_block gives for a viewer
+// block: the viewer's own methods and the terminal methods it shares.
+// It is shared, and callers must not change it.
+func ViewerBlockAPI() api.API {
+	_, a := parsedViewer()
+	return a
+}
+
 // BlockCreatorList lists the terminal creator, the only one Herdrex has.
 func (c *Common) BlockCreatorList(context.Context, *server.Client) (*api.BlockCreatorListResult, error) {
 	return &api.BlockCreatorListResult{Creators: []api.Creator{TerminalCreator(c.HostID)}}, nil

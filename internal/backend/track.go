@@ -6,7 +6,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/elonnzhang/herdrex/pkg/rex"
 	"github.com/elonnzhang/herdrex/pkg/rex/server"
 )
 
@@ -217,14 +216,18 @@ func (t *Tracker) Apply(m *Model, exited func(block string) (*ChildExited, bool)
 	return es
 }
 
-// TerminalUI is what every Herdrex block presents, as ui in session.view
-// and block_created: a terminal.
-var TerminalUI = []string{"terminal"}
+// kind is what b is, a shell unless its Kind says otherwise.
+func (b *ModelBlock) kind() Kind {
+	if b.Kind.Creator == "" {
+		return ShellKind
+	}
+	return b.Kind
+}
 
-// blockClosed is the block_closed event of terminal block b, closed for
-// reason.
+// blockClosed is the block_closed event of block b, closed for reason.
 func blockClosed(b *ModelBlock, reason string) BlockClosed {
-	return BlockClosed{BlockID: b.ID, CreatorName: rex.TerminalCreator, Flavor: rex.ShellFlavor, Label: b.Label, Reason: reason}
+	k := b.kind()
+	return BlockClosed{BlockID: b.ID, CreatorName: k.Creator, Flavor: k.Flavor, Label: b.Label, Reason: reason}
 }
 
 func sessionIDs(m *Model) []string {
@@ -240,8 +243,9 @@ func sessionIDs(m *Model) []string {
 // program status. A block that comes from another session reports its
 // process there with the next generation, as native Rex does.
 func (t *Tracker) createdLocked(es *Events, sid string, b *ModelBlock) {
+	k := b.kind()
 	es.session(sid, BlockCreated{
-		BlockID: b.ID, CreatorName: rex.TerminalCreator, Flavor: rex.ShellFlavor, Label: b.Label, Ui: TerminalUI,
+		BlockID: b.ID, CreatorName: k.Creator, Flavor: k.Flavor, Label: b.Label, Ui: k.UI, Drop: k.Drop,
 	})
 	gen := t.procs[b.ID].gen + 1
 	t.procs[b.ID] = procOf(gen, b.Foreground)
@@ -506,7 +510,9 @@ func withOwners(w WindowInfo, owner func(string) string) WindowInfo {
 		blocks := make([]BlockInfo, len(l.Blocks))
 		for j, b := range l.Blocks {
 			b.Owner = Optional(owner(Val(b.BlockID)))
-			b.Ui = TerminalUI
+			if b.Ui == nil {
+				b.Ui = TerminalUI
+			}
 			blocks[j] = b
 		}
 		l.Blocks = blocks

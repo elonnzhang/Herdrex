@@ -54,6 +54,16 @@ func TerminalCreator(hostID string) Creator {
 	return common.TerminalCreator(hostID)
 }
 
+// ViewerCreator returns the viewer block_creator.list entry for hostID.
+func ViewerCreator(hostID string) Creator {
+	return common.ViewerCreator(hostID)
+}
+
+// ViewerBlockAPI is the api session.describe_block gives for a viewer.
+func ViewerBlockAPI() API {
+	return common.ViewerBlockAPI()
+}
+
 func badRequest(msg string) error {
 	return rex.NewError(rex.CodeBadRequest, msg, 400)
 }

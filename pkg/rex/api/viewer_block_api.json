@@ -1,0 +1,1506 @@
+{
+  "events": {
+    "bell": {
+      "type": "object",
+      "description": "Sent when the program rings the bell. Bells that ring in quick succession can arrive as one event.",
+      "additionalProperties": false
+    },
+    "clipboard_written": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "The copied text. Left out when the text is empty or too large for the event. If text is left out and bytes isn't zero, read the text with clipboard_read."
+        },
+        "id": {
+          "type": "integer",
+          "description": "The ID of this copy, to pass to clipboard_read. Left out by older servers, which don't keep copies.",
+          "minimum": 0
+        },
+        "bytes": {
+          "type": "integer",
+          "description": "The length of the copied text in bytes, whether or not text is included. Left out when the text is empty, and by older servers, which don't keep copies."
+        }
+      },
+      "description": "Sent when the program copies text to the clipboard with OSC 52. Only the client can put the text on the user's clipboard.",
+      "additionalProperties": false
+    },
+    "desktop_notification": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "The notification's title. Empty for OSC 9, which sends only a body."
+        },
+        "body": {
+          "type": "string",
+          "description": "The notification's text."
+        }
+      },
+      "description": "Sent when the program asks to show a desktop notification, with OSC 9 or OSC 777.",
+      "required": [
+        "title",
+        "body"
+      ],
+      "additionalProperties": false
+    },
+    "progress_report": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "type": "string",
+          "description": "The kind of report: 'set' (progress is known), 'indeterminate' (busy, but the progress is unknown), 'pause' (the work is paused), 'error' (something went wrong), or 'remove' (stop showing progress)."
+        },
+        "progress": {
+          "type": [
+            "null",
+            "integer"
+          ],
+          "description": "How far along the program is, as a percentage from 0 to 100. Left out if the program didn't say.",
+          "minimum": 0,
+          "maximum": 255
+        }
+      },
+      "description": "Sent when the program reports its progress with OSC 9;4. When reports arrive in quick succession, some are skipped, but the newest is always sent.",
+      "required": [
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "pwd_changed": {
+      "type": "object",
+      "properties": {
+        "pwd": {
+          "type": "string",
+          "description": "The reported directory: a file:// URL when the program used OSC 7, or a plain path when it used OSC 9 or OSC 1337."
+        },
+        "owner": {
+          "type": [
+            "null",
+            "object"
+          ],
+          "properties": {
+            "pid": {
+              "type": "integer",
+              "description": "The process ID."
+            },
+            "name": {
+              "type": "string",
+              "description": "The process's name, found the same way as name in the result of process. Compare it as well as pid, because the system reuses process IDs."
+            }
+          },
+          "description": "The process that reported the directory. Left out if the server couldn't tell.",
+          "required": [
+            "pid",
+            "name"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "description": "Sent when the program reports the directory it is showing, as a file browser does when it opens another folder. The event can repeat the directory sent before it. An empty pwd means that the program no longer has a directory to report. When the directory changes many times in quick succession, some changes are skipped, but the newest is always sent. No process is reported as its owner.",
+      "required": [
+        "pwd"
+      ],
+      "additionalProperties": false
+    },
+    "selection_copied": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "The selected text. Left out when it is too large for the event. Then, if id is set, read the text with blob_read. If id is also left out, the server could not keep the text, and bytes gives its size."
+        },
+        "id": {
+          "type": "integer",
+          "description": "The ID of the stored selection, to pass to blob_read. Set only when text is left out. Left out by older servers, which always include text.",
+          "minimum": 0
+        },
+        "bytes": {
+          "type": "integer",
+          "description": "The length of the selected text in bytes, whether or not text is included. Left out by older servers, which always include text."
+        }
+      },
+      "description": "Sent when the user finishes selecting text in the terminal with the mouse, so the client can put the text on the user's clipboard. A large selection is not included in the event. Read it with blob_read instead.",
+      "additionalProperties": false
+    },
+    "size_changed": {
+      "type": "object",
+      "properties": {
+        "columns": {
+          "type": "integer",
+          "description": "The new width in columns.",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "rows": {
+          "type": "integer",
+          "description": "The new height in rows.",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "cell_width_px": {
+          "type": "integer",
+          "description": "The width of one character cell in pixels.",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "cell_height_px": {
+          "type": "integer",
+          "description": "The height of one character cell in pixels.",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "owner": {
+          "type": "object",
+          "properties": {},
+          "description": "The client whose size was applied. This is usually the client that called resize, which isn't always the block's owner. Null if the server itself made the change.",
+          "additionalProperties": false
+        },
+        "principal": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "description": "How the server identified the client: 'peer' (Unix socket credentials), 'windows_peer' (named pipe credentials), 'tailscale' (a Tailscale login), 'paired_device' (a paired device), or 'anonymous' (not identified). Show a kind you don't know by its name."
+            },
+            "transport": {
+              "type": "string",
+              "description": "How the client first reached Rex: 'unix', 'named_pipe', 'tcp', 'tailscale', or 'pairing'. A login server passes it on unchanged. Show a transport you don't know by its name."
+            },
+            "display": {
+              "type": "string",
+              "description": "A readable name for the client, such as uid 501 or alice@example.com. It can be out of date or shared, so compare uid, sid, or user_id instead."
+            },
+            "remote_addr": {
+              "type": "string",
+              "description": "The client's network address. Left out when there is none, such as on a Unix socket."
+            },
+            "uid": {
+              "type": [
+                "null",
+                "integer"
+              ],
+              "description": "The client's Unix user ID. Only for kind peer."
+            },
+            "gid": {
+              "type": [
+                "null",
+                "integer"
+              ],
+              "description": "The client's Unix group ID. Only for kind peer."
+            },
+            "pid": {
+              "type": [
+                "null",
+                "integer"
+              ],
+              "description": "The client's process ID when it connected, for kind peer or windows_peer, if known. Process IDs are reused, so use it only for debugging."
+            },
+            "sid": {
+              "type": "string",
+              "description": "The client's Windows security identifier, which survives account renames. Only for kind windows_peer."
+            },
+            "user_id": {
+              "type": "string",
+              "description": "The Tailscale user ID that owns the client's device. Only for kind tailscale. Check tags before treating it as a person."
+            },
+            "login_name": {
+              "type": "string",
+              "description": "The client's Tailscale login name, usually an email address. For display only."
+            },
+            "node": {
+              "type": "string",
+              "description": "The name of the client's Tailscale device. Only for kind tailscale."
+            },
+            "tags": {
+              "type": [
+                "null",
+                "array"
+              ],
+              "items": {
+                "type": "string"
+              },
+              "description": "The Tailscale tags of the client's device. Any tag means the client is a machine, such as a CI runner, not a person."
+            },
+            "path": {
+              "type": [
+                "null",
+                "array"
+              ],
+              "items": {
+                "type": "string"
+              },
+              "description": "The route the client took to this server, for troubleshooting. Entries include 'tailscale' (built-in Tailscale), 'tailnet' and 'tailnet-serve' (the machine's own Tailscale), and 'login-server' (passed on by a login server)."
+            }
+          },
+          "description": "Who called resize, as the server identified them. Left out when no call caused the change, as when a new owner's size is applied.",
+          "required": [
+            "kind",
+            "transport",
+            "display"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "description": "Sent when the terminal's size changes, either because a client called resize or because a new owner's size was applied.",
+      "required": [
+        "columns",
+        "rows",
+        "cell_width_px",
+        "cell_height_px",
+        "owner"
+      ],
+      "additionalProperties": false
+    },
+    "title_changed": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "The new title."
+        },
+        "owner": {
+          "type": [
+            "null",
+            "object"
+          ],
+          "properties": {
+            "pid": {
+              "type": "integer",
+              "description": "The process ID."
+            },
+            "name": {
+              "type": "string",
+              "description": "The process's name, found the same way as name in the result of process. Compare it as well as pid, because the system reuses process IDs."
+            }
+          },
+          "description": "The process that set the title. Left out if the server couldn't tell.",
+          "required": [
+            "pid",
+            "name"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "description": "Sent when the program changes the terminal's title. When the title changes many times in quick succession, some changes are skipped, but the newest title is always sent.",
+      "required": [
+        "title"
+      ],
+      "additionalProperties": false
+    },
+    "url_clicked": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "description": "The link's URL, exactly as the program wrote it."
+        }
+      },
+      "description": "Sent when the user clicks a link that the program printed. The server never opens the link. The client decides what to do with it.",
+      "required": [
+        "url"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "methods": {
+    "blob_read": {
+      "description": "Read a result that was too large for one reply or event, such as the output of format with max_bytes set, or a selection_copied event without text.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "The result to read, from the reply or event that named it, such as the id in a format reply or a selection_copied event. Zero or left out reads the newest result, whatever produced it. If the server no longer has the result, the call fails with not_found.",
+            "minimum": 0
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Where to start reading, in bytes from the start of the result. To read the next part, add the length in bytes of the data you received. Must not be negative."
+          },
+          "max_bytes": {
+            "type": "integer",
+            "description": "The most bytes of data to return, measured once it is encoded as a JSON string. Zero or left out means 49152 (48 KiB), and values above 983040 (960 KiB) are lowered to that. Must not be negative."
+          }
+        },
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "The result that was read. Send it in later requests so that every part comes from the same result.",
+            "minimum": 0
+          },
+          "data": {
+            "type": "string",
+            "description": "The text read, starting at offset. It never ends partway through a character. It can be shorter than max_bytes even when more text remains."
+          },
+          "total": {
+            "type": "integer",
+            "description": "The length of the whole result, in bytes."
+          },
+          "eof": {
+            "type": "boolean",
+            "description": "True if data reaches the end of the result."
+          }
+        },
+        "required": [
+          "id",
+          "data",
+          "total",
+          "eof"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "clear": {
+      "description": "Clear the screen and scrollback, keeping the current line at the top. The program is asked to draw its screen again.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "actions": [
+        {
+          "name": "clear",
+          "title": "Clear Terminal",
+          "description": "Clear the screen and scrollback, keeping the current line.",
+          "category": "Pane",
+          "keywords": "terminal clear screen scrollback erase cmd+k ctrl+l"
+        }
+      ]
+    },
+    "clipboard_read": {
+      "description": "Read text that the program copied to the clipboard. The server keeps each copy for about a minute, so a client can read text too large to send in an event.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "The copy to read, from a clipboard_written event or an earlier reply. Zero or left out reads the newest copy. If the server no longer has the copy, the call fails with not_found.",
+            "minimum": 0
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Where to start reading, in bytes from the start of the text. To read the next part, add the length in bytes of the data you received. Must not be negative."
+          },
+          "max_bytes": {
+            "type": "integer",
+            "description": "The most bytes of data to return, measured once it is encoded as a JSON string. Zero or left out means 49152 (48 KiB), and values above 983040 (960 KiB) are lowered to that. Must not be negative."
+          }
+        },
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "The copy that was read. Send it in later requests so that every part comes from the same copy.",
+            "minimum": 0
+          },
+          "data": {
+            "type": "string",
+            "description": "The text read, starting at offset. It never ends partway through a character. It can be shorter than max_bytes even when more text remains."
+          },
+          "total": {
+            "type": "integer",
+            "description": "The length of the whole copied text, in bytes."
+          },
+          "eof": {
+            "type": "boolean",
+            "description": "True if data reaches the end of the text."
+          }
+        },
+        "required": [
+          "id",
+          "data",
+          "total",
+          "eof"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "drop": {
+      "description": "Tells the block that items were dropped on the cell at. Leave at out for a drop with no position, such as a paste. The output is empty when the block needs nothing more. An error with the code refused means the block declined the items, and its message says why. Call it only on a block whose flavor lists drop.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": [
+              "null",
+              "object"
+            ],
+            "properties": {
+              "x": {
+                "type": "integer",
+                "description": "The column, counting from 0 at the block's left edge."
+              },
+              "y": {
+                "type": "integer",
+                "description": "The row, counting from 0 at the block's top edge."
+              }
+            },
+            "description": "The cell the items were dropped on, counted as in a mouse event. Left out when the drop has no position, as for a paste or a picked attachment. A drop with no position is not a drop on the top left cell.",
+            "required": [
+              "x",
+              "y"
+            ],
+            "additionalProperties": false
+          },
+          "items": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "description": "What the item is: file, directory or data. Treat any other value as data."
+                },
+                "name": {
+                  "type": "string",
+                  "description": "A single file name, such as report.pdf, never a path. Left out for data with no name."
+                },
+                "mime": {
+                  "type": "string",
+                  "description": "The media type without parameters, such as application/pdf. For a file it is usually guessed from the name. Left out when it is not known."
+                },
+                "size": {
+                  "type": [
+                    "null",
+                    "integer"
+                  ],
+                  "description": "The size in bytes. Left out when it is not known, as for a folder. An empty file has a size of 0."
+                },
+                "path": {
+                  "type": "string",
+                  "description": "The absolute path of the item on the machine that holds it: the source block's machine, or the client's own for an item from the client. Send it to a target only when the target block has the same host_id as that machine. Even then it is only a hint."
+                },
+                "data": {
+                  "type": "string",
+                  "description": "Small content such as text, base64 encoded. At most 64 KiB in total for all the items of one drag.",
+                  "contentEncoding": "base64"
+                },
+                "ref": {
+                  "type": "string",
+                  "description": "A data ref on the source block that serves the item's content. Never forward it to the target."
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "additionalProperties": false
+            },
+            "description": "The dropped items, from a source block's drag output or from the client's own machine. Include path only when the target block has the same host_id as the machine that holds the item. Never include ref."
+          }
+        },
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "send": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "item": {
+                  "type": "integer",
+                  "description": "The index of the item in the drop input's items."
+                },
+                "ref": {
+                  "type": "string",
+                  "description": "The data ref on the target block to send the item's content to."
+                }
+              },
+              "required": [
+                "item",
+                "ref"
+              ],
+              "additionalProperties": false
+            },
+            "description": "The items whose content the target wants, each with the data ref to send it to. Left out when the target needs nothing more."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "format": {
+      "description": "Get the screen and scrollback as plain text, HTML, or escape sequences. Set area to get only part of the terminal, as for a terminal block.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "format": {
+            "type": "string",
+            "description": "The format to return: 'text' for plain text, 'html' for HTML with inline styles, or 'vt' for escape sequences that redraw the screen with its colors and styles. Defaults to 'text'."
+          },
+          "area": {
+            "type": [
+              "null",
+              "object"
+            ],
+            "properties": {
+              "from": {
+                "type": [
+                  "null",
+                  "string",
+                  "object"
+                ],
+                "description": "The first cell, either 'cursor' or a point such as {\"tag\": \"active\", \"x\": 0, \"y\": 0}. If left out, the area starts at the first cell of the scrollback.",
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "description": "A cell of the terminal. Either the string 'cursor', which is the cell the cursor is on, or an object such as {\"tag\": \"active\", \"x\": 0, \"y\": 0}."
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "tag": {
+                        "type": "string",
+                        "description": "Where x and y count from. 'active' counts from the top left of the live screen. 'screen' counts from the first row of the scrollback and continues through the live screen. 'history' counts from the first row of the scrollback and ends at the last row above the live screen. While a full-screen program uses the alternate screen, 'active' and 'screen' both mean that program's screen, and 'history' has no rows."
+                      },
+                      "x": {
+                        "type": "integer",
+                        "description": "The column, counted from 0 at the left edge.",
+                        "minimum": 0
+                      },
+                      "y": {
+                        "type": "integer",
+                        "description": "The row, counted from 0 at the top.",
+                        "minimum": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "to": {
+                "type": [
+                  "null",
+                  "string",
+                  "object"
+                ],
+                "description": "The last cell, either 'cursor' or a point such as {\"tag\": \"active\", \"x\": 79, \"y\": 23}. If left out, the area ends at the last cell of the live screen.",
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "description": "A cell of the terminal. Either the string 'cursor', which is the cell the cursor is on, or an object such as {\"tag\": \"active\", \"x\": 0, \"y\": 0}."
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "tag": {
+                        "type": "string",
+                        "description": "Where x and y count from. 'active' counts from the top left of the live screen. 'screen' counts from the first row of the scrollback and continues through the live screen. 'history' counts from the first row of the scrollback and ends at the last row above the live screen. While a full-screen program uses the alternate screen, 'active' and 'screen' both mean that program's screen, and 'history' has no rows."
+                      },
+                      "x": {
+                        "type": "integer",
+                        "description": "The column, counted from 0 at the left edge.",
+                        "minimum": 0
+                      },
+                      "y": {
+                        "type": "integer",
+                        "description": "The row, counted from 0 at the top.",
+                        "minimum": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "rectangle": {
+                "type": "boolean",
+                "description": "If true, the area is the block of cells with from and to at opposite corners, such as one column of a full-screen program. If false or left out, the area is every cell from from to to, read like text."
+              }
+            },
+            "description": "Return only this part of the terminal. If left out, the reply holds the whole scrollback and live screen. Both ends are included, and they may be given in either order. If from is left out, the area starts at the first cell of the scrollback. If to is left out, it ends at the last cell of the live screen. For example, {\"from\": {\"tag\": \"active\", \"x\": 0, \"y\": 0}} is only the live screen, and {\"to\": \"cursor\"} is everything up to the cursor. Older servers ignore area and return everything, so the reply may hold more than the area.",
+            "additionalProperties": false
+          },
+          "trim": {
+            "type": "boolean",
+            "description": "Remove spaces from the end of each line."
+          },
+          "unwrap": {
+            "type": "boolean",
+            "description": "Join lines that the terminal wrapped because they were too long, so each line of output is one line the program wrote."
+          },
+          "extra_charsets": {
+            "type": "boolean",
+            "description": "Include the selected character sets. Only used with the vt format."
+          },
+          "extra_cursor": {
+            "type": "boolean",
+            "description": "Include the cursor position. Only used with the vt format."
+          },
+          "extra_hyperlink": {
+            "type": "boolean",
+            "description": "Include the hyperlink in effect at the cursor. Only used with the vt format."
+          },
+          "extra_keyboard": {
+            "type": "boolean",
+            "description": "Include keyboard modes such as modifyOtherKeys. Only used with the vt format."
+          },
+          "extra_kitty_keyboard": {
+            "type": "boolean",
+            "description": "Include the state of the Kitty keyboard protocol. Only used with the vt format."
+          },
+          "extra_modes": {
+            "type": "boolean",
+            "description": "Include terminal modes that differ from their defaults. Only used with the vt format."
+          },
+          "extra_palette": {
+            "type": "boolean",
+            "description": "Include the color palette. Only used with the vt format."
+          },
+          "extra_protection": {
+            "type": "boolean",
+            "description": "Include the character protection mode. Only used with the vt format."
+          },
+          "extra_pwd": {
+            "type": "boolean",
+            "description": "Include the reported working directory. Only used with the vt format."
+          },
+          "extra_scrolling_region": {
+            "type": "boolean",
+            "description": "Include the scrolling region. Only used with the vt format."
+          },
+          "extra_style": {
+            "type": "boolean",
+            "description": "Include the text style in effect at the cursor. Only used with the vt format."
+          },
+          "extra_tabstops": {
+            "type": "boolean",
+            "description": "Include the tab stops. Only used with the vt format."
+          },
+          "max_bytes": {
+            "type": "integer",
+            "description": "The most bytes of content to return, measured once it is encoded as a JSON string. If more output remains, the reply has an id, and you read the rest with blob_read. Values above 983040 (960 KiB) are lowered to that. Zero or left out returns the whole output in one reply, and the call fails with too_large if the output doesn't fit. Must not be negative."
+          }
+        },
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "content": {
+            "type": "string",
+            "description": "The screen and scrollback in the requested format, or only the area if the request set one. If id is set, this is only the first part."
+          },
+          "id": {
+            "type": "integer",
+            "description": "Set only when more output remains. To read the rest, call blob_read with this id and with offset set to the length of content in bytes. A reply without id holds the whole output.",
+            "minimum": 0
+          },
+          "total": {
+            "type": "integer",
+            "description": "The length of the whole output in bytes. Sent only when the request set max_bytes, and left out when it is 0."
+          },
+          "eof": {
+            "type": "boolean",
+            "description": "True if content is the whole output. Sent only when the request set max_bytes. Older servers never send it, so check id instead to tell whether more output remains."
+          }
+        },
+        "required": [
+          "content"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "input": {
+      "description": "Send text, pastes, and key presses to the terminal in one write, so no other input can land between them. If the program has stopped, it starts again and receives the input.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "parts": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": [
+                    "null",
+                    "string"
+                  ],
+                  "description": "Text to send exactly as given, as write sends its data. It may contain escape sequences."
+                },
+                "paste": {
+                  "type": [
+                    "null",
+                    "string"
+                  ],
+                  "description": "Text to send as a paste. If the program has turned on bracketed paste, the text is wrapped in paste markers. Otherwise each newline becomes a carriage return. Control characters that could act as commands are replaced with spaces."
+                },
+                "key": {
+                  "type": [
+                    "null",
+                    "string"
+                  ],
+                  "description": "A key to press and release, such as enter or ctrl+c, written as in a key binding. It is encoded for the program's keyboard modes and does not trigger key bindings."
+                }
+              },
+              "additionalProperties": false
+            },
+            "description": "What to send, in order. Each part has exactly one of text, paste, or key. All parts are sent in one write, so no other input can land between them."
+          }
+        },
+        "required": [
+          "parts"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "bytes_written": {
+            "type": "integer",
+            "description": "The number of bytes queued once every part was encoded."
+          }
+        },
+        "required": [
+          "bytes_written"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "modes": {
+      "description": "List the terminal modes that the program can turn on, such as the alternate screen, bracketed paste, and mouse reporting, with each mode's name, number, and whether it is on. It doesn't wake an idle terminal.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "screen": {
+            "type": "string",
+            "description": "Which screen the terminal shows: 'primary', or 'alternate' while a full-screen program such as an editor has switched to it with mode 47, 1047, or 1049. Treat any other value as 'primary'."
+          },
+          "modes": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "The mode's name, as Ghostty names it, such as 'bracketed_paste' or 'alt_screen_save_cursor_clear_enter'."
+                },
+                "number": {
+                  "type": "integer",
+                  "description": "The number a program sends to set or reset the mode, such as 2004 for bracketed paste.",
+                  "minimum": 0,
+                  "maximum": 65535
+                },
+                "ansi": {
+                  "type": "boolean",
+                  "description": "True for an ANSI mode, which a program sets with ESC [ number h. Left out for a DEC private mode, which a program sets with ESC [ ? number h. The two kinds are numbered separately, so the same number can name one mode of each kind."
+                },
+                "set": {
+                  "type": "boolean",
+                  "description": "True if the mode is on."
+                },
+                "default": {
+                  "type": "boolean",
+                  "description": "True if the mode is on in a new terminal and after a reset. Left out if it is off. A mode whose set differs from its default was changed by a program."
+                }
+              },
+              "required": [
+                "name",
+                "number",
+                "set"
+              ],
+              "additionalProperties": false
+            },
+            "description": "Every mode the terminal tracks, ANSI modes first, each group by number. Newer servers can add modes, so look modes up by name or number and skip any you don't know."
+          }
+        },
+        "required": [
+          "screen",
+          "modes"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "open": {
+      "description": "Shows items in the block, starting with the one at index. The output is empty if the block accepts them. It sets declined if another block should be tried instead. An error with the code refused means the block can't show them, and its message says why. Call it only on a block whose flavor lists open.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "description": "What the item is: file or directory. Decline an item of any other kind."
+                },
+                "name": {
+                  "type": "string",
+                  "description": "The item's file name, such as report.csv, never a path."
+                },
+                "mime": {
+                  "type": "string",
+                  "description": "The media type without parameters, such as text/csv, or inode/directory for a directory. The server determines it only for the item at index, from the name and content, and uses it to choose the block. Use it to choose a parser, and do not inspect the file to work out a different type. Left out when it is not known, as for every other item."
+                },
+                "path": {
+                  "type": "string",
+                  "description": "The item's absolute path on the machine where the block runs. Every file and directory has one. Only the item at index is known to exist. Expect any other item to be gone, changed or unreadable."
+                },
+                "size": {
+                  "type": [
+                    "null",
+                    "integer"
+                  ],
+                  "description": "The size in bytes. The file may have changed since the server read it. Left out when it is not known, as for a directory. An empty file has a size of 0."
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "additionalProperties": false
+            },
+            "description": "The items to show, in order. Send at least one. Send only one if the flavor's claim does not set many."
+          },
+          "index": {
+            "type": "integer",
+            "description": "The position in items of the item to show first, counting from 0."
+          }
+        },
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "declined": {
+            "type": "boolean",
+            "description": "True if the block declined the items and another block should be tried. This is not an error. Left out when the block accepted them."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "process": {
+      "description": "Always reports no processes. The block's program runs inside the server, not as a process of its own, and never exits the way a process does.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "last_exit": {
+            "type": [
+              "null",
+              "object"
+            ],
+            "properties": {
+              "exit_code": {
+                "type": "integer",
+                "description": "The program's exit code, or -1 if it has none, as when a signal ended it."
+              },
+              "error": {
+                "type": "string",
+                "description": "Why the program failed, such as 'exit status 1'. Left out when it exited successfully."
+              }
+            },
+            "description": "How the terminal's program exited. Null while it is still running, and for a terminal that didn't start a program of its own.",
+            "required": [
+              "exit_code"
+            ],
+            "additionalProperties": false
+          },
+          "child": {
+            "type": [
+              "null",
+              "object"
+            ],
+            "properties": {
+              "pid": {
+                "type": "integer",
+                "description": "The process ID."
+              },
+              "user_id": {
+                "type": "integer",
+                "description": "The user ID the process runs as on Unix, which shows when a command runs as another user, such as with sudo. Zero on Windows."
+              },
+              "user": {
+                "type": "string",
+                "description": "The name of the account the process runs as. Left out if it can't be looked up."
+              },
+              "name": {
+                "type": "string",
+                "description": "The file name of the executable, such as zsh. When path is left out, the system's own name for the process, which Linux limits to 15 bytes. To label a process, use the first of script, argv0, and name that is present."
+              },
+              "path": {
+                "type": "string",
+                "description": "The absolute path of the executable, with symlinks resolved. Left out if it can't be read, as for another user's process on Linux."
+              },
+              "invoked_path": {
+                "type": "string",
+                "description": "The absolute path the executable was started through, before symlinks were resolved, such as a link in a bin directory. Present only when Rex can confirm it leads to the same file as path."
+              },
+              "argv0": {
+                "type": "string",
+                "description": "The first argument as the process shows it now, such as -zsh for a login shell, cut to 256 bytes. Rex never returns the other arguments, because they can hold secrets."
+              },
+              "script": {
+                "type": "string",
+                "description": "For an interpreter such as node or python, the absolute path of the script it is running, as the user named it. Left out for other programs."
+              },
+              "cwd": {
+                "type": "string",
+                "description": "The process's working directory, as an absolute path. Left out if it can't be read, as for another user's process."
+              }
+            },
+            "description": "The process the terminal started, usually a shell. On macOS a login shell runs under login, and this describes login. Left out if there is no such process or it can't be read.",
+            "required": [
+              "pid",
+              "user_id",
+              "name"
+            ],
+            "additionalProperties": false
+          },
+          "foreground": {
+            "type": [
+              "null",
+              "object"
+            ],
+            "properties": {
+              "pid": {
+                "type": "integer",
+                "description": "The process ID."
+              },
+              "user_id": {
+                "type": "integer",
+                "description": "The user ID the process runs as on Unix, which shows when a command runs as another user, such as with sudo. Zero on Windows."
+              },
+              "user": {
+                "type": "string",
+                "description": "The name of the account the process runs as. Left out if it can't be looked up."
+              },
+              "name": {
+                "type": "string",
+                "description": "The file name of the executable, such as zsh. When path is left out, the system's own name for the process, which Linux limits to 15 bytes. To label a process, use the first of script, argv0, and name that is present."
+              },
+              "path": {
+                "type": "string",
+                "description": "The absolute path of the executable, with symlinks resolved. Left out if it can't be read, as for another user's process on Linux."
+              },
+              "invoked_path": {
+                "type": "string",
+                "description": "The absolute path the executable was started through, before symlinks were resolved, such as a link in a bin directory. Present only when Rex can confirm it leads to the same file as path."
+              },
+              "argv0": {
+                "type": "string",
+                "description": "The first argument as the process shows it now, such as -zsh for a login shell, cut to 256 bytes. Rex never returns the other arguments, because they can hold secrets."
+              },
+              "script": {
+                "type": "string",
+                "description": "For an interpreter such as node or python, the absolute path of the script it is running, as the user named it. Left out for other programs."
+              },
+              "cwd": {
+                "type": "string",
+                "description": "The process's working directory, as an absolute path. Left out if it can't be read, as for another user's process."
+              }
+            },
+            "description": "The process in the foreground, such as the shell at its prompt or the command it is running. For a wrapper such as sudo, git, or cargo, it is the command the wrapper runs. Left out if it can't be found or read.",
+            "required": [
+              "pid",
+              "user_id",
+              "name"
+            ],
+            "additionalProperties": false
+          },
+          "ancestors": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "pid": {
+                  "type": "integer",
+                  "description": "The process ID."
+                },
+                "user_id": {
+                  "type": "integer",
+                  "description": "The user ID the process runs as on Unix, which shows when a command runs as another user, such as with sudo. Zero on Windows."
+                },
+                "user": {
+                  "type": "string",
+                  "description": "The name of the account the process runs as. Left out if it can't be looked up."
+                },
+                "name": {
+                  "type": "string",
+                  "description": "The file name of the executable, such as zsh. When path is left out, the system's own name for the process, which Linux limits to 15 bytes. To label a process, use the first of script, argv0, and name that is present."
+                },
+                "path": {
+                  "type": "string",
+                  "description": "The absolute path of the executable, with symlinks resolved. Left out if it can't be read, as for another user's process on Linux."
+                },
+                "invoked_path": {
+                  "type": "string",
+                  "description": "The absolute path the executable was started through, before symlinks were resolved, such as a link in a bin directory. Present only when Rex can confirm it leads to the same file as path."
+                },
+                "argv0": {
+                  "type": "string",
+                  "description": "The first argument as the process shows it now, such as -zsh for a login shell, cut to 256 bytes. Rex never returns the other arguments, because they can hold secrets."
+                },
+                "script": {
+                  "type": "string",
+                  "description": "For an interpreter such as node or python, the absolute path of the script it is running, as the user named it. Left out for other programs."
+                },
+                "cwd": {
+                  "type": "string",
+                  "description": "The process's working directory, as an absolute path. Left out if it can't be read, as for another user's process."
+                }
+              },
+              "required": [
+                "pid",
+                "user_id",
+                "name"
+              ],
+              "additionalProperties": false
+            },
+            "description": "The processes between foreground and child, nearest first: the parent of foreground, then its parent, and so on, ending with child. Left out when foreground is child, when there are more than 16, or when one of them has exited."
+          },
+          "home": {
+            "type": "string",
+            "description": "The home directory that the terminal's program inherited, for showing and expanding ~ in paths."
+          }
+        },
+        "required": [
+          "last_exit"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "program_status": {
+      "description": "Always empty. The block's program does not report a status.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "records": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "The record's ID. A slash separates a parent from a child, as in build/test. Left out for the root record, which holds the reports that give no ID."
+                },
+                "state": {
+                  "type": "string",
+                  "description": "What the program says it is doing: 'idle', 'working', 'done', 'blocked' (waiting for the user), or 'error'. Treat a value you don't know as 'idle'."
+                },
+                "kind": {
+                  "type": "string",
+                  "description": "What a blocked program is waiting for: 'permission', 'question', or 'auth' (a password or other credential). Left out if the program didn't say. Treat a value you don't know as if it were left out."
+                },
+                "progress": {
+                  "type": [
+                    "null",
+                    "integer"
+                  ],
+                  "description": "How far along the program is, as a percentage from 0 to 100. Only working and blocked records have one, and only if the program reported it.",
+                  "minimum": 0,
+                  "maximum": 255
+                },
+                "app": {
+                  "type": "string",
+                  "description": "The program's name, such as cargo or terraform, exactly as it reported it."
+                },
+                "effective_app": {
+                  "type": "string",
+                  "description": "The name of the program the record belongs to: app if it is set, or else the app of the nearest parent record that has one. Left out if no record in the chain has an app."
+                },
+                "title": {
+                  "type": "string",
+                  "description": "A short label for the record, such as the name of a task. It comes from the program, so show it as plain text."
+                },
+                "msg": {
+                  "type": "string",
+                  "description": "One line of text describing the status. Show it as plain text. A client may shorten it but shouldn't try to interpret it."
+                },
+                "updated_at": {
+                  "type": "string",
+                  "description": "When the report arrived, by the server's clock, as an RFC 3339 timestamp.",
+                  "format": "date-time"
+                },
+                "owner": {
+                  "type": [
+                    "null",
+                    "object"
+                  ],
+                  "properties": {
+                    "pid": {
+                      "type": "integer",
+                      "description": "The process ID."
+                    },
+                    "name": {
+                      "type": "string",
+                      "description": "The process's name, found the same way as name in the result of process. Compare it as well as pid, because the system reuses process IDs."
+                    }
+                  },
+                  "description": "The terminal's foreground process when the report arrived. Left out if the server couldn't tell.",
+                  "required": [
+                    "pid",
+                    "name"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "state",
+                "updated_at"
+              ],
+              "additionalProperties": false
+            },
+            "description": "Every record, sorted by id. The root record comes first, and each parent comes before its children. Empty if no program has reported a status."
+          }
+        },
+        "required": [
+          "records"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "pwd": {
+      "description": "Get the directory that the block's program last reported, such as the folder a file browser is showing. The result is empty if the program hasn't started yet or doesn't report a directory. No process is reported as its owner.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "pwd": {
+            "type": "string",
+            "description": "The reported directory: a file:// URL when the program used OSC 7, or a plain path otherwise. Left out if no directory has been reported or a reset cleared it."
+          },
+          "owner": {
+            "type": [
+              "null",
+              "object"
+            ],
+            "properties": {
+              "pid": {
+                "type": "integer",
+                "description": "The process ID."
+              },
+              "name": {
+                "type": "string",
+                "description": "The process's name, found the same way as name in the result of process. Compare it as well as pid, because the system reuses process IDs."
+              }
+            },
+            "description": "The process that reported the directory. Left out if pwd is left out or the server couldn't tell.",
+            "required": [
+              "pid",
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "reset": {
+      "description": "Reset the terminal to its starting state and clear the screen and scrollback. The program keeps running and is asked to draw its screen again.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "actions": [
+        {
+          "name": "reset",
+          "title": "Reset Terminal",
+          "description": "Return the terminal to its starting state and clear the screen and scrollback.",
+          "category": "Pane",
+          "keywords": "terminal reset clear scrollback emulator can ris"
+        }
+      ]
+    },
+    "resize": {
+      "description": "Request a terminal size in columns and rows. It applies at once if the caller owns the block or no client does, and otherwise when the caller becomes the owner. The first size to apply starts the block's program.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "columns": {
+            "type": "integer",
+            "description": "The width in columns, that is, characters per line, from 1 to 65535.",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "rows": {
+            "type": "integer",
+            "description": "The height in rows, from 1 to 65535.",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "cell_width_px": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "description": "The width of one character cell in pixels, from 1 to 65535. Send it together with cell_height_px, or leave both out to keep the current cell size.",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "cell_height_px": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "description": "The height of one character cell in pixels, from 1 to 65535. Send it together with cell_width_px, or leave both out to keep the current cell size.",
+            "minimum": 0,
+            "maximum": 4294967295
+          }
+        },
+        "required": [
+          "columns",
+          "rows"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    "set_theme": {
+      "description": "Replace the terminal's default colors. As with resize, they apply at once if the caller owns the block or no client does, and otherwise when the caller becomes the owner.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "foreground": {
+            "type": "string",
+            "description": "The default text color, as hex RRGGBB or #RRGGBB, such as #d6deeb. Empty or left out uses the built-in color."
+          },
+          "background": {
+            "type": "string",
+            "description": "The default background color, as hex RRGGBB or #RRGGBB, such as #011627. Empty or left out uses the built-in color."
+          },
+          "cursor": {
+            "type": "string",
+            "description": "The cursor color, as hex RRGGBB or #RRGGBB, such as #80a4c2. Empty or left out uses the built-in color."
+          },
+          "palette": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Changes to the 256-color palette, each written as index=RRGGBB or index=#RRGGBB with an index from 0 to 255, such as 1=#ef5350. Colors not listed keep their built-in values."
+          },
+          "scheme": {
+            "type": "string",
+            "description": "Whether the theme is 'light' or 'dark', which programs in the terminal can ask for. If empty, the terminal decides from how bright background is, and treats no background as dark."
+          }
+        },
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    "size": {
+      "description": "Get the terminal's size, its owner, and the size each client last requested.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "columns": {
+            "type": "integer",
+            "description": "The terminal's width in columns.",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "rows": {
+            "type": "integer",
+            "description": "The terminal's height in rows.",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "cell_width_px": {
+            "type": "integer",
+            "description": "The width of one character cell in pixels.",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "cell_height_px": {
+            "type": "integer",
+            "description": "The height of one character cell in pixels.",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "owner": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The client that owns the block, whose size the terminal uses. Null if the block has no owner."
+          },
+          "desired": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "client_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The client that requested this size."
+                },
+                "columns": {
+                  "type": "integer",
+                  "description": "The requested width in columns.",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                },
+                "rows": {
+                  "type": "integer",
+                  "description": "The requested height in rows.",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                },
+                "updated_at": {
+                  "type": "string",
+                  "description": "When the server received the request, as an RFC 3339 timestamp.",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "client_id",
+                "columns",
+                "rows",
+                "updated_at"
+              ],
+              "additionalProperties": false
+            },
+            "description": "The last size each client requested, the owner's included, newest first."
+          }
+        },
+        "required": [
+          "columns",
+          "rows",
+          "cell_width_px",
+          "cell_height_px",
+          "owner",
+          "desired"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "title": {
+      "description": "Get the terminal's title. No process is reported as its owner.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "The terminal's title, as a program last set it. Empty if no title is set."
+          },
+          "owner": {
+            "type": [
+              "null",
+              "object"
+            ],
+            "properties": {
+              "pid": {
+                "type": "integer",
+                "description": "The process ID."
+              },
+              "name": {
+                "type": "string",
+                "description": "The process's name, found the same way as name in the result of process. Compare it as well as pid, because the system reuses process IDs."
+              }
+            },
+            "description": "The process that set the title, as title_changed reported it. Left out if no title is set, a reset cleared it, or the server couldn't tell.",
+            "required": [
+              "pid",
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "write": {
+      "description": "Type text into the terminal as if the user had typed it. The call returns once the text is queued, without waiting for the program to read it. If the program has stopped, it starts again and receives the text.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "string",
+            "description": "The text to type. It can hold escape sequences for keys that aren't text, such as \\u001b[A for the up arrow."
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "bytes_written": {
+            "type": "integer",
+            "description": "The number of bytes queued, which is the length of data in UTF-8 bytes, not characters."
+          }
+        },
+        "required": [
+          "bytes_written"
+        ],
+        "additionalProperties": false
+      }
+    }
+  }
+}

@@ -1,0 +1,216 @@
+{
+  "name": "com.superlogical.viewer",
+  "title": "Viewer",
+  "description": "Shows a file on the machine where the block is running.",
+  "flavors": [
+    {
+      "name": "file",
+      "flavor": "com.superlogical.viewer.file",
+      "title": "Viewer",
+      "description": "Shows one file from the machine where the block is running, as text, as hex, or as a card with its type, size, time and mode. For a folder, or a zip, tar or tar.gz archive, it lists what is inside and can show each file. It never changes the file. Drop another file on it to show that one instead.",
+      "options_schema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "The file or folder to show: an absolute path, or one starting with ~ for the home directory. On Windows, /C:/x means C:\\x. If the file does not exist or cannot be read, the block shows the reason. If path is left out, the block stays empty until its open method is called or a file is dropped on it."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ui": [
+        "terminal"
+      ],
+      "drop": [
+        "file",
+        "directory",
+        "text/plain"
+      ],
+      "open": [
+        {
+          "types": [
+            "*/*"
+          ],
+          "rank": "fallback",
+          "many": true
+        }
+      ]
+    }
+  ],
+  "api": {
+    "methods": {
+      "drop": {
+        "description": "Tells the block that items were dropped on the cell at. Leave at out for a drop with no position, such as a paste. The output is empty when the block needs nothing more. An error with the code refused means the block declined the items, and its message says why. Call it only on a block whose flavor lists drop.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "at": {
+              "type": [
+                "null",
+                "object"
+              ],
+              "properties": {
+                "x": {
+                  "type": "integer",
+                  "description": "The column, counting from 0 at the block's left edge."
+                },
+                "y": {
+                  "type": "integer",
+                  "description": "The row, counting from 0 at the block's top edge."
+                }
+              },
+              "description": "The cell the items were dropped on, counted as in a mouse event. Left out when the drop has no position, as for a paste or a picked attachment. A drop with no position is not a drop on the top left cell.",
+              "required": [
+                "x",
+                "y"
+              ],
+              "additionalProperties": false
+            },
+            "items": {
+              "type": [
+                "null",
+                "array"
+              ],
+              "items": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "description": "What the item is: file, directory or data. Treat any other value as data."
+                  },
+                  "name": {
+                    "type": "string",
+                    "description": "A single file name, such as report.pdf, never a path. Left out for data with no name."
+                  },
+                  "mime": {
+                    "type": "string",
+                    "description": "The media type without parameters, such as application/pdf. For a file it is usually guessed from the name. Left out when it is not known."
+                  },
+                  "size": {
+                    "type": [
+                      "null",
+                      "integer"
+                    ],
+                    "description": "The size in bytes. Left out when it is not known, as for a folder. An empty file has a size of 0."
+                  },
+                  "path": {
+                    "type": "string",
+                    "description": "The absolute path of the item on the machine that holds it: the source block's machine, or the client's own for an item from the client. Send it to a target only when the target block has the same host_id as that machine. Even then it is only a hint."
+                  },
+                  "data": {
+                    "type": "string",
+                    "description": "Small content such as text, base64 encoded. At most 64 KiB in total for all the items of one drag.",
+                    "contentEncoding": "base64"
+                  },
+                  "ref": {
+                    "type": "string",
+                    "description": "A data ref on the source block that serves the item's content. Never forward it to the target."
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "additionalProperties": false
+              },
+              "description": "The dropped items, from a source block's drag output or from the client's own machine. Include path only when the target block has the same host_id as the machine that holds the item. Never include ref."
+            }
+          },
+          "additionalProperties": false
+        },
+        "output_schema": {
+          "type": "object",
+          "properties": {
+            "send": {
+              "type": [
+                "null",
+                "array"
+              ],
+              "items": {
+                "type": "object",
+                "properties": {
+                  "item": {
+                    "type": "integer",
+                    "description": "The index of the item in the drop input's items."
+                  },
+                  "ref": {
+                    "type": "string",
+                    "description": "The data ref on the target block to send the item's content to."
+                  }
+                },
+                "required": [
+                  "item",
+                  "ref"
+                ],
+                "additionalProperties": false
+              },
+              "description": "The items whose content the target wants, each with the data ref to send it to. Left out when the target needs nothing more."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "open": {
+        "description": "Shows items in the block, starting with the one at index. The output is empty if the block accepts them. It sets declined if another block should be tried instead. An error with the code refused means the block can't show them, and its message says why. Call it only on a block whose flavor lists open.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "items": {
+              "type": [
+                "null",
+                "array"
+              ],
+              "items": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "description": "What the item is: file or directory. Decline an item of any other kind."
+                  },
+                  "name": {
+                    "type": "string",
+                    "description": "The item's file name, such as report.csv, never a path."
+                  },
+                  "mime": {
+                    "type": "string",
+                    "description": "The media type without parameters, such as text/csv, or inode/directory for a directory. The server determines it only for the item at index, from the name and content, and uses it to choose the block. Use it to choose a parser, and do not inspect the file to work out a different type. Left out when it is not known, as for every other item."
+                  },
+                  "path": {
+                    "type": "string",
+                    "description": "The item's absolute path on the machine where the block runs. Every file and directory has one. Only the item at index is known to exist. Expect any other item to be gone, changed or unreadable."
+                  },
+                  "size": {
+                    "type": [
+                      "null",
+                      "integer"
+                    ],
+                    "description": "The size in bytes. The file may have changed since the server read it. Left out when it is not known, as for a directory. An empty file has a size of 0."
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "additionalProperties": false
+              },
+              "description": "The items to show, in order. Send at least one. Send only one if the flavor's claim does not set many."
+            },
+            "index": {
+              "type": "integer",
+              "description": "The position in items of the item to show first, counting from 0."
+            }
+          },
+          "additionalProperties": false
+        },
+        "output_schema": {
+          "type": "object",
+          "properties": {
+            "declined": {
+              "type": "boolean",
+              "description": "True if the block declined the items and another block should be tried. This is not an error. Left out when the block accepted them."
+            }
+          },
+          "additionalProperties": false
+        }
+      }
+    }
+  }
+}

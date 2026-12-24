@@ -45,6 +45,8 @@ func (w *ModelWindow) Label() string { return Val(w.View.Label) }
 type ModelBlock struct {
 	ID    string
 	Label string
+	// Kind is what the block is; the zero Kind is a shell.
+	Kind  Kind
 	Title string
 	// Pwd is the directory as pwd_changed carries it, file://host/path, or ""
 	// when it is not known.

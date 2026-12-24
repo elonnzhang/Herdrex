@@ -3,6 +3,7 @@ package backend
 import (
 	"encoding/json"
 	"math"
+	"slices"
 
 	"github.com/elonnzhang/herdrex/pkg/rex"
 )
@@ -10,6 +11,12 @@ import (
 // LayoutOf reads the layout of a create request, a shell block when it is
 // left out and not required, and checks the tree.
 func LayoutOf(raw json.RawMessage, required bool) (P, error) {
+	return LayoutWith(raw, required)
+}
+
+// LayoutWith is LayoutOf for a backend whose blocks may also be of the
+// flavors named, beside the shell.
+func LayoutWith(raw json.RawMessage, required bool, flavors ...string) (P, error) {
 	if len(raw) == 0 || string(raw) == "null" {
 		if required {
 			return nil, badRequest("layout is required")
@@ -20,18 +27,18 @@ func LayoutOf(raw json.RawMessage, required bool) (P, error) {
 	if err := json.Unmarshal(raw, &n); err != nil || n == nil {
 		return nil, badRequest("layout must be an object")
 	}
-	if err := checkLayout(n); err != nil {
+	if err := checkLayout(n, flavors); err != nil {
 		return nil, err
 	}
 	return n, nil
 }
 
 // checkLayout checks a layout tree: block nodes may ask only for the shell
-// flavor, and split nodes need a direction, a ratio inside (0, 1) and both
-// sides.
-func checkLayout(n P) error {
+// flavor or one of flavors, and split nodes need a direction, a ratio inside
+// (0, 1) and both sides.
+func checkLayout(n P, flavors []string) error {
 	if blk := n.Obj("block"); blk != nil {
-		if f := blk.Str("flavor"); f != "" && f != rex.ShellFlavor {
+		if f := blk.Str("flavor"); f != "" && f != rex.ShellFlavor && !slices.Contains(flavors, f) {
 			return rex.NewError(rex.CodeNotFound, "no creator provides flavor "+f, 404)
 		}
 		return nil
@@ -49,10 +56,10 @@ func checkLayout(n P) error {
 	if sp.Obj("before") == nil || sp.Obj("after") == nil {
 		return badRequest("split needs before and after")
 	}
-	if err := checkLayout(sp.Obj("before")); err != nil {
+	if err := checkLayout(sp.Obj("before"), flavors); err != nil {
 		return err
 	}
-	return checkLayout(sp.Obj("after"))
+	return checkLayout(sp.Obj("after"), flavors)
 }
 
 // FirstBlockNode is the block of a layout tree's first leaf.
