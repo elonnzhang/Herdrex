@@ -44,6 +44,11 @@ type Backend struct {
 	// Procs reads the path and ancestors of a foreground process on this
 	// machine, once per process.
 	Procs backend.Procs
+	// ViewerProgram is the command viewer blocks run, herdrex view, and
+	// ViewerDir the folder of their control sockets. New sets this binary's;
+	// with either empty, hc makes no viewers.
+	ViewerProgram []string
+	ViewerDir     string
 
 	home    string
 	git     *backend.GitCache
@@ -131,6 +136,7 @@ func New(hcClient *hcctl.Client, coreID, scopeMachine string) *Backend {
 		hubs:         map[string]*termHub{},
 		hubTurns:     map[string]chan struct{}{},
 	}
+	b.ViewerProgram, b.ViewerDir = defaultViewer()
 	b.track = backend.NewTracker(b.Owner, backend.TrackerOptions{})
 	b.Version, b.HostID = Version, ids.HostID
 	return b

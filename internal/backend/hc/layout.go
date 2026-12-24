@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/elonnzhang/herdrex/internal/backend"
-	"github.com/elonnzhang/herdrex/pkg/rex"
 )
 
 // layoutNode is an incremental BSP tree node stored in bridge memory (and
@@ -519,7 +518,7 @@ func (ws *windowState) buildWindow(ids *backend.IDs, w *ResolvedWindow) backend.
 	for _, f := range ws.Floats {
 		floating[f.PaneID] = true
 	}
-	creator, flavor, host := backend.Ptr(rex.TerminalCreator), backend.Ptr(rex.ShellFlavor), backend.Ptr(ids.HostID)
+	host := backend.Ptr(ids.HostID)
 	byAddr := make(map[string]backend.BlockInfo, len(w.Blocks))
 	tiledBlocks := make([]backend.BlockInfo, 0, len(w.Blocks))
 	for _, blk := range w.Blocks {
@@ -527,9 +526,11 @@ func (ws *windowState) buildWindow(ids *backend.IDs, w *ResolvedWindow) backend.
 		rb := backend.BlockInfo{
 			BlockID:     backend.Ptr(bid),
 			Label:       backend.Optional(blk.Label),
-			CreatorName: creator,
-			Flavor:      flavor,
+			CreatorName: backend.Ptr(blk.Kind.Creator),
+			Flavor:      backend.Ptr(blk.Kind.Flavor),
 			HostID:      host,
+			Ui:          blk.Kind.UI,
+			Drop:        blk.Kind.Drop,
 		}
 		byAddr[blk.Addr] = rb
 		if !floating[blk.Addr] {

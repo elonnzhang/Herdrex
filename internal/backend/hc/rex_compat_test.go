@@ -129,8 +129,12 @@ func TestRexHelpParity(t *testing.T) {
 			!slices.ContainsFunc(h.Methods, func(m method) bool { return m.Name == "client.perform" }) {
 			t.Fatal("help.all did not match registered control methods")
 		}
-		if len(h.BlockTypes) != 1 || h.BlockTypes[0].Creator != rex.TerminalCreator {
-			t.Fatal("help.all did not advertise terminal creator")
+		// hc makes viewers too, listed after the terminal as Rex lists them.
+		if len(h.BlockTypes) != 2 || h.BlockTypes[0].Creator != rex.TerminalCreator || h.BlockTypes[1].Creator != rex.ViewerCreator {
+			t.Fatal("help.all did not advertise the terminal and viewer creators")
+		}
+		if !slices.ContainsFunc(h.BlockTypes[1].Methods, func(m method) bool { return m.Name == "open" }) {
+			t.Fatal("help.all missing the viewer's open method")
 		}
 		if !slices.ContainsFunc(h.BlockTypes[0].Methods, func(m method) bool { return m.Name == "upload_begin" && len(m.ArgsSchema) > 0 }) {
 			t.Fatal("help.all missing upload_begin terminal method")

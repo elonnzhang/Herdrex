@@ -13,6 +13,7 @@ import (
 
 	"github.com/elonnzhang/herdrex/internal/backend"
 	hcctl "github.com/elonnzhang/herdrex/pkg/hc"
+	"github.com/elonnzhang/herdrex/pkg/rex"
 )
 
 // ResolvedBlock is one live hc terminal positioned inside a ResolvedWindow.
@@ -23,6 +24,7 @@ type ResolvedBlock struct {
 	Label    string // Rex block label
 	Depth    int    // depth below effective window root (0 = root)
 	RootAddr string // effective root terminal address
+	Kind     backend.Kind
 }
 
 // ResolvedWindow groups a root terminal (or rex.window / herdr.tab group) and
@@ -191,6 +193,7 @@ func Resolve(terminals []hcctl.Terminal, machines []hcctl.Machine, scope string,
 			Label:    lbl,
 			Depth:    len(lin.chain),
 			RootAddr: lin.root,
+			Kind:     kindOf(t),
 		})
 	}
 
@@ -346,6 +349,9 @@ func blockDisplayLabel(t hcctl.Terminal, chain []string, live map[string]hcctl.T
 	if custom := t.Labels["rex.label"]; custom != "" {
 		return custom
 	}
+	if l := kindOf(t).Label; l != "" {
+		return l
+	}
 	if len(chain) >= 2 {
 		parts := make([]string, 0, len(chain))
 		for _, a := range chain {
@@ -459,6 +465,13 @@ func (b *Backend) modelBlockLocked(blk ResolvedBlock) backend.ModelBlock {
 		Foreground: fg,
 		Ancestors:  ancestors,
 		Status:     b.statusRecordLocked(t),
+		Kind:       blk.Kind,
+	}
+	if blk.Kind.Creator == rex.ViewerCreator {
+		// A viewer shows its file as the title, and has no directory or
+		// process for Rex to follow.
+		mb.Foreground, mb.Ancestors, mb.Status = nil, nil, nil
+		return mb
 	}
 	if d := pwdOf(t); d != "" {
 		mb.Pwd = b.pwdURL(t.MachineName(), d)

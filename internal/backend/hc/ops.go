@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/url"
 	"os"
@@ -60,11 +61,16 @@ type spawnSpec struct {
 	theme        map[string]any
 	size         *backend.Size
 	initialInput string
+	labels       map[string]string // more labels for the terminal, such as a viewer's
+	viewer       bool              // the terminal runs a viewer block
 }
 
 func (b *Backend) leafSpawnSpec(ctx context.Context, n backend.P, fallbackCWD, machine string) spawnSpec {
 	var spec spawnSpec
 	blk := backend.FirstBlockNode(n)
+	if blk.Str("flavor") == rex.ViewerFlavor {
+		return b.viewerSpawnSpec(ctx, blk, fallbackCWD)
+	}
 	opts := blk.Obj("options")
 	if opts == nil {
 		spec.cwd = fallbackCWD
@@ -217,6 +223,16 @@ func (b *Backend) spawnTerminal(ctx context.Context, machine string, spec spawnS
 }
 
 func (b *Backend) spawnTerminalFull(ctx context.Context, machine string, spec spawnSpec, labels map[string]string) (addr, cwd string, err error) {
+	if err := b.checkViewerMachine(spec, machine); err != nil {
+		return "", "", err
+	}
+	if len(spec.labels) > 0 {
+		labels = maps.Clone(labels)
+		if labels == nil {
+			labels = map[string]string{}
+		}
+		maps.Copy(labels, spec.labels)
+	}
 	runCWD := spec.cwd
 	if runCWD == "" && machine == "" {
 		runCWD = b.defaultCWD("")
@@ -524,7 +540,7 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 	}
 	var specs []winSpec
 	for _, iw := range p.InitialWindows {
-		layout, err := backend.LayoutOf(iw.Layout, false)
+		layout, err := b.layoutOf(iw.Layout, false)
 		if err != nil {
 			return nil, err
 		}
@@ -805,7 +821,7 @@ func (b *Backend) SessionNewWindow(ctx context.Context, c *server.Client, p *bac
 	if err != nil {
 		return nil, err
 	}
-	layout, err := backend.LayoutOf(p.Layout, false)
+	layout, err := b.layoutOf(p.Layout, false)
 	if err != nil {
 		return nil, err
 	}
@@ -1134,7 +1150,7 @@ func (b *Backend) SessionNewSplit(ctx context.Context, c *server.Client, p *back
 	if p.Side != "before" && p.Side != "after" {
 		return nil, badRequest(`side must be "before" or "after"`)
 	}
-	layout, err := backend.LayoutOf(p.Layout, true)
+	layout, err := b.layoutOf(p.Layout, true)
 	if err != nil {
 		return nil, err
 	}
@@ -1354,8 +1370,10 @@ func (b *Backend) placement(w *World, blk ResolvedBlock) backend.SessionDescribe
 	return backend.SessionDescribeBlockResultBlockInfo{
 		BlockID:     &bid,
 		Label:       blk.Label,
-		CreatorName: backend.Ptr(rex.TerminalCreator),
-		Flavor:      backend.Ptr(rex.ShellFlavor),
+		CreatorName: backend.Ptr(blk.Kind.Creator),
+		Flavor:      backend.Ptr(blk.Kind.Flavor),
+		Ui:          blk.Kind.UI,
+		Drop:        blk.Kind.Drop,
 		HostID:      backend.Ptr(b.IDs.HostID),
 		Placement:   "placed",
 		WindowID:    backend.Ptr(b.IDs.Rex("window", w.WinOf[blk.Addr])),
@@ -1383,6 +1401,9 @@ func (b *Backend) SessionDescribeBlock(ctx context.Context, _ *server.Client, p 
 		return nil, err
 	}
 	api := b.creator.API
+	if w.ByAddr[addr].Kind.Creator == rex.ViewerCreator {
+		api = backend.ViewerBlockAPI()
+	}
 	return &backend.SessionDescribeBlockResult{
 		Block: b.placement(w, *w.ByAddr[addr]),
 		API:   &api,
@@ -1901,7 +1922,7 @@ func (b *Backend) SessionNewLayer(ctx context.Context, c *server.Client, p *back
 	if err != nil {
 		return nil, err
 	}
-	layout, err := backend.LayoutOf(p.Layout, false)
+	layout, err := b.layoutOf(p.Layout, false)
 	if err != nil {
 		return nil, err
 	}
