@@ -148,6 +148,7 @@ func command() *cobra.Command {
 	cmd.AddCommand(stopCommand())
 	cmd.AddCommand(restartCommand())
 	cmd.AddCommand(rexCommand())
+	cmd.AddCommand(viewCommand())
 	return cmd
 }
 
