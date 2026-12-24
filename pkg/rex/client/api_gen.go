@@ -21,6 +21,7 @@ func (c *Conn) initServices() {
 	c.Hosts = HostsClient{c: c}
 	c.Target = TargetClient{c: c}
 	c.Terminals = TerminalClient{c: c}
+	c.Viewers = ViewerClient{c: c}
 }
 
 // ServerClient calls server status, version, identity, and help methods.
@@ -1037,6 +1038,9 @@ func (s TargetClient) Complete(ctx context.Context, p *api.TargetCompleteParams)
 // TerminalClient calls terminal block methods via block.method.
 type TerminalClient struct{ c *Conn }
 
+// ViewerClient calls viewer block methods via block.method.
+type ViewerClient struct{ c *Conn }
+
 // BlobRead calls com.superlogical.terminal.blob_read via block.method.
 func (s TerminalClient) BlobRead(ctx context.Context, t api.BlockTarget, p *api.TerminalBlobReadParams) (*api.TerminalBlobReadResult, error) {
 	var args any = p
@@ -1290,6 +1294,34 @@ func (s TerminalClient) Write(ctx context.Context, t api.BlockTarget, p *api.Ter
 	}
 	req := map[string]any{"session_id": t.SessionID, "block_id": t.BlockID, "method": "write", "args": args}
 	var out api.TerminalWriteResult
+	if err := s.c.Call(ctx, "block.method", req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// Drop calls com.superlogical.viewer.drop via block.method.
+func (s ViewerClient) Drop(ctx context.Context, t api.BlockTarget, p *api.ViewerDropParams) (*api.ViewerDropResult, error) {
+	var args any = p
+	if p == nil {
+		args = map[string]any{}
+	}
+	req := map[string]any{"session_id": t.SessionID, "block_id": t.BlockID, "method": "drop", "args": args}
+	var out api.ViewerDropResult
+	if err := s.c.Call(ctx, "block.method", req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// Open calls com.superlogical.viewer.open via block.method.
+func (s ViewerClient) Open(ctx context.Context, t api.BlockTarget, p *api.ViewerOpenParams) (*api.ViewerOpenResult, error) {
+	var args any = p
+	if p == nil {
+		args = map[string]any{}
+	}
+	req := map[string]any{"session_id": t.SessionID, "block_id": t.BlockID, "method": "open", "args": args}
+	var out api.ViewerOpenResult
 	if err := s.c.Call(ctx, "block.method", req, &out); err != nil {
 		return nil, err
 	}

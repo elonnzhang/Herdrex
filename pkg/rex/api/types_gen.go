@@ -1426,6 +1426,23 @@ type TerminalWriteParams struct {
 	Data string `json:"data"`
 }
 
+type ViewerOpenParams struct {
+	Items []ViewerOpenParamsItem `json:"items,omitempty"`
+	Index *int64                 `json:"index,omitempty"`
+}
+
+type ViewerOpenParamsItem struct {
+	Kind string  `json:"kind"`
+	Name *string `json:"name,omitempty"`
+	Mime *string `json:"mime,omitempty"`
+	Path *string `json:"path,omitempty"`
+	Size *int64  `json:"size,omitempty"`
+}
+
+type ViewerOpenResult struct {
+	Declined *bool `json:"declined,omitempty"`
+}
+
 type HelpAllResult = json.RawMessage
 
 type ServerPairingConfirmResult = ServerPairingCloseResult
@@ -1519,3 +1536,7 @@ type TerminalClipboardReadParams = TerminalBlobReadParams
 type TerminalClipboardReadResult = TerminalBlobReadResult
 
 type TerminalWriteResult = TerminalInputResult
+
+type ViewerDropParams = TerminalDropParams
+
+type ViewerDropResult = TerminalDropResult

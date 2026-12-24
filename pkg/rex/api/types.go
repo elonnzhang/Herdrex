@@ -18,6 +18,9 @@ type Method struct {
 	ServedBy string
 	// BlockMethod is set for the methods block.method invokes.
 	BlockMethod bool
+	// Creator is the block creator whose blocks a block method serves, such
+	// as com.superlogical.terminal.
+	Creator string
 	// Since is the API revision that added the call; 0 when it is at or
 	// before APIMinRevision. Older connections get revision_too_low.
 	Since int

@@ -403,3 +403,11 @@ func (Unsupported) TerminalUploadBegin(context.Context, *Client, api.BlockTarget
 func (Unsupported) TerminalWrite(context.Context, *Client, api.BlockTarget, *api.TerminalWriteParams) (*api.TerminalWriteResult, error) {
 	return nil, notSupported("com.superlogical.terminal.write")
 }
+
+func (Unsupported) ViewerDrop(context.Context, *Client, api.BlockTarget, *api.ViewerDropParams) (*api.ViewerDropResult, error) {
+	return nil, notSupported("com.superlogical.viewer.drop")
+}
+
+func (Unsupported) ViewerOpen(context.Context, *Client, api.BlockTarget, *api.ViewerOpenParams) (*api.ViewerOpenResult, error) {
+	return nil, notSupported("com.superlogical.viewer.open")
+}

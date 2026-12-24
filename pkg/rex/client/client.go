@@ -97,6 +97,7 @@ type Conn struct {
 	Hosts     HostsClient
 	Target    TargetClient
 	Terminals TerminalClient
+	Viewers   ViewerClient
 
 	base          string       // ws:// or wss:// URL of the server
 	http          *http.Client // dials the Unix socket or custom transport, or nil

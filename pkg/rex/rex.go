@@ -24,10 +24,13 @@ const (
 	MaxMessageBytes = 1 << 20 // limits.max_message_bytes, counted uncompressed
 )
 
-// The terminal block creator and its shell flavor.
+// The terminal block creator and its shell flavor, and the viewer block
+// creator and its file flavor.
 const (
 	TerminalCreator = "com.superlogical.terminal"
 	ShellFlavor     = "com.superlogical.terminal.shell"
+	ViewerCreator   = "com.superlogical.viewer"
+	ViewerFlavor    = "com.superlogical.viewer.file"
 )
 
 // Error codes. Clients branch on the code and treat

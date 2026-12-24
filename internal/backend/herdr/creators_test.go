@@ -36,7 +36,7 @@ func TestCreatorEvents(t *testing.T) {
 	listedMethods := slices.Sorted(maps.Keys(r.Creators[0].API.Methods))
 	var wantMethods []string
 	for _, m := range api.Methods {
-		if m.BlockMethod {
+		if m.BlockMethod && m.Creator == rex.TerminalCreator {
 			wantMethods = append(wantMethods, strings.TrimPrefix(m.Rex, rex.TerminalCreator+"."))
 		}
 	}

@@ -254,3 +254,12 @@ type TerminalHandler interface {
 	// com.superlogical.terminal.write
 	TerminalWrite(ctx context.Context, c *Client, t api.BlockTarget, p *api.TerminalWriteParams) (*api.TerminalWriteResult, error)
 }
+
+// ViewerHandler serves the block methods of viewer blocks that are the
+// viewer's own. A viewer block's terminal methods go to TerminalHandler.
+type ViewerHandler interface {
+	// com.superlogical.viewer.drop
+	ViewerDrop(ctx context.Context, c *Client, t api.BlockTarget, p *api.ViewerDropParams) (*api.ViewerDropResult, error)
+	// com.superlogical.viewer.open
+	ViewerOpen(ctx context.Context, c *Client, t api.BlockTarget, p *api.ViewerOpenParams) (*api.ViewerOpenResult, error)
+}

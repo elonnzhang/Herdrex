@@ -20,6 +20,7 @@ type Backend interface {
 	HostsHandler
 	TargetHandler
 	TerminalHandler
+	ViewerHandler
 	Data
 	Hooks
 }

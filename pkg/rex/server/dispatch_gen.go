@@ -885,3 +885,26 @@ var blockMethods = map[string]func(b Backend) blockHandler{
 		}
 	},
 }
+
+// viewerMethods serve the viewer's own block methods, by method name, with
+// the call's args as raw.
+var viewerMethods = map[string]func(b Backend) blockHandler{
+	"drop": func(b Backend) blockHandler {
+		return func(ctx context.Context, c *Client, t api.BlockTarget, raw json.RawMessage) (any, error) {
+			p := new(api.ViewerDropParams)
+			if err := decode(raw, p); err != nil {
+				return nil, err
+			}
+			return result(b.ViewerDrop(ctx, c, t, p))
+		}
+	},
+	"open": func(b Backend) blockHandler {
+		return func(ctx context.Context, c *Client, t api.BlockTarget, raw json.RawMessage) (any, error) {
+			p := new(api.ViewerOpenParams)
+			if err := decode(raw, p); err != nil {
+				return nil, err
+			}
+			return result(b.ViewerOpen(ctx, c, t, p))
+		}
+	},
+}

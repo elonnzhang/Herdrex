@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"strings"
 
 	"github.com/elonnzhang/herdrex/pkg/rex"
 	"github.com/elonnzhang/herdrex/pkg/rex/api"
@@ -78,12 +77,13 @@ func (s *Server) Register(b Backend, opts ...RegisterOption) error {
 			s.HandleSince(m.Rex, m.Since, h)
 		}
 	}
-	blocks := make(map[string]blockHandler, len(blockMethods))
-	for name, h := range blockMethods {
-		blocks[name] = h(b)
-		s.Handle(rex.TerminalCreator+"."+name, topLevel(blocks[name]))
+	blocks := blocksOf(b)
+	for creator, methods := range blocks {
+		for name := range methods {
+			s.Handle(creator+"."+name, topLevel(routed(b, blocks, creator+"."+name)))
+		}
 	}
-	s.Handle("block.method", blockMethod(blocks))
+	s.Handle("block.method", blockMethod(b, blocks))
 	catalog := api.HelpJSON
 	if cfg.hasHelp {
 		catalog = cfg.help
@@ -94,23 +94,35 @@ func (s *Server) Register(b Backend, opts ...RegisterOption) error {
 	return nil
 }
 
-// DispatchBlockMethod invokes one terminal block method on b by name (with or
-// without the com.superlogical.terminal. prefix). Unknown methods return a
-// *rex.Error with code rex.CodeMethodNotFound.
+// DispatchBlockMethod invokes one block method on block t of b by name, with
+// or without its creator's prefix. A method the block's creator does not
+// serve returns a *rex.Error with code rex.CodeMethodNotFound.
 func DispatchBlockMethod(ctx context.Context, b Backend, c *Client, t api.BlockTarget, method string, args json.RawMessage) (any, error) {
 	if err := checkObject(args); err != nil {
 		return nil, badRequest("args must be an object")
 	}
-	h := blockMethods[strings.TrimPrefix(method, rex.TerminalCreator+".")]
-	if h == nil {
-		return nil, rex.NewError(rex.CodeMethodNotFound, "block method not supported: "+method, 404)
-	}
-	return h(b)(ctx, c, t, args)
+	return routed(b, blocksOf(b), method)(ctx, c, t, args)
 }
 
-// blockMethod serves block.method: the method names a terminal block method,
-// with or without the creator prefix, and args are its arguments.
-func blockMethod(blocks map[string]blockHandler) Handler {
+// routed serves method on whichever block it is called for, by that block's
+// creator.
+func routed(b Backend, blocks blockTable, method string) blockHandler {
+	return func(ctx context.Context, c *Client, t api.BlockTarget, args json.RawMessage) (any, error) {
+		creator, err := creatorOf(ctx, b, c, t)
+		if err != nil {
+			return nil, err
+		}
+		h := blocks.find(creator, method)
+		if h == nil {
+			return nil, rex.NewError(rex.CodeMethodNotFound, "block method not supported: "+method, 404)
+		}
+		return h(ctx, c, t, args)
+	}
+}
+
+// blockMethod serves block.method: the method names a method of the block's
+// creator, with or without the creator's prefix, and args are its arguments.
+func blockMethod(b Backend, blocks blockTable) Handler {
 	return func(ctx context.Context, c *Client, raw json.RawMessage) (any, error) {
 		var p struct {
 			SessionID string          `json:"session_id"`
@@ -124,11 +136,7 @@ func blockMethod(blocks map[string]blockHandler) Handler {
 		if err := checkObject(p.Args); err != nil {
 			return nil, badRequest("args must be an object")
 		}
-		h := blocks[strings.TrimPrefix(p.Method, rex.TerminalCreator+".")]
-		if h == nil {
-			return nil, rex.NewError(rex.CodeMethodNotFound, "block method not supported: "+p.Method, 404)
-		}
-		return h(ctx, c, api.BlockTarget{SessionID: p.SessionID, BlockID: p.BlockID}, p.Args)
+		return routed(b, blocks, p.Method)(ctx, c, api.BlockTarget{SessionID: p.SessionID, BlockID: p.BlockID}, p.Args)
 	}
 }
 
