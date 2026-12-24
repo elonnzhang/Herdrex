@@ -160,7 +160,23 @@ func (b *Backend) checkViewerMachine(spec spawnSpec, machine string) error {
 	if machine != "" {
 		return rex.NewError(rex.CodeRefused, "a viewer runs only on the machine Herdrex runs on, not on "+machine, 403)
 	}
-	return os.MkdirAll(b.ViewerDir, 0o700)
+	return privateDir(b.ViewerDir)
+}
+
+// privateDir makes dir if it is missing and checks that it is this user's
+// alone: a folder, not a link, that no one else may enter.
+func privateDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return rex.NewError(rex.CodeInternal, "making the viewer folder: "+err.Error(), 500)
+	}
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		return rex.NewError(rex.CodeInternal, "the viewer folder: "+err.Error(), 500)
+	}
+	if !fi.IsDir() || fi.Mode().Perm()&0o077 != 0 || !ownedByMe(fi) {
+		return rex.NewError(rex.CodeInternal, fmt.Sprintf("the viewer folder %s must be a folder of this user's that others cannot open, with mode 0700", dir), 500)
+	}
+	return nil
 }
 
 // BlockCreator names the creator of block t: the viewer's for a viewer, the

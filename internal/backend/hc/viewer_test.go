@@ -31,7 +31,13 @@ func newViewerRig(t *testing.T) *viewerRig {
 	t.Helper()
 	fs, b, ts := startTestBackend(t, "")
 	b.ViewerProgram = []string{"/usr/local/bin/herdrex", "view"}
-	b.ViewerDir = t.TempDir()
+	// Not t.TempDir: socket paths must stay under 104 bytes on macOS.
+	vdir, err := os.MkdirTemp("/tmp", "hxv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(vdir) })
+	b.ViewerDir = filepath.Join(vdir, "v")
 	t1 := fs.AddTerminal(hcctl.Terminal{Name: "main", CWD: "/tmp/projA", Argv: []string{"zsh"}})
 	if err := b.Refresh(t.Context()); err != nil {
 		t.Fatal(err)
@@ -485,5 +491,28 @@ func TestViewerDrop(t *testing.T) {
 	}
 	if err := drop(map[string]any{"kind": "file", "name": "far.txt", "size": 3}); !rex.IsErrorCode(err, rex.CodeRefused) {
 		t.Errorf("a file without a path: %v, want refused until Herdrex receives drops", err)
+	}
+}
+
+// The control sockets' folder must be this user's alone: in a shared /tmp
+// another user could make it first and hand out their own sockets.
+func TestViewerDirMustBePrivate(t *testing.T) {
+	r := newViewerRig(t)
+	open := filepath.Join(t.TempDir(), "v")
+	if err := os.Mkdir(open, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	os.Chmod(open, 0o777)
+	link := filepath.Join(t.TempDir(), "link")
+	os.Symlink(t.TempDir(), link)
+	for _, dir := range []string{open, link} {
+		r.b.ViewerDir = dir
+		err := r.rc.Call(t.Context(), "session.new_split", map[string]any{
+			"session_id": r.sid, "anchor_id": r.shell, "direction": "horizontal", "side": "after",
+			"layout": map[string]any{"block": map[string]any{"flavor": rex.ViewerFlavor}},
+		}, nil)
+		if !rex.IsErrorCode(err, rex.CodeInternal) || !strings.Contains(err.Error(), dir) {
+			t.Errorf("viewer folder %s: %v, want internal naming it", dir, err)
+		}
 	}
 }
