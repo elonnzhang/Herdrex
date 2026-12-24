@@ -1,6 +1,6 @@
 # Rex / herdr / hc / tmux 能力差异矩阵与演进评估
 
-本文以当前代码库对应的 **Rex Server 1.0.1（API revision 31，最低兼容 revision 7）** 为基准，逐一梳理原生 **Rex** 与 Herdrex 三个后端（**herdr** 0.9.5、**hc** / herdr-core、**tmux** 3.2+）之间的真实能力差异，并给出逐项的 **可行性、优先级（必要性）与核心技术难点** 评估：涵盖全部 **102 个公开 API**（82 个 Control API + 20 个 Terminal Block API）、2 个 Snapshot 通道新 API、11 个终端创建参数（Spawn Options）、5 种输入事件、11 种输出事件以及 Data Plane 与系统级能力。
+本文以 **Rex Server 1.0.1（API revision 31，最低兼容 revision 7）** 为基准，逐一梳理原生 **Rex** 与 Herdrex 三个后端（**herdr** 0.9.5、**hc** / herdr-core、**tmux** 3.2+）之间的真实能力差异，并给出逐项的 **可行性、优先级（必要性）与核心技术难点** 评估：涵盖 1.0.1 的全部 **102 个公开 API**（82 个 Control API + 20 个 Terminal Block API）。Herdrex 现已跟进 **Rex 1.1.0-preview.2（API revision 64）**，新增的 4 个 API 与字段见 [§3.1](#31-rex-110-preview2-新增)、2 个 Snapshot 通道新 API、11 个终端创建参数（Spawn Options）、5 种输入事件、11 种输出事件以及 Data Plane 与系统级能力。
 
 > **说明**：本文面向 Herdrex 当前代码实现（`pkg/rex/server`、`internal/backend/common`、`internal/backend/herdr`、`internal/backend/hc`、`internal/backend/tmux`、`pkg/{herdr,hc,tmux}`），所有状态标注与缺陷说明均经源码逐行核实。
 
@@ -67,19 +67,19 @@
 
 | # | API | 实现层 | Rex | herdr | hc | tmux | 可行性 / 优先级 | 差异说明与核心难点 |
 |---:|---|---|---|---|---|---|---|---|
-| 1 | `server.status` | 各自后端 | ✅ | ✅ | ✅ | ✅ | 已完整 / — | 返回 PID、`instance_id`、`host_id`、`started_at`、`session_count`、API rev 31/min 7、监听地址；`tailscale.state` 固定 `"disabled"`（`--ts` 复用宿主机网卡，非内嵌 `tsnet`） |
-| 2 | `server.version` | `common` | ✅ | ✅ | ✅ | ✅ | 已完整 / — | 返回 `herdrex*` 版本、VCS 构建信息、平台与 API rev 31/min 7 |
+| 1 | `server.status` | 各自后端 | ✅ | ✅ | ✅ | ✅ | 已完整 / — | 返回 PID、`instance_id`、`host_id`、`started_at`、`session_count`、API rev 64/min 7、监听地址；`tailscale.state` 固定 `"disabled"`（`--ts` 复用宿主机网卡，非内嵌 `tsnet`） |
+| 2 | `server.version` | `common` | ✅ | ✅ | ✅ | ✅ | 已完整 / — | 返回 `herdrex*` 版本、VCS 构建信息、平台与 API rev 64/min 7 |
 | 3 | `server.whoami` | `pkg/rex/server` | ✅ | ✅ | ✅ | ✅ | 已完整 / — | 返回当前连接的 `{principal, account}`（符合 Rex schema；`client_id`/`label`/`connected_at` 属于 `client.list`）。无认证体系，`principal.kind` 恒为 `"anonymous"` |
 | 4 | `server.stop` | 各自后端 | ✅ | ❌ | ❌ | ❌ | 可完整实现 / P3-WontFix | 先校验 `if_idle`（有会话或 >1 客户端返 `409 conflict`）再返 `not_supported`。**难点/取舍**：无鉴权网络监听下暴露远端停服存在安全风险，且在 `--multi-host` 与宿主复用器间存在语义歧义，应在本机执行 `herdrex stop` |
 | 5 | `server.config_reload` | `common` | ✅ | ⚠️ | ⚠️ | ⚠️ | 架构不适用 / P3-WontFix | 无 `init.lua` 配置；仅递增 `config_generation` 并广播空 `keymap_changed`（`hash=""`）。透传重载宿主 `.tmux.conf`/`config.toml` 语义不匹配且有意外副作用 |
 | 6 | `help.all` | `pkg/rex/server` | ✅ | ✅ | ✅ | ✅ | 已完整 / — | 返回按已注册 handler 过滤的内嵌 `rex-help.json`（同步提供 HTTP `/api/help` 与 `/llms.txt`） |
 
-#### 附注：Snapshot 通道新增 API（2 个，未收录于 API rev 31，三后端均返 `method_not_found`）
+#### 附注：Rex 1.1 新增 Control API（2 个，API rev 31 没有，三后端均返 `not_supported`）
 
 | API | 现状 | 可行性 / 优先级 | 说明与核心难点 |
 |---|---|---|---|
-| `server.plugin_restart` | 未注册（`method_not_found`） | 架构不适用 / P3-WontFix | Herdrex 不运行 Rex 服务端插件宿主进程，无重启目标；待稳定版 schema 收录后再按需注册返回 `not_supported` |
-| `session.open_items` | 未注册（`method_not_found`） | 上游阻塞或架构不适用 / P3-WontFix | 属于 Rex.app 非终端打开项生态且 rev 31 尚无正式 schema；与纯终端复用器（herdr/hc/tmux）无直接映射 |
+| `server.plugin_restart` | `not_supported`（rev 44 起；更低 revision 返 `revision_too_low`） | 架构不适用 / P3-WontFix | Herdrex 不运行 Rex 服务端插件宿主进程，无重启目标 |
+| `session.open_items` | `not_supported`（rev 59 起；更低 revision 返 `revision_too_low`） | 上游阻塞或架构不适用 / P3-WontFix | 原生 Rex 按文件类型新开 `com.superlogical.viewer` 等非终端 block 打开文件或目录；纯终端复用器（herdr/hc/tmux）没有对应的 block |
 
 ---
 
@@ -155,10 +155,10 @@
 | 44 | `session.new_block` | Idempotent | 各自后端 | ✅ | ❌ | ❌ | ❌ | 上游阻塞 / P3-WontFix | 原生 Rex 可建不属任何窗口的游离 block；三后端均返 `not_supported`。强行用隐藏 tab/window 模拟会污染原生 Herdr/tmux UI 且破坏 `hc` 拓扑模型 |
 | 45 | `block.close` | — | 各自后端 | ✅ | ✅ | ✅ | ✅ | 已完整 / — | 支持 `keep_last`（409 conflict）、清 `Common` 状态；`hc` 关闭前 `pinWindowSiblings` 防窗口分裂；`tmux` 关闭最后平铺块自动 dock 首浮层保 `window_id`；三者忽略 `undoable` |
 | 46 | `block.event` | — | 各自后端 | ✅ | 🟡 | 🟡 | 🟡 | 可部分增强 / **P1** | 转发 5 种输入事件，详见 §5.1（`herdr` 修饰功能键丢失与 `paste` 缺 bracketed paste、`tmux`/`hc` 缺 DECCKM/CSI u 与 `focus` 边界） |
-| 47 | `block.method` | — | `pkg/rex/server` | ✅ | ✅ | ✅ | ✅ | 已完整 / — | 统一分发 20 个 `com.superlogical.terminal.*` 方法（兼容带/不带前缀及顶层直调） |
+| 47 | `block.method` | — | `pkg/rex/server` | ✅ | ✅ | ✅ | ✅ | 已完整 / — | 统一分发 22 个 `com.superlogical.terminal.*` 方法（兼容带/不带前缀及顶层直调） |
 | 48 | `session.set_block_label` | — | 各自后端 | ✅ | ✅ | ✅ | ✅ | 已完整 / — | `herdr` 调 `pane.rename`；`hc` 写 `rex.label`；`tmux` 写 `@rex_label` |
-| 49 | `session.describe_block` | — | 各自后端 | ✅ | ✅ | ✅ | ✅ | 已完整 / — | 返回 `placement:"placed"`、`window_id`、label、owner、creator/flavor、`host_id` 与终端 API 描述 |
-| 50 | `session.list_blocks` | — | 各自后端 | ✅ | ✅ | ✅ | ✅ | 已完整 / — | 列出指定会话内全部已放置 block（无 detached block） |
+| 49 | `session.describe_block` | — | 各自后端 | ✅ | ✅ | ✅ | ✅ | 已完整 / — | 返回 `placement:"placed"`、`window_id`、label、owner、creator/flavor、`host_id`、`layer_id`（取自 `session.view`）、`ui:["terminal"]` 与终端 API 描述 |
+| 50 | `session.list_blocks` | — | 各自后端 | ✅ | ✅ | ✅ | ✅ | 已完整 / — | 列出指定会话内全部已放置 block（无 detached block），每个带 `layer_id` 与 `ui:["terminal"]` |
 | 51 | `session.detach_block` | — | 各自后端 | ✅ | ❌ | ❌ | ❌ | 上游阻塞 / P3-WontFix | 原生 Rex 可将 block 摘离为 detached 状态；三后端均返 `not_supported`，难点同 #44 |
 | 52 | `session.move_block` | — | 各自后端 | ✅ | ✅ | ✅ | ✅ | 可完整实现（随浮层树）/ P2 | 支持同窗/跨窗移动及浮层停靠回平铺；共同限制为 `anchor_block_id` 不能是浮动块（单块浮层）。`herdr` 同 tab 移动借临时 tab 中转（原生 TUI 会微闪）；`hc` 靠 `markBornLocked` 防非原子标签切换并发错剪 |
 | 53 | `session.swap_blocks` | — | 各自后端 | ✅ | ✅ | ✅ | ✅ | 已完整 / — | 三后端均已支持同会话内的同窗/跨窗平铺↔平铺、平铺↔浮动与浮动↔浮动互换：`herdr` 在 `refreshMu -> mu` 下协调同 tab `pane.swap` 与跨 tab `pane.move`（兼容 1↔1 / 1↔N / 缩放 tab）并同步交换 `b.floats`/双层缩放；`hc` 替换布局树叶节点、交换浮动层与窗口标签并带错误回滚（跨机报 `409 conflict`）；`tmux` 用 `swap-pane` 跨窗并在 `transferMu` 下互换/清理 `@rex_float_*` 元数据与双层缩放态 |
@@ -264,6 +264,16 @@
 | 18 | `upload_begin` | `common` + `FileSource` | ✅ | ✅ | 🟡 | ✅ | hc 可部分增强 / **P1** | 批量上传（≤64 文件、单文件/全服 256 MiB），落盘后 bracketed paste 注入路径；`hc` 远端机走 `terminal.put` 限 **8 MiB**（可对接上游 `put_chunks` 或 `machine.exec` 分片写入突破） |
 | 19 | `blob_read` | `common` | ✅ | ✅ | ✅ | ✅ | 已完整 / — | 分页读取 `format` 超长输出与大选区（5 分钟 TTL、全服 16 MiB、单次 ≤960 KiB，UTF-8 安全切片） |
 | 20 | `clipboard_read` | `common` | ✅ | 🟡 | ✅ | ✅ | herdr:上游阻塞；tmux/hc:受监控范围影响 / **P1** | 分页读取剪贴板池（2 分钟 TTL、全服 4 MiB）。**重大纠偏**：`herdr` 虽接通 `blobs`，但因 Herdr 0.9.5 **从不向 direct terminal 推送 `term.Clipboard`**，实际池恒空必返 404！`hc`/`tmux` 在活跃 hub/viewer 下正常可用（无 viewer 时漏捕获） |
+
+### 3.1 Rex 1.1.0-preview.2 新增
+
+| 项目 | Rex（原生） | herdr | hc | tmux | 说明 |
+|---|---|---|---|---|---|
+| `terminal.input` | ✅ | 🟡 | 🟡 | 🟡 | `common` 把 `text`、`paste`、`key` 依次交给各后端的 `write`：相邻的 text 和 key 合成一次写入，每个 paste 单独作为 bracketed paste 写入，由 `write` 按 DECSET 2004 处理。所有 part 先校验再发送。与原生的差别：按键按 legacy xterm 编码，不跟随程序的键盘协议；paste 与前后文本分几次写入，Herdrex 自己的调用不会互相插入，但其他原生客户端的输入可能插入其间。`rex send --submit` 用它 |
+| `terminal.drop` | ✅ | ❌ | ❌ | ❌ | 返 `not_supported`；`block_creator.list` 与视图里也不声明 `drop`，Rex.app 不会向 Herdrex block 投放 |
+| `block_created` / `block_closed` 字段 | ✅ | ✅ | ✅ | ✅ | 带 `creator_name`、`flavor`、`label`；`block_created` 带 `ui:["terminal"]`；`block_closed` 带 `reason`：程序退出为 `exit`，会话结束为 `session`，`block.close`、`session.close_window`、窗口经 `session.transfer_window` 移走为 `request` |
+| `availability`、`drag`、`host` | ✅ | — | — | — | Herdrex block 始终可用、不可拖出、跑在本 host，按 schema 省略 |
+| 按 revision 隐藏新字段 | ✅ | ❌ | ❌ | ❌ | 原生对 revision 31 的连接不发 `ui`、`layer_id` 与新事件字段；Herdrex 对所有 revision 都发。都是可选字段，Rex 1.0.1 客户端的 e2e 照常通过 |
 
 ---
 

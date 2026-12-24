@@ -152,7 +152,7 @@ require("plugins.herdrex").setup({
 
 ## Clients and Limits
 
-- Tested with **Rex 1.0.1+** on **macOS** (`Rex.app` and `rex` CLI) and **Linux** (`rex` CLI / server).
+- Tested with **Rex 1.0.1** and **1.1.0-preview.2** on **macOS** (`Rex.app` and `rex` CLI) and **Linux** (`rex` CLI / server).
 - Actions execute on the machine whose Rex server loaded `init.lua`, so starting, listing, and stopping bridges act on that machine regardless of which remote session is focused.
 - `herdrex_herdr_tui` must be run from a local session owned by that same Rex server (`ctx.server == nil`). Running it inside a remote host session or a `herdrex`-served session is rejected because the pane would run on the remote host or inside Herdr where nesting is disallowed.
 
