@@ -44,29 +44,6 @@
       ],
       "additionalProperties": false
     },
-    "progress_report": {
-      "type": "object",
-      "properties": {
-        "state": {
-          "type": "string",
-          "description": "The kind of report: 'set' (progress is known), 'indeterminate' (busy, but the progress is unknown), 'pause' (the work is paused), 'error' (something went wrong), or 'remove' (stop showing progress)."
-        },
-        "progress": {
-          "type": [
-            "null",
-            "integer"
-          ],
-          "description": "How far along the program is, as a percentage from 0 to 100. Left out if the program didn't say.",
-          "minimum": 0,
-          "maximum": 255
-        }
-      },
-      "description": "Sent when the program reports its progress with OSC 9;4. When reports arrive in quick succession, some are skipped, but the newest is always sent.",
-      "required": [
-        "state"
-      ],
-      "additionalProperties": false
-    },
     "pwd_changed": {
       "type": "object",
       "properties": {
@@ -285,20 +262,6 @@
       "description": "Sent when the program changes the terminal's title. When the title changes many times in quick succession, some changes are skipped, but the newest title is always sent.",
       "required": [
         "title"
-      ],
-      "additionalProperties": false
-    },
-    "url_clicked": {
-      "type": "object",
-      "properties": {
-        "url": {
-          "type": "string",
-          "description": "The link's URL, exactly as the program wrote it."
-        }
-      },
-      "description": "Sent when the user clicks a link that the program printed. The server never opens the link. The client decides what to do with it.",
-      "required": [
-        "url"
       ],
       "additionalProperties": false
     }

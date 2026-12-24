@@ -157,3 +157,46 @@ dir                                                                        folde
 进入目录里的文件后，第一行变成 `dir · one.txt · 1 of 2`,提示里多出 `backspace out`。
 
 压缩包(`application/x-compressed-tar`、`application/zip`)和目录一样列出条目，右侧信息卡写 `Tar archive, gzip` 或 `Zip archive`、`Unpacked` 和 `Size`。
+
+## 补充实测(open_items、layout、drop)
+
+同一个隔离 preview2 server 上补测的回答，Herdrex 的测试按这些写。
+
+layout 里的 viewer:
+
+| `options` | 回答 |
+|---|---|
+| `{"path": "rel.txt"}` | `bad_request`:`creating "com.superlogical.viewer.file": path: "rel.txt" is not an absolute path and does not start with ~` |
+| `{"path": 5}` | `bad_request`:`creating "com.superlogical.viewer.file": decoding flavor options: json: cannot unmarshal number into Go struct field Options.path of type string` |
+| 不存在的绝对路径、`~/...`、未知字段、空 | 建出 block，在画面里显示原因 |
+
+viewer 上共用的终端方法：`pwd` 是 `{}`,`process` 是 `{"last_exit":null}`,`program_status` 是 `{"records":[]}`。
+
+`session.open_items` 的拒绝：
+
+| 输入 | 回答 |
+|---|---|
+| items 为空 | `bad_request`:`input: validating: items must hold at least one item` |
+| index 越界 | `bad_request`:`input: validating: index 3 is outside items, which holds 1, counted from 0` |
+| 相对路径 | `bad_request`:`input: validating: item 0: the path "a.txt" is not absolute` |
+| index 那项没有 path | `bad_request`:`input: validating: item 0: path is required for the item at index` |
+| kind 是 data | `bad_request`:`input: validating: item 0: cannot open an item of kind "data", only a file or a directory` |
+| kind file 但是目录 | `bad_request`:`cannot open sub: it is not a regular file` |
+| kind directory 但是文件 | `bad_request`:`cannot open a.txt: it is not a directory` |
+| direction 不对 | `bad_request`:`decoding input: unknown split direction "up"` |
+| `with` 是 shell | `not_supported`:`blocks of flavor "com.superlogical.terminal.shell" do not open items` |
+| `with` 不存在 | `not_found`:`block flavor not found: "com.nope.x"` |
+| opener 不存在 | `not_found`:`block block:... not found in any window` |
+| host_id 是别的机器 | `not_supported`:`item 0 is on another machine, and opening items there is not supported yet` |
+
+`name` 的扩展名决定 mime(`a.txt` 起名 `x.json` 得到 `application/json`),调用方给的 `mime` 不算数。
+
+`viewer.drop` 补充：没有 `path` 也没有 `data` 的 file 或 data 条目、路径不存在或是相对路径的 file，都回答 `send`;kind 不认识但带 `data` 的当作 data;`at` 不影响。终端上的 `drop` 对带 path 的文件回答 `{}`。
+
+## Herdrex 的实现(hc)
+
+- viewer 是一个跑 `herdrex view --control SOCK -- PATH...` 的 hc 终端，带 label `rex.flavor=com.superlogical.viewer.file` 和 `rex.viewer_control=SOCK`。socket 在 `$TMPDIR/herdrex-UID/` 下，名字 12 个十六进制字符，避开 macOS 104 字节的限制。
+- `viewer.open` 和 `viewer.drop` 经 socket 交给程序，程序关闭时删掉 socket 和存放 drop 内容的 `SOCK.d`。
+- 只在本机做 viewer:远程机器上的 hc 终端和 `--remote` 都不做(拒绝为 `refused`),tmux 和 herdr 后端也不做。
+- describe_block 的 api 用原生的方法，事件只列 Herdrex 会发的(去掉 progress_report、url_clicked)。
+- 还没做：需要 `send` 数据流的 drop(没有 path 的文件、目录)回答 `refused`,原生是 `send`;`with` 之外的 opener 推断(由 block 自己调用时)。
