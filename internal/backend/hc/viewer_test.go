@@ -1,9 +1,15 @@
 package hc
 
 import (
+	"archive/tar"
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -448,49 +454,218 @@ func TestViewerOpen(t *testing.T) {
 	}
 }
 
-// viewer.drop shows the first item: in place for a path on this machine,
-// and from a file Herdrex keeps for inline data.
+// drop calls drop on block and returns what it answered.
+func (r *viewerRig) drop(t *testing.T, block string, items ...any) (api.ViewerDropResult, error) {
+	t.Helper()
+	var res api.ViewerDropResult
+	err := r.rc.Call(t.Context(), "block.method", map[string]any{"session_id": r.sid, "block_id": block, "method": "drop",
+		"args": map[string]any{"at": map[string]any{"x": 3, "y": 2}, "items": items}}, &res)
+	return res, err
+}
+
+// viewer.drop shows the first item, as Rex 1.1.0-preview.2's viewer did:
+// in place for a path on this machine, from inline data under its name or
+// Dropped text or Dropped data, and the type comes from the name or the
+// content, never from the mime the drop gave.
 func TestViewerDrop(t *testing.T) {
 	r := newViewerRig(t)
 	v := r.split(t, "")
 	shown := r.fakeViewer(t, v)
-	drop := func(items ...any) error {
-		return r.rc.Call(t.Context(), "block.method", map[string]any{"session_id": r.sid, "block_id": v, "method": "drop",
-			"args": map[string]any{"at": map[string]any{"x": 3, "y": 2}, "items": items}}, nil)
+	answered := func(items ...any) {
+		t.Helper()
+		res, err := r.drop(t, v, items...)
+		if err != nil || len(res.Send) != 0 {
+			t.Fatalf("drop %v = %+v, %v; want {}", items, res, err)
+		}
 	}
-	if err := drop(map[string]any{"kind": "file", "path": r.dir + "/a.txt"}, map[string]any{"kind": "file", "path": r.dir + "/t.csv"}); err != nil {
-		t.Fatal(err)
-	}
+	answered(map[string]any{"kind": "file", "path": r.dir + "/a.txt"}, map[string]any{"kind": "file", "path": r.dir + "/t.csv"})
 	if got := <-shown; len(got) != 1 || got[0].Path != r.dir+"/a.txt" || got[0].Kind != "file" {
 		t.Errorf("viewer showed %+v, want only a.txt", got)
 	}
-	if err := drop(map[string]any{"kind": "data", "name": "n.csv", "data": "YSxiCjEsMgo="}); err != nil {
-		t.Fatal(err)
+	answered(map[string]any{"kind": "directory", "path": r.dir + "/sub"})
+	if got := <-shown; got[0].Kind != "directory" || got[0].Path != r.dir+"/sub" {
+		t.Errorf("viewer showed %+v, want the folder", got)
 	}
-	got := <-shown
-	data, _ := os.ReadFile(got[0].Path)
-	if got[0].Name != "n.csv" || string(data) != "a,b\n1,2\n" || !strings.HasSuffix(got[0].Path, ".csv") {
-		t.Errorf("viewer showed %+v holding %q", got, data)
+	for _, tc := range []struct {
+		item          map[string]any
+		name, content string
+	}{
+		{map[string]any{"kind": "data", "name": "n.csv", "data": "YSxiCjEsMgo="}, "n.csv", "a,b\n1,2\n"},
+		{map[string]any{"kind": "data", "mime": "text/plain", "data": "aGVsbG8K"}, "Dropped text", "hello\n"},
+		{map[string]any{"kind": "data", "mime": "application/yaml", "data": "aGVsbG8K"}, "Dropped text", "hello\n"},
+		{map[string]any{"kind": "data", "mime": "application/pdf", "data": "aGVsbG8K"}, "Dropped data", "hello\n"},
+		{map[string]any{"kind": "data", "data": "aGVsbG8K"}, "Dropped data", "hello\n"},
+		{map[string]any{"kind": "weird", "data": "aGk="}, "Dropped data", "hi"},
+		{map[string]any{"kind": "data", "data": base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("x"), 70000))}, "Dropped data", strings.Repeat("x", 70000)},
+	} {
+		answered(tc.item)
+		got := <-shown
+		data, _ := os.ReadFile(got[0].Path)
+		if got[0].Name != tc.name || got[0].Mime != "" || string(data) != tc.content || filepath.Ext(got[0].Path) != filepath.Ext(tc.name) {
+			t.Errorf("drop %v: viewer showed %+v holding %.20q", tc.item, got, data)
+		}
 	}
-	if err := drop(map[string]any{"kind": "data", "mime": "text/plain", "data": "aGVsbG8K"}); err != nil {
-		t.Fatal(err)
-	}
-	if got := <-shown; got[0].Name != "text" {
-		t.Errorf("unnamed text showed as %+v", got)
-	}
-	for name, tc := range map[string]struct {
+	for _, tc := range []struct {
 		items []any
 		want  string
 	}{
-		"nothing": {[]any{}, "refused: nothing was dropped"},
-		"far dir": {[]any{map[string]any{"kind": "directory", "name": "far"}}, "refused: cannot show far: a folder from another machine cannot be shown"},
+		{[]any{}, "refused: nothing was dropped"},
+		{[]any{map[string]any{"kind": "directory", "name": "far"}}, "refused: cannot show far: a folder from another machine cannot be shown"},
+		{[]any{map[string]any{"kind": "directory", "path": "rel"}}, "refused: cannot show Dropped folder: a folder from another machine cannot be shown"},
+		{[]any{map[string]any{"kind": "directory", "path": r.dir + "/a.txt"}}, "refused: cannot show Dropped folder: a folder from another machine cannot be shown"},
+		{[]any{map[string]any{"kind": "data", "data": "!!!"}}, "bad_request: decoding input: json: cannot unmarshal string into Go struct field BlockDropInput.items.0.data of type []uint8: illegal base64 data at input byte 0"},
 	} {
-		if err := drop(tc.items...); err == nil || err.Error() != tc.want {
-			t.Errorf("%s: %v, want %s", name, err, tc.want)
+		if _, err := r.drop(t, v, tc.items...); err == nil || err.Error() != tc.want {
+			t.Errorf("drop %v: %v, want %s", tc.items, err, tc.want)
 		}
 	}
-	if err := drop(map[string]any{"kind": "file", "name": "far.txt", "size": 3}); !rex.IsErrorCode(err, rex.CodeRefused) {
-		t.Errorf("a file without a path: %v, want refused until Herdrex receives drops", err)
+}
+
+// tarOf is a tar holding entries, name then content, a name ending in /
+// being a folder.
+func tarOf(entries ...string) []byte {
+	var b bytes.Buffer
+	tw := tar.NewWriter(&b)
+	for i := 0; i < len(entries); i += 2 {
+		if strings.HasSuffix(entries[i], "/") {
+			tw.WriteHeader(&tar.Header{Name: entries[i], Typeflag: tar.TypeDir, Mode: 0o755})
+			continue
+		}
+		tw.WriteHeader(&tar.Header{Name: entries[i], Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(entries[i+1]))})
+		tw.Write([]byte(entries[i+1]))
+	}
+	tw.Close()
+	return b.Bytes()
+}
+
+// sendDrop opens ref on block with data.connect and sends payload, as a
+// client copies a dropped item.
+func (r *viewerRig) sendDrop(t *testing.T, block, ref string, payload []byte) error {
+	t.Helper()
+	var tk struct{ Ticket string }
+	if err := r.rc.Call(t.Context(), "data.connect", map[string]any{"session_id": r.sid, "block_id": block, "data_ref_id": ref, "subprotocol": rex.DataBytesProtocol}, &tk); err != nil {
+		t.Fatalf("data.connect %s: %v", ref, err)
+	}
+	return r.rc.SendData(t.Context(), tk.Ticket, bytes.NewReader(payload))
+}
+
+// closeCode is the code a stream ended with: 1000 for nil.
+func closeCode(err error) int {
+	if err == nil {
+		return rex.CloseNormal
+	}
+	if ce, ok := errors.AsType[*rexcli.CloseError](err); ok {
+		return ce.Code
+	}
+	return -1
+}
+
+// A drop whose content must travel answers send with a drop: ref, and the
+// viewer shows the item once its tar arrives on that ref, as Rex
+// 1.1.0-preview.2's viewer did: a file without a usable path, whatever data
+// it carries, and data without inline content.
+func TestViewerDropStream(t *testing.T) {
+	r := newViewerRig(t)
+	v := r.split(t, "")
+	shown := r.fakeViewer(t, v)
+	ref := func(items ...any) string {
+		t.Helper()
+		res, err := r.drop(t, v, items...)
+		if err != nil || len(res.Send) != 1 || res.Send[0].Item != 0 || !regexp.MustCompile(`^drop:[A-Z2-7]{26}$`).MatchString(res.Send[0].Ref) {
+			t.Fatalf("drop %v = %+v, %v; want send for item 0", items, res, err)
+		}
+		return res.Send[0].Ref
+	}
+	for _, tc := range []struct {
+		item          map[string]any
+		name, content string
+	}{
+		{map[string]any{"kind": "file", "name": "p.txt", "size": 14}, "p.txt", "probe content\n"},
+		{map[string]any{"kind": "file"}, "Dropped file", "a,b\n"},
+		{map[string]any{"kind": "file", "path": "/far/away/g.csv"}, "Dropped file", "a,b\n"},
+		{map[string]any{"kind": "file", "path": r.dir + "/sub"}, "Dropped file", "x"},
+		{map[string]any{"kind": "file", "name": "k.json", "data": "eyJhIjoxfQ=="}, "k.json", "{}"},
+		{map[string]any{"kind": "data", "name": "d.csv"}, "d.csv", "a,b\n1,2\n"},
+		{map[string]any{"kind": "data", "mime": "application/json"}, "Dropped text", "{}"},
+		{map[string]any{"kind": "file", "name": "e.txt", "size": 0}, "e.txt", ""},
+	} {
+		// The tar's entry is named anything: the copy takes the item's name.
+		if err := r.sendDrop(t, v, ref(tc.item), tarOf("whatever.bin", tc.content)); err != nil {
+			t.Errorf("drop %v: stream ended %v, want ok", tc.item, err)
+			continue
+		}
+		got := <-shown
+		data, _ := os.ReadFile(got[0].Path)
+		if got[0].Name != tc.name || got[0].Kind != "file" || string(data) != tc.content || filepath.Ext(got[0].Path) != filepath.Ext(tc.name) {
+			t.Errorf("drop %v: viewer showed %+v holding %q", tc.item, got, data)
+		}
+	}
+	// Only the first item is shown, and the second is never asked for.
+	if res, err := r.drop(t, v, map[string]any{"kind": "file", "path": r.dir + "/a.txt"}, map[string]any{"kind": "file", "name": "b.txt"}); err != nil || len(res.Send) != 0 {
+		t.Errorf("a path first: %+v, %v; want {}", res, err)
+	}
+	<-shown
+}
+
+// A drop stream ends with the codes Rex 1.1.0-preview.2's viewer used, and
+// the viewer shows nothing from a stream that failed.
+func TestViewerDropStreamEnds(t *testing.T) {
+	r := newViewerRig(t)
+	v := r.split(t, "")
+	shown := r.fakeViewer(t, v)
+	ref := func(name string) string {
+		t.Helper()
+		res, err := r.drop(t, v, map[string]any{"kind": "file", "name": name})
+		if err != nil || len(res.Send) != 1 {
+			t.Fatalf("drop = %+v, %v", res, err)
+		}
+		return res.Send[0].Ref
+	}
+	for name, payload := range map[string][]byte{
+		"not a tar":   []byte("not a tar at all"),
+		"two entries": tarOf("u.txt", "uu", "v.txt", "vv"),
+		"a folder":    tarOf("w/", ""),
+		"cut short":   tarOf("three.txt", "333")[:600],
+	} {
+		if code := closeCode(r.sendDrop(t, v, ref(name+".txt"), payload)); code != rex.ClosePolicy {
+			t.Errorf("%s: stream ended %d, want %d", name, code, rex.ClosePolicy)
+		}
+	}
+	// A ref opens once; a ref no drop gave never opens.
+	once := ref("one.txt")
+	if err := r.sendDrop(t, v, once, tarOf("one.txt", "1")); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-shown; got[0].Name != "one.txt" {
+		t.Errorf("viewer showed %+v", got)
+	}
+	for _, ref := range []string{once, "drop:AAAAAAAAAAAAAAAAAAAAAAAAAA"} {
+		if code := closeCode(r.sendDrop(t, v, ref, tarOf("x", "x"))); code != rex.CloseProviderUnavailable {
+			t.Errorf("%s: stream ended %d, want %d", ref, code, rex.CloseProviderUnavailable)
+		}
+	}
+	// A newer drop replaces an older one whose content has not arrived.
+	older, newer := ref("four.txt"), ref("five.txt")
+	if code := closeCode(r.sendDrop(t, v, older, tarOf("four.txt", "4"))); code != rex.CloseProviderCanceled {
+		t.Errorf("replaced drop: stream ended %d, want %d", code, rex.CloseProviderCanceled)
+	}
+	if err := r.sendDrop(t, v, newer, tarOf("five.txt", "5")); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-shown; got[0].Name != "five.txt" {
+		t.Errorf("viewer showed %+v, want only five.txt", got)
+	}
+	select {
+	case got := <-shown:
+		t.Errorf("viewer also showed %+v", got)
+	default:
+	}
+	// Another block's ref is not this one's.
+	other := r.split(t, "")
+	r.fakeViewer(t, other)
+	res, _ := r.drop(t, other, map[string]any{"kind": "file", "name": "o.txt"})
+	if code := closeCode(r.sendDrop(t, v, res.Send[0].Ref, tarOf("o.txt", "o"))); code != rex.CloseProviderUnavailable {
+		t.Errorf("another block's ref: stream ended %d, want %d", code, rex.CloseProviderUnavailable)
 	}
 }
 
@@ -513,6 +688,46 @@ func TestViewerDirMustBePrivate(t *testing.T) {
 		}, nil)
 		if !rex.IsErrorCode(err, rex.CodeInternal) || !strings.Contains(err.Error(), dir) {
 			t.Errorf("viewer folder %s: %v, want internal naming it", dir, err)
+		}
+	}
+}
+
+// A viewer killed without closing leaves its socket and drop folder; a new
+// viewer clears those of viewers that stopped a minute ago or more, and
+// keeps live ones and ones still starting.
+func TestViewerSweepsDeadSockets(t *testing.T) {
+	r := newViewerRig(t)
+	dir := r.b.ViewerDir
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * time.Minute)
+	dead := func(name string, when time.Time) string {
+		path := filepath.Join(dir, name+".sock")
+		ln, err := net.Listen("unix", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ln.(*net.UnixListener).SetUnlinkOnClose(false)
+		ln.Close()
+		os.Mkdir(viewer.DropDir(path), 0o700)
+		os.WriteFile(filepath.Join(viewer.DropDir(path), "drop-1.txt"), []byte("x"), 0o600)
+		os.Chtimes(path, when, when)
+		return path
+	}
+	stale, fresh := dead("aaaaaaaaaaaa", old), dead("bbbbbbbbbbbb", time.Now())
+	live := filepath.Join(dir, "cccccccccccc.sock")
+	stop, err := viewer.Listen(live, func([]viewer.Item, int) (bool, error) { return false, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(stop)
+	os.Chtimes(live, old, old)
+
+	r.split(t, "")
+	for path, want := range map[string]bool{stale: false, viewer.DropDir(stale): false, fresh: true, viewer.DropDir(fresh): true, live: true} {
+		if _, err := os.Lstat(path); (err == nil) != want {
+			t.Errorf("%s exists = %v, want %v", path, err == nil, want)
 		}
 	}
 }

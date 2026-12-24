@@ -90,6 +90,8 @@ type Backend struct {
 	hubClosed bool
 	hubs      map[string]*termHub
 	hubTurns  map[string]chan struct{}
+
+	drops dropTable // viewer drops waiting for their content
 }
 
 var (

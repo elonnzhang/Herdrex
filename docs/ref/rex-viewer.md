@@ -191,12 +191,32 @@ viewer 上共用的终端方法：`pwd` 是 `{}`,`process` 是 `{"last_exit":nul
 
 `name` 的扩展名决定 mime(`a.txt` 起名 `x.json` 得到 `application/json`),调用方给的 `mime` 不算数。
 
-`viewer.drop` 补充：没有 `path` 也没有 `data` 的 file 或 data 条目、路径不存在或是相对路径的 file，都回答 `send`;kind 不认识但带 `data` 的当作 data;`at` 不影响。终端上的 `drop` 对带 path 的文件回答 `{}`。
+`viewer.drop` 补充(只看第一个 item):
+
+| 第一个 item | 回答 |
+|---|---|
+| file,`path` 是本机存在的普通文件 | `{}`,原地显示 |
+| file,其他情况(没有 path、路径不存在、相对路径、是目录、带 `data` 也一样) | `send` |
+| directory,`path` 是本机存在的目录 | `{}` |
+| directory,其他情况 | `refused`:`cannot show NAME: a folder from another machine cannot be shown`,NAME 默认 `Dropped folder` |
+| data 或不认识的 kind,带 `data` | `{}`,90000 字符的 base64 也收 |
+| data 或不认识的 kind,不带 `data` | `send` |
+| `data` 不是 base64 | `bad_request`:`decoding input: json: cannot unmarshal string into Go struct field BlockDropInput.items.0.data of type []uint8: illegal base64 data at input byte 0` |
+
+标题：有 `name` 用 `name`;没有时 file 是 `Dropped file`,data 的 mime 是文本类(text/plain、application/json、application/yaml)时是 `Dropped text`,其他是 `Dropped data`。类型按标题的扩展名和内容判断，不看 drop 给的 mime(application/json 的无名数据按纯文本显示)。终端上的 `drop` 对带 path 的文件回答 `{}`。
+
+### `send` 之后的数据流
+
+- ref 是 `drop:` 加 26 个大写 base32 字符。客户端用 `data.connect`(`data_ref_id` 是 ref,`subprotocol` 是 `rex.data.bytes.v1`)拿 ticket。不认识的 ref 也给 ticket,到流上才失败。
+- 握手后 viewer 立刻发一条空的 binary 消息，表示它的输出结束。客户端发 tar,再发一条空消息表示输入结束;只关连接不发空消息，viewer 不显示。
+- tar 里只能有一个普通文件，名字随意，显示用 item 的标题。
+- 结束码：成功 1000;tar 坏了、截断、两个条目、条目是目录都是 4006 `data stream broke a rule`;ref 不认识、已经用过、subprotocol 不对是 1008 `data provider unavailable`;被同一 block 上更新的 drop 取代是 1001 `data provider canceled`,内容不显示。
 
 ## Herdrex 的实现(hc)
 
-- viewer 是一个跑 `herdrex view --control SOCK -- PATH...` 的 hc 终端，带 label `rex.flavor=com.superlogical.viewer.file` 和 `rex.viewer_control=SOCK`。socket 在 `$TMPDIR/herdrex-UID/` 下，名字 12 个十六进制字符，避开 macOS 104 字节的限制。
-- `viewer.open` 和 `viewer.drop` 经 socket 交给程序，程序关闭时删掉 socket 和存放 drop 内容的 `SOCK.d`。
-- 只在本机做 viewer:远程机器上的 hc 终端和 `--remote` 都不做(拒绝为 `refused`),tmux 和 herdr 后端也不做。
+- viewer 是一个跑 `herdrex view --control SOCK -- PATH...` 的 hc 终端，带 label `rex.flavor=com.superlogical.viewer.file` 和 `rex.viewer_control=SOCK`。socket 在 `$TMPDIR/herdrex-UID/` 下，名字 12 个十六进制字符，避开 macOS 104 字节的限制。这个文件夹必须属于当前用户、权限 0700、不是符号链接，否则不建 viewer。
+- `viewer.open` 和 `viewer.drop` 经 socket 交给程序。drop 的内容存在 `SOCK.d`,程序关闭时删掉 socket 和 `SOCK.d`。被 SIGKILL 的 viewer 留下的，下一个 viewer 启动时清掉(socket 连不上且超过一分钟)。
+- `send` 的数据流由 `pkg/rex/server` 的 `Server.Uploads`(backend 实现 `DataUploads`)接收。一次 drop 最多收 256 MiB,超过算 1011。没人打开的 ref 一分钟后作废。
+- 只在本机做 viewer:远程机器上的 hc 终端和 `--remote` 都不做(拒绝为 `refused`),tmux、herdr 后端和 Windows 也不做。
 - describe_block 的 api 用原生的方法，事件只列 Herdrex 会发的(去掉 progress_report、url_clicked)。
-- 还没做：需要 `send` 数据流的 drop(没有 path 的文件、目录)回答 `refused`,原生是 `send`;`with` 之外的 opener 推断(由 block 自己调用时)。
+- 原生的 `open_items` 在调用方本身是 block 时以它为 opener。Herdrex 的调用方都是外部 client,没有这种情况。

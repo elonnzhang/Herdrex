@@ -4,15 +4,17 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/elonnzhang/herdrex/internal/backend"
@@ -160,7 +162,40 @@ func (b *Backend) checkViewerMachine(spec spawnSpec, machine string) error {
 	if machine != "" {
 		return rex.NewError(rex.CodeRefused, "a viewer runs only on the machine Herdrex runs on, not on "+machine, 403)
 	}
-	return privateDir(b.ViewerDir)
+	if err := privateDir(b.ViewerDir); err != nil {
+		return err
+	}
+	sweepViewerDir(b.ViewerDir)
+	return nil
+}
+
+// sweepViewerDir removes the sockets and drop folders of viewers that were
+// killed before they could: sockets no one answers on that are a minute
+// old, so a viewer still starting keeps its own.
+func sweepViewerDir(dir string) {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range ents {
+		if !strings.HasSuffix(e.Name(), ".sock") || e.Type()&fs.ModeSocket == 0 {
+			continue
+		}
+		path := filepath.Join(dir, e.Name())
+		fi, err := e.Info()
+		if err != nil || time.Since(fi.ModTime()) < time.Minute {
+			continue
+		}
+		conn, err := net.DialTimeout("unix", path, 100*time.Millisecond)
+		if err == nil {
+			conn.Close()
+			continue
+		}
+		if errors.Is(err, syscall.ECONNREFUSED) {
+			os.RemoveAll(viewer.DropDir(path))
+			os.Remove(path)
+		}
+	}
 }
 
 // privateDir makes dir if it is missing and checks that it is this user's
@@ -246,88 +281,6 @@ func (b *Backend) ViewerOpen(ctx context.Context, _ *server.Client, t backend.Bl
 		return &backend.ViewerOpenResult{Declined: backend.Ptr(true)}, nil
 	}
 	return &backend.ViewerOpenResult{}, nil
-}
-
-// maxDropData is the most inline content a drop carries, as Rex's drop
-// schema allows.
-const maxDropData = 64 << 10
-
-// ViewerDrop shows the first item dropped on a viewer, as Rex's viewer
-// does: a file or folder from its path, and data from its inline content.
-// Content that would come on a data stream is refused: Herdrex does not
-// receive drops yet.
-func (b *Backend) ViewerDrop(ctx context.Context, _ *server.Client, t backend.BlockTarget, p *backend.ViewerDropParams) (*backend.ViewerDropResult, error) {
-	sock, err := b.viewerControl(ctx, t)
-	if err != nil {
-		return nil, err
-	}
-	if len(p.Items) == 0 {
-		return nil, rex.NewError(rex.CodeRefused, "nothing was dropped", 403)
-	}
-	it := p.Items[0]
-	name := backend.Val(it.Name)
-	item := viewer.Item{Kind: it.Kind, Name: name, Path: backend.Val(it.Path), Mime: backend.Val(it.Mime)}
-	switch it.Kind {
-	case "file", "directory":
-		if item.Path != "" && filepath.IsAbs(item.Path) {
-			if _, err := os.Stat(item.Path); err == nil {
-				// The drop shows what is there now, whatever kind the source
-				// gave it.
-				item.Kind = ""
-				break
-			}
-		}
-		if it.Kind == "directory" {
-			return nil, rex.NewError(rex.CodeRefused, fmt.Sprintf("cannot show %s: a folder from another machine cannot be shown", cmp.Or(name, item.Path)), 403)
-		}
-		return nil, rex.NewError(rex.CodeRefused, fmt.Sprintf("cannot show %s: Herdrex cannot receive a file from another machine yet", cmp.Or(name, item.Path)), 403)
-	default:
-		if it.Data == nil {
-			return nil, rex.NewError(rex.CodeRefused, fmt.Sprintf("cannot show %s: Herdrex cannot receive content that is not inline yet", cmp.Or(name, "the dropped content")), 403)
-		}
-		data, err := base64.StdEncoding.DecodeString(*it.Data)
-		if err != nil {
-			return nil, badRequest("data is not base64: " + err.Error())
-		}
-		if len(data) > maxDropData {
-			return nil, rex.NewError(rex.CodeTooLarge, fmt.Sprintf("dropped data holds %d bytes, over %d", len(data), maxDropData), 413)
-		}
-		path, err := writeDrop(viewer.DropDir(sock), name, data)
-		if err != nil {
-			return nil, rex.NewError(rex.CodeInternal, "keeping the dropped content: "+err.Error(), 500)
-		}
-		item.Kind, item.Path = "file", path
-		if item.Name == "" {
-			item.Name = "text"
-		}
-	}
-	if item.Kind == "" {
-		item.Kind = "file"
-		if st, err := os.Stat(item.Path); err == nil && st.IsDir() {
-			item.Kind = "directory"
-		}
-	}
-	if _, err := sendViewer(ctx, sock, []viewer.Item{item}, 0); err != nil {
-		return nil, err
-	}
-	return &backend.ViewerDropResult{}, nil
-}
-
-// writeDrop keeps dropped content in dir, which the viewer removes when it
-// closes, and returns its path.
-func writeDrop(dir, name string, data []byte) (string, error) {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", err
-	}
-	f, err := os.CreateTemp(dir, "drop-*"+filepath.Ext(filepath.Base(name)))
-	if err != nil {
-		return "", err
-	}
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		return "", err
-	}
-	return f.Name(), f.Close()
 }
 
 // SessionOpenItems opens files or folders in a new viewer beside the
