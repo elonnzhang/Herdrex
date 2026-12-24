@@ -23,6 +23,13 @@ type (
 	SessionLabelChanged = api.SessionLabelChanged
 )
 
+// Why a block closed, as block_closed says.
+const (
+	BlockClosedExit    = api.BlockClosedExit
+	BlockClosedRequest = api.BlockClosedRequest
+	BlockClosedSession = api.BlockClosedSession
+)
+
 // SendSessionEvent sends ev to the clients of session sid.
 func SendSessionEvent(to server.EventSender, sid string, ev SessionEventPayload) {
 	server.SendSessionEvent(to, sid, ev)

@@ -66,7 +66,13 @@
         "payload": {
           "event": {
             "payload": {
-              "block_id": "block/pin1"
+              "block_id": "block/pin1",
+              "creator_name": "com.superlogical.terminal",
+              "flavor": "com.superlogical.terminal.shell",
+              "label": "vim notes",
+              "ui": [
+                "terminal"
+              ]
             },
             "type": "block_created"
           },
@@ -156,7 +162,11 @@
         "payload": {
           "event": {
             "payload": {
-              "block_id": "block/pin1"
+              "block_id": "block/pin1",
+              "creator_name": "com.superlogical.terminal",
+              "flavor": "com.superlogical.terminal.shell",
+              "label": "vim notes",
+              "reason": "session"
             },
             "type": "block_closed"
           },
@@ -595,7 +605,13 @@
         "payload": {
           "event": {
             "payload": {
-              "block_id": "block/t1"
+              "block_id": "block/t1",
+              "creator_name": "com.superlogical.terminal",
+              "flavor": "com.superlogical.terminal.shell",
+              "label": "zsh",
+              "ui": [
+                "terminal"
+              ]
             },
             "type": "block_created"
           },
@@ -779,7 +795,13 @@
         "payload": {
           "event": {
             "payload": {
-              "block_id": "block/t2"
+              "block_id": "block/t2",
+              "creator_name": "com.superlogical.terminal",
+              "flavor": "com.superlogical.terminal.shell",
+              "label": "zsh",
+              "ui": [
+                "terminal"
+              ]
             },
             "type": "block_created"
           },
@@ -897,7 +919,11 @@
         "payload": {
           "event": {
             "payload": {
-              "block_id": "block/t2"
+              "block_id": "block/t2",
+              "creator_name": "com.superlogical.terminal",
+              "flavor": "com.superlogical.terminal.shell",
+              "label": "zsh",
+              "reason": "exit"
             },
             "type": "block_closed"
           },
@@ -968,7 +994,11 @@
         "payload": {
           "event": {
             "payload": {
-              "block_id": "block/t1"
+              "block_id": "block/t1",
+              "creator_name": "com.superlogical.terminal",
+              "flavor": "com.superlogical.terminal.shell",
+              "label": "zsh",
+              "reason": "exit"
             },
             "type": "block_closed"
           },
@@ -1023,7 +1053,13 @@
         "payload": {
           "event": {
             "payload": {
-              "block_id": "block/pin2"
+              "block_id": "block/pin2",
+              "creator_name": "com.superlogical.terminal",
+              "flavor": "com.superlogical.terminal.shell",
+              "label": "second",
+              "ui": [
+                "terminal"
+              ]
             },
             "type": "block_created"
           },
@@ -1164,7 +1200,11 @@
         "payload": {
           "event": {
             "payload": {
-              "block_id": "block/pin2"
+              "block_id": "block/pin2",
+              "creator_name": "com.superlogical.terminal",
+              "flavor": "com.superlogical.terminal.shell",
+              "label": "second",
+              "reason": "exit"
             },
             "type": "block_closed"
           },
@@ -1187,7 +1227,11 @@
         "payload": {
           "event": {
             "payload": {
-              "block_id": "block/pin1"
+              "block_id": "block/pin1",
+              "creator_name": "com.superlogical.terminal",
+              "flavor": "com.superlogical.terminal.shell",
+              "label": "vim notes",
+              "reason": "session"
             },
             "type": "block_closed"
           },

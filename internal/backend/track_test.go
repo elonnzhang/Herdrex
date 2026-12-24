@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 
@@ -232,29 +233,86 @@ func TestTrackerDestroyedSessionNoChildExited(t *testing.T) {
 	tr.Destroying("session:1")
 	evs := r.send(t, tr.Apply(NewModel([]ModelSession{two.Sessions[1]}), exited))
 	checkEvents(t, "child_exited", named(evs, "child_exited"))
-	checkEvents(t, "block_closed", named(evs, "block_closed"), `{"block_id":"block:1"}`)
+	checkEvents(t, "block_closed", named(evs, "block_closed"),
+		`{"block_id":"block:1","creator_name":"com.superlogical.terminal","flavor":"com.superlogical.terminal.shell","reason":"session"}`)
 	evs = r.send(t, tr.Apply(NewModel(nil), exited))
+	checkEvents(t, "block_closed", named(evs, "block_closed"),
+		`{"block_id":"block:2","creator_name":"com.superlogical.terminal","flavor":"com.superlogical.terminal.shell","reason":"exit"}`)
 	checkEvents(t, "child_exited", named(evs, "child_exited"), `{"exit_code":-1,"error":"signal 1"}`)
 }
 
-// block_created and block_closed name only the block, as native Rex sent
-// {"block_id":…} for a new split, a block whose program exited, and the
-// blocks of a destroyed session, whatever order a backend's changes take.
+// block_created and block_closed name the block's creator, flavor and label,
+// as Rex 1.1.0-preview.2 sent for a new split, a block whose program
+// exited, and the blocks of a destroyed session, whatever order a backend's
+// changes take. block_created says the block presents a terminal, and
+// block_closed why it closed: exit when its program ended, session when its
+// session did.
 func TestTrackerBlockCreatedClosedForm(t *testing.T) {
 	for _, opts := range []TrackerOptions{{}, {BridgeOrder: true, ChangesOnly: true}} {
 		r := newTrackRig(t)
 		tr := NewTracker(func(string) string { return "" }, opts)
 		b1 := ModelBlock{ID: "block:1", Label: "shell"}
-		b2 := ModelBlock{ID: "block:2", Label: "shell"}
+		b2 := ModelBlock{ID: "block:2", Label: "logs"}
 		one := NewModel([]ModelSession{{ID: "session:1", ActiveWindow: "window:1", Windows: []ModelWindow{window("window:1", b1)}}})
 		two := NewModel([]ModelSession{{ID: "session:1", ActiveWindow: "window:1", Windows: []ModelWindow{window("window:1", b1, b2)}}})
 		r.send(t, tr.Apply(one, noExit))
 		evs := r.send(t, tr.Apply(two, noExit))
-		checkEvents(t, "block_created", named(evs, "block_created"), `{"block_id":"block:2"}`)
+		checkEvents(t, "block_created", named(evs, "block_created"),
+			`{"block_id":"block:2","creator_name":"com.superlogical.terminal","flavor":"com.superlogical.terminal.shell","label":"logs","ui":["terminal"]}`)
 		evs = r.send(t, tr.Apply(one, func(string) (*ChildExited, bool) { return &ChildExited{}, true }))
-		checkEvents(t, "block_closed", named(evs, "block_closed"), `{"block_id":"block:2"}`)
+		checkEvents(t, "block_closed", named(evs, "block_closed"),
+			`{"block_id":"block:2","creator_name":"com.superlogical.terminal","flavor":"com.superlogical.terminal.shell","label":"logs","reason":"exit"}`)
 		evs = r.send(t, tr.Apply(NewModel(nil), noExit))
-		checkEvents(t, "block_closed", named(evs, "block_closed"), `{"block_id":"block:1"}`)
+		checkEvents(t, "block_closed", named(evs, "block_closed"),
+			`{"block_id":"block:1","creator_name":"com.superlogical.terminal","flavor":"com.superlogical.terminal.shell","label":"shell","reason":"session"}`)
+	}
+}
+
+// A block that leaves its session without its program exiting closed on
+// request, as Rex 1.1.0-preview.2 said for block.close, session.close_window
+// and the session a window left with session.transfer_window.
+func TestTrackerBlockClosedOnRequest(t *testing.T) {
+	for _, opts := range []TrackerOptions{{}, {BridgeOrder: true, ChangesOnly: true}} {
+		r := newTrackRig(t)
+		tr := NewTracker(func(string) string { return "" }, opts)
+		b1 := ModelBlock{ID: "block:1", Label: "one"}
+		b2 := ModelBlock{ID: "block:2", Label: "two"}
+		b3 := ModelBlock{ID: "block:3", Label: "three"}
+		r.send(t, tr.Apply(NewModel([]ModelSession{
+			{ID: "session:1", ActiveWindow: "window:1", Windows: []ModelWindow{window("window:1", b1, b2), window("window:2", b3)}},
+			{ID: "session:2", ActiveWindow: "window:3", Windows: []ModelWindow{window("window:3", ModelBlock{ID: "block:4", Label: "four"})}},
+		}), noExit))
+		evs := r.send(t, tr.Apply(NewModel([]ModelSession{
+			{ID: "session:1", ActiveWindow: "window:1", Windows: []ModelWindow{window("window:1", b1)}},
+			{ID: "session:2", ActiveWindow: "window:3", Windows: []ModelWindow{window("window:3", ModelBlock{ID: "block:4", Label: "four"}), window("window:2", b3)}},
+		}), noExit))
+		var closed []string
+		for _, e := range evs {
+			if e.Type == "block_closed" {
+				closed = append(closed, e.Session+" "+string(e.Payload))
+			}
+		}
+		slices.Sort(closed)
+		checkEvents(t, "block_closed", closed,
+			`session:1 {"block_id":"block:2","creator_name":"com.superlogical.terminal","flavor":"com.superlogical.terminal.shell","label":"two","reason":"request"}`,
+			`session:1 {"block_id":"block:3","creator_name":"com.superlogical.terminal","flavor":"com.superlogical.terminal.shell","label":"three","reason":"request"}`)
+	}
+}
+
+// Every block in a view presents a terminal, as Rex 1.1.0-preview.2's
+// session.view said with "ui":["terminal"].
+func TestTrackerViewBlocksPresentATerminal(t *testing.T) {
+	tr := NewTracker(func(string) string { return "" }, TrackerOptions{})
+	m := NewModel([]ModelSession{{ID: "session:1", ActiveWindow: "window:1", Windows: []ModelWindow{window("window:1", ModelBlock{ID: "block:1"}, ModelBlock{ID: "block:2"})}}})
+	tr.Apply(m, noExit)
+	v, ok := tr.View(m, "session:1")
+	if !ok {
+		t.Fatal("no view of session:1")
+	}
+	for _, b := range v.Windows[0].Layers[0].Blocks {
+		if !slices.Equal(b.Ui, []string{"terminal"}) {
+			t.Errorf("block %s ui = %q, want [terminal]", Val(b.BlockID), b.Ui)
+		}
 	}
 }
 

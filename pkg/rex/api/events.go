@@ -36,18 +36,37 @@ type SessionViewChanged struct {
 	Revision int64 `json:"revision"`
 }
 
-// BlockCreated is sent when a block joins the session. Native Rex names only
-// the block.
+// BlockCreated is sent when a block joins the session. Rex 1.0.1 named only
+// the block; Rex 1.1 also names its creator, flavor and label, and says
+// which kinds of user interface it presents and what it accepts when items
+// are dropped on it, as session.view does.
 type BlockCreated struct {
-	BlockID string `json:"block_id"`
+	BlockID     string   `json:"block_id"`
+	CreatorName string   `json:"creator_name,omitempty"`
+	Flavor      string   `json:"flavor,omitempty"`
+	Label       string   `json:"label,omitempty"`
+	Ui          []string `json:"ui,omitempty"`
+	Drop        []string `json:"drop,omitempty"`
 }
 
-// BlockClosed is sent when a block leaves the session. Native Rex names only
-// the block, whether its program exited, a client closed it, or its session
-// ended.
+// BlockClosed is sent when a block leaves the session. Rex 1.0.1 named only
+// the block; Rex 1.1 also names its creator, flavor and label, and gives the
+// reason it closed.
 type BlockClosed struct {
-	BlockID string `json:"block_id"`
+	BlockID     string `json:"block_id"`
+	CreatorName string `json:"creator_name,omitempty"`
+	Flavor      string `json:"flavor,omitempty"`
+	Label       string `json:"label,omitempty"`
+	// Reason is one of the BlockClosed* reasons.
+	Reason string `json:"reason,omitempty"`
 }
+
+// Why a block closed, as Rex 1.1.0-preview.2 says in block_closed.
+const (
+	BlockClosedExit    = "exit"    // its program ended
+	BlockClosedRequest = "request" // a client closed it or its window, or its window left the session
+	BlockClosedSession = "session" // its session ended
+)
 
 // BlockEvent carries a block's own event, such as title_changed, with its
 // typed payload.

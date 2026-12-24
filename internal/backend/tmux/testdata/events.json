@@ -395,7 +395,13 @@
         "payload": {
           "event": {
             "payload": {
-              "block_id": "block/%1"
+              "block_id": "block/%1",
+              "creator_name": "com.superlogical.terminal",
+              "flavor": "com.superlogical.terminal.shell",
+              "label": "%1",
+              "ui": [
+                "terminal"
+              ]
             },
             "type": "block_created"
           },
@@ -578,7 +584,13 @@
         "payload": {
           "event": {
             "payload": {
-              "block_id": "block/%2"
+              "block_id": "block/%2",
+              "creator_name": "com.superlogical.terminal",
+              "flavor": "com.superlogical.terminal.shell",
+              "label": "%2",
+              "ui": [
+                "terminal"
+              ]
             },
             "type": "block_created"
           },
@@ -706,7 +718,11 @@
         "payload": {
           "event": {
             "payload": {
-              "block_id": "block/%2"
+              "block_id": "block/%2",
+              "creator_name": "com.superlogical.terminal",
+              "flavor": "com.superlogical.terminal.shell",
+              "label": "%2",
+              "reason": "exit"
             },
             "type": "block_closed"
           },
@@ -776,7 +792,11 @@
         "payload": {
           "event": {
             "payload": {
-              "block_id": "block/%1"
+              "block_id": "block/%1",
+              "creator_name": "com.superlogical.terminal",
+              "flavor": "com.superlogical.terminal.shell",
+              "label": "%1",
+              "reason": "exit"
             },
             "type": "block_closed"
           },
@@ -831,7 +851,13 @@
         "payload": {
           "event": {
             "payload": {
-              "block_id": "block/%3"
+              "block_id": "block/%3",
+              "creator_name": "com.superlogical.terminal",
+              "flavor": "com.superlogical.terminal.shell",
+              "label": "%3",
+              "ui": [
+                "terminal"
+              ]
             },
             "type": "block_created"
           },
@@ -958,7 +984,13 @@
         "payload": {
           "event": {
             "payload": {
-              "block_id": "block/%4"
+              "block_id": "block/%4",
+              "creator_name": "com.superlogical.terminal",
+              "flavor": "com.superlogical.terminal.shell",
+              "label": "%4",
+              "ui": [
+                "terminal"
+              ]
             },
             "type": "block_created"
           },
@@ -1060,7 +1092,11 @@
         "payload": {
           "event": {
             "payload": {
-              "block_id": "block/%3"
+              "block_id": "block/%3",
+              "creator_name": "com.superlogical.terminal",
+              "flavor": "com.superlogical.terminal.shell",
+              "label": "%3",
+              "reason": "exit"
             },
             "type": "block_closed"
           },
@@ -1106,7 +1142,11 @@
         "payload": {
           "event": {
             "payload": {
-              "block_id": "block/%4"
+              "block_id": "block/%4",
+              "creator_name": "com.superlogical.terminal",
+              "flavor": "com.superlogical.terminal.shell",
+              "label": "%4",
+              "reason": "exit"
             },
             "type": "block_closed"
           },
@@ -1129,7 +1169,11 @@
         "payload": {
           "event": {
             "payload": {
-              "block_id": "block/%0"
+              "block_id": "block/%0",
+              "creator_name": "com.superlogical.terminal",
+              "flavor": "com.superlogical.terminal.shell",
+              "label": "vim notes",
+              "reason": "session"
             },
             "type": "block_closed"
           },

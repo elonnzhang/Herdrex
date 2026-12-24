@@ -22,6 +22,8 @@ func Register(srv *server.Server, b server.Backend) error {
 			h = trackCreate(b, h)
 		case "session.transfer_window":
 			h = trackTransfer(b, h)
+		case "session.list_blocks", "session.describe_block":
+			h = trackPlacement(b, h)
 		}
 		return h
 	}))

@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/elonnzhang/herdrex/pkg/rex"
 	"github.com/elonnzhang/herdrex/pkg/rex/server"
 )
 
@@ -177,12 +178,18 @@ func (t *Tracker) Apply(m *Model, exited func(block string) (*ChildExited, bool)
 		for _, w := range s.Windows {
 			for i := range w.Blocks {
 				b := &w.Blocks[i]
+				// A session that went because its programs exited closes
+				// their blocks as exited, not with the session.
+				reason := BlockClosedSession
 				if _, _, cur := m.Block(b.ID); cur == nil && !t.killed[sid] {
-					if ce, ok := exited(b.ID); ok && ce != nil {
-						es.block(sid, b.ID, *ce)
+					if ce, ok := exited(b.ID); ok {
+						reason = BlockClosedExit
+						if ce != nil {
+							es.block(sid, b.ID, *ce)
+						}
 					}
 				}
-				es.session(sid, BlockClosed{BlockID: b.ID})
+				es.session(sid, blockClosed(b, reason))
 			}
 		}
 		es.top(func(srv *server.Server) { EmitSessionDestroyed(srv, sid) })
@@ -210,6 +217,16 @@ func (t *Tracker) Apply(m *Model, exited func(block string) (*ChildExited, bool)
 	return es
 }
 
+// TerminalUI is what every Herdrex block presents, as ui in session.view
+// and block_created: a terminal.
+var TerminalUI = []string{"terminal"}
+
+// blockClosed is the block_closed event of terminal block b, closed for
+// reason.
+func blockClosed(b *ModelBlock, reason string) BlockClosed {
+	return BlockClosed{BlockID: b.ID, CreatorName: rex.TerminalCreator, Flavor: rex.ShellFlavor, Label: b.Label, Reason: reason}
+}
+
 func sessionIDs(m *Model) []string {
 	out := make([]string, len(m.Sessions))
 	for i, s := range m.Sessions {
@@ -223,7 +240,9 @@ func sessionIDs(m *Model) []string {
 // program status. A block that comes from another session reports its
 // process there with the next generation, as native Rex does.
 func (t *Tracker) createdLocked(es *Events, sid string, b *ModelBlock) {
-	es.session(sid, BlockCreated{BlockID: b.ID})
+	es.session(sid, BlockCreated{
+		BlockID: b.ID, CreatorName: rex.TerminalCreator, Flavor: rex.ShellFlavor, Label: b.Label, Ui: TerminalUI,
+	})
 	gen := t.procs[b.ID].gen + 1
 	t.procs[b.ID] = procOf(gen, b.Foreground)
 	es.block(sid, b.ID, ProcessChanged{Generation: gen, Foreground: b.Foreground, Ancestors: b.Ancestors})
@@ -368,13 +387,17 @@ func (t *Tracker) sessionDiffLocked(es *Events, ps, cs *ModelSession, m *Model, 
 					}
 				}
 			}
+			reason := BlockClosedRequest
+			if didExit {
+				reason = BlockClosedExit
+			}
 			switch {
 			case didExit && t.opts.BridgeOrder:
-				exits.session(sid, BlockClosed{BlockID: b.ID})
+				exits.session(sid, blockClosed(b, reason))
 			case inCur(w.ID()):
-				closed.session(sid, BlockClosed{BlockID: b.ID})
+				closed.session(sid, blockClosed(b, reason))
 			default:
-				post.session(sid, BlockClosed{BlockID: b.ID})
+				post.session(sid, blockClosed(b, reason))
 			}
 		}
 	}
@@ -483,6 +506,7 @@ func withOwners(w WindowInfo, owner func(string) string) WindowInfo {
 		blocks := make([]BlockInfo, len(l.Blocks))
 		for j, b := range l.Blocks {
 			b.Owner = Optional(owner(Val(b.BlockID)))
+			b.Ui = TerminalUI
 			blocks[j] = b
 		}
 		l.Blocks = blocks
