@@ -183,6 +183,21 @@ func TestRexToHerdr(t *testing.T) {
 				return nil
 			})
 		}},
+		{"send --submit", func(t *testing.T) {
+			// Rex 1.1 pastes the text and presses Enter with terminal.input;
+			// Rex 1.0.1 has no --submit.
+			if !strings.Contains(e.rex(t, nil, "send", "--help"), "--submit") {
+				t.Skip("this rex has no send --submit")
+			}
+			e.rex(t, nil, "send", "--submit", "-s", sid, "-b", b1, "echo sub-$((6*7))")
+			eventually(t, func() error {
+				out, err := e.herdr.Run(t.Context(), "pane", "read", paneOf(t, b1).PaneID)
+				if err != nil || !strings.Contains(string(out), "sub-42") {
+					return fmt.Errorf("herdr pane read has no sub-42 (%v):\n%s", err, out)
+				}
+				return nil
+			})
+		}},
 		{"window new", func(t *testing.T) {
 			var r struct {
 				WindowID string   `json:"window_id"`
