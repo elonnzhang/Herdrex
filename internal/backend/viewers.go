@@ -97,6 +97,15 @@ func (v *Viewers) ViewerLayout(raw json.RawMessage, required bool) (P, error) {
 	return n, nil
 }
 
+// HasViewerBlock reports whether layout n makes a viewer block.
+func HasViewerBlock(n P) bool {
+	if blk := n.Obj("block"); blk != nil {
+		return blk.Str("flavor") == rex.ViewerFlavor
+	}
+	sp := n.Obj("split")
+	return sp != nil && (HasViewerBlock(sp.Obj("before")) || HasViewerBlock(sp.Obj("after")))
+}
+
 func checkViewerLeaves(n P) error {
 	if blk := n.Obj("block"); blk != nil {
 		if blk.Str("flavor") == rex.ViewerFlavor {

@@ -483,7 +483,8 @@ func TestFakeTmux(t *testing.T) {
 	}
 	var cr backend.BlockCreatorListResult
 	f.must(t, "block_creator.list", nil, &cr)
-	if len(cr.Creators) != 1 || cr.Creators[0].Name != rex.TerminalCreator {
+	// The terminal, then the viewer: tmux makes viewers on this machine.
+	if len(cr.Creators) != 2 || cr.Creators[0].Name != rex.TerminalCreator || cr.Creators[1].Name != rex.ViewerCreator {
 		t.Errorf("block_creator.list = %+v", cr)
 	}
 	if err := f.call(t, "session.new_block", map[string]any{"session_id": sid, "flavor": "nope"}, nil); codeOf(err) != rex.CodeNotFound {

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/elonnzhang/herdrex/internal/backend"
+	"github.com/elonnzhang/herdrex/pkg/rex"
 	"github.com/elonnzhang/herdrex/pkg/rex/server"
 	tmuxctl "github.com/elonnzhang/herdrex/pkg/tmux"
 )
@@ -35,9 +36,12 @@ func cleanOptionVal(s string) string {
 	}, s))
 }
 
-func (b *Backend) leafSpawnSpec(n backend.P, fallbackCWD string) spawnSpec {
+func (b *Backend) leafSpawnSpec(ctx context.Context, n backend.P, fallbackCWD string) spawnSpec {
 	var spec spawnSpec
 	blk := backend.FirstBlockNode(n)
+	if blk.Str("flavor") == rex.ViewerFlavor {
+		return b.viewerSpawnSpec(ctx, blk, fallbackCWD)
+	}
 	opts := blk.Obj("options")
 	if opts == nil {
 		spec.cwd = fallbackCWD
@@ -223,7 +227,7 @@ func (b *Backend) fillLayout(ctx context.Context, c *server.Client, addr string,
 				return nil, nil, tmuxError(err)
 			}
 		}
-		spec := b.leafSpawnSpec(n, fallbackCWD)
+		spec := b.leafSpawnSpec(ctx, n, fallbackCWD)
 		if len(spec.theme) > 0 {
 			b.mu.Lock()
 			b.themes[blockID] = spec.theme
@@ -244,7 +248,7 @@ func (b *Backend) fillLayout(ctx context.Context, c *server.Client, addr string,
 	if r, ok := sp["ratio"].(float64); ok && r > 0 && r < 1 {
 		ratio = r
 	}
-	p := spawnParams(b.leafSpawnSpec(sp.Obj("after"), fallbackCWD))
+	p := spawnParams(b.leafSpawnSpec(ctx, sp.Obj("after"), fallbackCWD))
 	p.TargetPane = addr
 	p.Horizontal = sp.Str("direction") == "horizontal"
 	p.Percent = splitPercent(ratio, "after")

@@ -214,7 +214,7 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 	}
 	var specs []winSpec
 	for _, iw := range p.InitialWindows {
-		layout, err := backend.LayoutOf(iw.Layout, false)
+		layout, err := b.layoutOf(iw.Layout, false)
 		if err != nil {
 			return nil, err
 		}
@@ -223,7 +223,7 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 	if len(specs) == 0 {
 		specs = []winSpec{{layout: backend.P{"block": map[string]any{"flavor": rex.ShellFlavor}}}}
 	}
-	sp0 := b.leafSpawnSpec(specs[0].layout, b.defaultCWD())
+	sp0 := b.leafSpawnSpec(ctx, specs[0].layout, b.defaultCWD())
 
 	if _, err := b.current(ctx); err != nil {
 		return nil, tmuxError(err)
@@ -340,7 +340,7 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 	wins = append(wins, createdWin{res0.WindowID, blocks})
 	allBlocks = append(allBlocks, blocks...)
 	for _, spec := range specs[1:] {
-		sp := b.leafSpawnSpec(spec.layout, b.defaultCWD())
+		sp := b.leafSpawnSpec(ctx, spec.layout, b.defaultCWD())
 		wp := spawnParams(sp)
 		wp.SessionID, wp.WindowName, wp.Detached = sk, spec.label, true
 		wres, err := b.D.NewWindow(ctx, wp)
@@ -465,7 +465,7 @@ func (b *Backend) SessionNewWindow(ctx context.Context, c *server.Client, p *bac
 	if err != nil {
 		return nil, err
 	}
-	layout, err := backend.LayoutOf(p.Layout, false)
+	layout, err := b.layoutOf(p.Layout, false)
 	if err != nil {
 		return nil, err
 	}
@@ -479,7 +479,7 @@ func (b *Backend) SessionNewWindow(ctx context.Context, c *server.Client, p *bac
 	if fallbackCWD == "" || fallbackCWD == "/" {
 		fallbackCWD = b.defaultCWD()
 	}
-	sp0 := b.leafSpawnSpec(layout, fallbackCWD)
+	sp0 := b.leafSpawnSpec(ctx, layout, fallbackCWD)
 	np := spawnParams(sp0)
 	np.SessionID, np.WindowName, np.Detached = sk, cleanOptionVal(backend.Val(p.WindowLabel)), !focus
 	res, err := b.D.NewWindow(ctx, np)
@@ -750,7 +750,7 @@ func (b *Backend) SessionNewSplit(ctx context.Context, c *server.Client, p *back
 	if p.Side != "before" && p.Side != "after" {
 		return nil, badRequest(`side must be "before" or "after"`)
 	}
-	layout, err := backend.LayoutOf(p.Layout, true)
+	layout, err := b.layoutOf(p.Layout, true)
 	if err != nil {
 		return nil, err
 	}
@@ -770,7 +770,7 @@ func (b *Backend) SessionNewSplit(ctx context.Context, c *server.Client, p *back
 	}
 	sk, wk := w.SessOf[anchor.Addr], w.WinOf[anchor.Addr]
 	win := w.ByWin[wk]
-	sp0 := b.leafSpawnSpec(layout, cmp.Or(pwdOf(anchor), b.defaultCWD()))
+	sp0 := b.leafSpawnSpec(ctx, layout, cmp.Or(pwdOf(anchor), b.defaultCWD()))
 	np := spawnParams(sp0)
 	np.TargetPane, np.Horizontal, np.Before, np.Percent = anchor.Addr, p.Direction == "horizontal", p.Side == "before", splitPercent(ratio, p.Side)
 	res, err := b.D.SplitWindow(ctx, np)
@@ -931,8 +931,10 @@ func (b *Backend) placement(w *World, blk ResolvedBlock) backend.SessionDescribe
 	return backend.SessionDescribeBlockResultBlockInfo{
 		BlockID:     &bid,
 		Label:       blk.Label,
-		CreatorName: backend.Ptr(rex.TerminalCreator),
-		Flavor:      backend.Ptr(rex.ShellFlavor),
+		CreatorName: backend.Ptr(blk.Kind.Creator),
+		Flavor:      backend.Ptr(blk.Kind.Flavor),
+		Ui:          blk.Kind.UI,
+		Drop:        blk.Kind.Drop,
 		HostID:      backend.Ptr(b.IDs.HostID),
 		Placement:   "placed",
 		WindowID:    backend.Ptr(b.IDs.Rex("window", w.WinOf[blk.Addr])),
@@ -960,6 +962,9 @@ func (b *Backend) SessionDescribeBlock(ctx context.Context, _ *server.Client, p 
 		return nil, err
 	}
 	api := b.creator.API
+	if w.ByAddr[addr].Kind.Creator == rex.ViewerCreator {
+		api = backend.ViewerBlockAPI()
+	}
 	return &backend.SessionDescribeBlockResult{Block: b.placement(w, *w.ByAddr[addr]), API: &api}, nil
 }
 
@@ -1412,7 +1417,7 @@ func (b *Backend) SessionNewLayer(ctx context.Context, c *server.Client, p *back
 	if err != nil {
 		return nil, err
 	}
-	layout, err := backend.LayoutOf(p.Layout, false)
+	layout, err := b.layoutOf(p.Layout, false)
 	if err != nil {
 		return nil, err
 	}
@@ -1423,7 +1428,7 @@ func (b *Backend) SessionNewLayer(ctx context.Context, c *server.Client, p *back
 	if len(win.Blocks) > 0 {
 		fallbackCWD = pwdOf(&win.Blocks[0])
 	}
-	sp0 := b.leafSpawnSpec(layout, cmp.Or(fallbackCWD, b.defaultCWD()))
+	sp0 := b.leafSpawnSpec(ctx, layout, cmp.Or(fallbackCWD, b.defaultCWD()))
 	np := spawnParams(sp0)
 	np.SessionID, np.Detached = sk, true
 	res, err := b.D.NewWindow(ctx, np)

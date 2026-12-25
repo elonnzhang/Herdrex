@@ -182,14 +182,16 @@ func (ws *windowState) reconcileRatios(root *tmuxctl.LayoutCell, rootPath string
 
 // buildWindow converts a resolved window into the view's window, without
 // the blocks' owners.
-func (ws *windowState) buildWindow(ids *backend.IDs, win *ResolvedWindow, creator, flavor, hostID *string) backend.WindowInfo {
+func (ws *windowState) buildWindow(ids *backend.IDs, win *ResolvedWindow, hostID *string) backend.WindowInfo {
 	block := func(b ResolvedBlock) backend.BlockInfo {
 		bid := ids.Rex("block", b.Addr)
 		return backend.BlockInfo{
 			BlockID:     &bid,
 			Label:       backend.Ptr(b.Label),
-			CreatorName: creator,
-			Flavor:      flavor,
+			CreatorName: backend.Ptr(b.Kind.Creator),
+			Flavor:      backend.Ptr(b.Kind.Flavor),
+			Ui:          b.Kind.UI,
+			Drop:        b.Kind.Drop,
 			HostID:      hostID,
 		}
 	}

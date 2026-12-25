@@ -29,6 +29,8 @@ const watchSettle = 8 * time.Millisecond
 // calling Refresh, Watch or Poll.
 type Backend struct {
 	backend.Common
+	// Viewers serves viewer blocks: tmux panes running herdrex view.
+	backend.Viewers
 
 	D          tmuxctl.Driver
 	IDs        *backend.IDs
@@ -130,6 +132,7 @@ func New(d tmuxctl.Driver, serverID string) *Backend {
 		monitors:     map[string]*paneMonitor{},
 	}
 	b.track = backend.NewTracker(b.Owner, backend.TrackerOptions{})
+	b.InitViewers(b)
 	b.Version, b.HostID = Version, ids.HostID
 	return b
 }
@@ -234,6 +237,7 @@ func (b *Backend) refreshAfter(ctx context.Context, t time.Duration) error {
 		}
 	}
 	world := Resolve(snap, cmp.Or(b.Hostname, localHostname))
+	b.setKinds(world)
 	b.asked = asked
 
 	// Persist any orphan float that auto-docked into its former parent's key so

@@ -25,6 +25,7 @@ type ResolvedBlock struct {
 	// TmuxWindow is the tmux window the pane is in: the window itself, or the
 	// window of its own that a floating pane has.
 	TmuxWindow string
+	Kind       backend.Kind // set by the backend after Resolve
 }
 
 // ResolvedWindow is one Rex window: a tmux window and the floating panes
@@ -421,13 +422,13 @@ func (b *Backend) modelLocked() *backend.Model {
 	if w == nil {
 		return backend.NewModel(nil)
 	}
-	creator, flavor, host := backend.Ptr(rex.TerminalCreator), backend.Ptr(rex.ShellFlavor), backend.Ptr(b.IDs.HostID)
+	host := backend.Ptr(b.IDs.HostID)
 	sessions := make([]backend.ModelSession, 0, len(w.Sessions))
 	for _, s := range w.Sessions {
 		ms := backend.ModelSession{ID: b.IDs.Rex("session", s.Key), Label: s.Label}
 		for _, win := range s.Windows {
 			ws := b.stateLocked(win.Key)
-			mw := backend.ModelWindow{View: ws.buildWindow(b.IDs, win, creator, flavor, host)}
+			mw := backend.ModelWindow{View: ws.buildWindow(b.IDs, win, host)}
 			focus := ws.Focused
 			if w.ByAddr[focus] == nil || w.WinOf[focus] != win.Key {
 				focus = win.Primary
@@ -460,6 +461,13 @@ func (b *Backend) modelBlockLocked(blk ResolvedBlock) backend.ModelBlock {
 		Label: blk.Label,
 		Title: p.Title,
 		Size:  b.cellSizeLocked(id),
+		Kind:  blk.Kind,
+	}
+	if blk.Kind.Creator == rex.ViewerCreator {
+		// A viewer shows its file as the title, and has no directory or
+		// process for Rex to follow.
+		mb.Size.Cols, mb.Size.Rows = uint16(p.Width), uint16(p.Height)
+		return mb
 	}
 	mb.Foreground, mb.Ancestors = b.foreground(b.foregroundOf(blk.Addr, p), p)
 	mb.Size.Cols, mb.Size.Rows = uint16(p.Width), uint16(p.Height)

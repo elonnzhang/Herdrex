@@ -49,9 +49,12 @@ func (b *Backend) TerminalFormat(ctx context.Context, _ *server.Client, t backen
 }
 
 func (b *Backend) TerminalPwd(ctx context.Context, _ *server.Client, t backend.BlockTarget) (*backend.TerminalPwdResult, error) {
-	addr, _, err := b.checkBlockInSession(ctx, t.SessionID, t.BlockID)
+	addr, w, err := b.checkBlockInSession(ctx, t.SessionID, t.BlockID)
 	if err != nil {
 		return nil, err
+	}
+	if w.ByAddr[addr].Kind.Creator == rex.ViewerCreator {
+		return &backend.TerminalPwdResult{}, nil // as Rex's viewer: it has none
 	}
 	blk, err := b.freshBlock(ctx, addr)
 	if err != nil {
@@ -76,9 +79,12 @@ func (b *Backend) TerminalTitle(ctx context.Context, _ *server.Client, t backend
 }
 
 func (b *Backend) TerminalProcess(ctx context.Context, _ *server.Client, t backend.BlockTarget) (*backend.TerminalProcessResult, error) {
-	addr, _, err := b.checkBlockInSession(ctx, t.SessionID, t.BlockID)
+	addr, w, err := b.checkBlockInSession(ctx, t.SessionID, t.BlockID)
 	if err != nil {
 		return nil, err
+	}
+	if w.ByAddr[addr].Kind.Creator == rex.ViewerCreator {
+		return &backend.TerminalProcessResult{}, nil // as Rex's viewer: no process
 	}
 	blk, err := b.freshBlock(ctx, addr)
 	if err != nil {
@@ -116,11 +122,14 @@ func (b *Backend) TerminalProcess(ctx context.Context, _ *server.Client, t backe
 }
 
 func (b *Backend) TerminalProgramStatus(ctx context.Context, _ *server.Client, t backend.BlockTarget) (*backend.TerminalProgramStatusResult, error) {
-	addr, _, err := b.checkBlockInSession(ctx, t.SessionID, t.BlockID)
+	addr, w, err := b.checkBlockInSession(ctx, t.SessionID, t.BlockID)
 	if err != nil {
 		return nil, err
 	}
 	res := &backend.TerminalProgramStatusResult{Records: []backend.TerminalProgramStatusResultRecord{}}
+	if w.ByAddr[addr].Kind.Creator == rex.ViewerCreator {
+		return res, nil
+	}
 	b.mu.Lock()
 	st, ok := b.statuses[addr]
 	b.mu.Unlock()
