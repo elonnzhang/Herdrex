@@ -559,3 +559,102 @@ func TestDetachLeavesOtherSessions(t *testing.T) {
 		t.Fatalf("b2 owner = %q after detaching from s1; want %q", o.Owner("b2"), owner)
 	}
 }
+
+func TestPreview4MethodsAndRevisions(t *testing.T) {
+	o, dial := serveOneSession(t)
+	s := httptest.NewServer(o.Srv)
+	t.Cleanup(s.Close)
+
+	// Revision 64 client gets revision_too_low for both revision 66 and 68 methods.
+	old64, err := client.Dial(t.Context(), s.URL, &client.Options{APIRevision: 64})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { old64.Close() })
+	if err := old64.Call(t.Context(), "server.pairing.admit", map[string]any{"device_id": "nodekey:abc"}, nil); codeOf(err) != rex.CodeRevisionTooLow {
+		t.Fatalf("server.pairing.admit at rev 64: %v, want revision_too_low", err)
+	}
+	if err := old64.Call(t.Context(), "server.focus_history.reverse", map[string]any{}, nil); codeOf(err) != rex.CodeRevisionTooLow {
+		t.Fatalf("server.focus_history.reverse at rev 64: %v, want revision_too_low", err)
+	}
+
+	// Revision 66 allows server.pairing.admit (missing device_id -> bad_request,
+	// with device_id -> not_supported), but still rejects server.focus_history.reverse (rev 68).
+	c66, err := client.Dial(t.Context(), s.URL, &client.Options{APIRevision: 66})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c66.Close() })
+	if err := c66.Call(t.Context(), "server.pairing.admit", map[string]any{}, nil); codeOf(err) != rex.CodeBadRequest {
+		t.Fatalf("server.pairing.admit without device_id at rev 66: %v, want bad_request", err)
+	}
+	if err := c66.Call(t.Context(), "server.pairing.admit", map[string]any{"device_id": "nodekey:abc"}, nil); codeOf(err) != rex.CodeNotSupported {
+		t.Fatalf("server.pairing.admit at rev 66: %v, want not_supported", err)
+	}
+	if err := c66.Call(t.Context(), "server.focus_history.reverse", map[string]any{}, nil); codeOf(err) != rex.CodeRevisionTooLow {
+		t.Fatalf("server.focus_history.reverse at rev 66: %v, want revision_too_low", err)
+	}
+
+	// Revision 69 client: server.focus_history.reverse behaves identically to focus_history.reverse.
+	conn := dial()
+	if conn.Welcome.APIRevision != 69 {
+		t.Fatalf("welcome api_revision = %d, want 69", conn.Welcome.APIRevision)
+	}
+	call(t, conn, "session.attach", map[string]any{"session_id": "s1"}, nil)
+	call(t, conn, "session.focus_block", map[string]any{"session_id": "s1", "block_id": "b2"}, nil)
+	var rev api.ServerFocusHistoryReverseResult
+	call(t, conn, "server.focus_history.reverse", map[string]any{}, &rev)
+	if !rev.Reversed || *rev.BlockID != "b1" || o.focused != "b1" {
+		t.Fatalf("server.focus_history.reverse = %+v, focused %s; want b1", rev, o.focused)
+	}
+}
+
+type withViewerCreator struct {
+	oneSession
+}
+
+func (w *withViewerCreator) BlockCreatorList(ctx context.Context, c *server.Client) (*api.BlockCreatorListResult, error) {
+	res, err := w.Common.BlockCreatorList(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	res.Creators = append(res.Creators, ViewerCreator(w.HostID))
+	return res, nil
+}
+
+func TestClientKeymapBlockKeys(t *testing.T) {
+	o := &withViewerCreator{oneSession: oneSession{focused: "b1", sizes: map[string]Size{}, written: map[string]string{}}}
+	o.Srv = server.New()
+	o.Self = o
+	Register(o.Srv, o)
+	s := httptest.NewServer(o.Srv)
+	t.Cleanup(s.Close)
+
+	conn, err := client.Dial(t.Context(), s.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+
+	var km api.ClientKeymapResult
+	call(t, conn, "client.keymap", map[string]any{}, &km)
+	byName := map[string]api.ClientInspectResultAction{}
+	for _, a := range km.Actions {
+		byName[a.Name] = a
+	}
+	sd, ok := byName[rex.ViewerCreator+".scroll_down"]
+	if !ok {
+		t.Fatalf("client.keymap missing %s.scroll_down", rex.ViewerCreator)
+	}
+	var gotKeys []string
+	for _, k := range sd.Keys {
+		gotKeys = append(gotKeys, k.Key)
+	}
+	if !slices.Equal(gotKeys, []string{"j", "down"}) {
+		t.Fatalf("scroll_down keys = %q, want [j down]", gotKeys)
+	}
+	cl, ok := byName[rex.TerminalCreator+".clear"]
+	if !ok || api.Val(cl.Title) != "Clear Terminal" {
+		t.Fatalf("terminal.clear action = %+v", cl)
+	}
+}

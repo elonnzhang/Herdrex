@@ -261,9 +261,10 @@ func (c *Common) ClientReply(_ context.Context, caller *server.Client, p *api.Cl
 }
 
 // ClientKeymap stores the actions a client declares, for client.inspect and
-// client.perform, and lists the terminal block actions unless the client
-// asks for none. Herdrex has no Lua config, so there are no bindings.
-func (c *Common) ClientKeymap(_ context.Context, caller *server.Client, p *api.ClientKeymapParams) (*api.ClientKeymapResult, error) {
+// client.perform, and lists the block actions (including default keys) unless
+// the client asks for none. Herdrex has no Lua config, so there are no
+// bindings.
+func (c *Common) ClientKeymap(ctx context.Context, caller *server.Client, p *api.ClientKeymapParams) (*api.ClientKeymapResult, error) {
 	declared := map[string]bool{}
 	if p.Actions != nil {
 		acts := make([]map[string]any, 0, len(p.Actions))
@@ -289,7 +290,13 @@ func (c *Common) ClientKeymap(_ context.Context, caller *server.Client, p *api.C
 		Config:      api.Config{Generation: gen, InstanceID: c.instanceID()},
 	}
 	if p.ServerActions == nil || (*p.ServerActions != "configured" && *p.ServerActions != "none") {
-		res.Actions = blockActions(declared)
+		creators := []api.Creator{TerminalCreator(c.HostID)}
+		if c.Self != nil {
+			if cl, err := c.Self.BlockCreatorList(ctx, caller); err == nil && len(cl.Creators) > 0 {
+				creators = cl.Creators
+			}
+		}
+		res.Actions = blockActions(creators, declared)
 	}
 	return res, nil
 }
@@ -371,43 +378,53 @@ func (c *Common) BlockCreatorList(context.Context, *server.Client) (*api.BlockCr
 	return &api.BlockCreatorListResult{Creators: []api.Creator{TerminalCreator(c.HostID)}}, nil
 }
 
-// blockActions lists the terminal block methods as server actions, leaving
-// out those the client declared itself.
-func blockActions(skip map[string]bool) []api.ClientInspectResultAction {
-	var info struct {
-		API struct {
-			Methods map[string]struct {
-				Description string          `json:"description"`
-				InputSchema json.RawMessage `json:"input_schema"`
-				Actions     []struct {
-					Title, Description, Category, Keywords string
-				} `json:"actions"`
-			} `json:"methods"`
-		} `json:"api"`
-	}
-	if err := json.Unmarshal(api.TerminalCreatorJSON, &info); err != nil {
-		panic(err)
-	}
+// blockActions lists the block methods of creators as server actions with
+// their default keys, leaving out those the client declared itself.
+func blockActions(creators []api.Creator, skip map[string]bool) []api.ClientInspectResultAction {
 	opt := api.Optional
 	kind := "block"
+	sorted := slices.Clone(creators)
+	slices.SortFunc(sorted, func(a, b api.Creator) int { return strings.Compare(a.Name, b.Name) })
 	var out []api.ClientInspectResultAction
-	for _, name := range slices.Sorted(maps.Keys(info.API.Methods)) {
-		full := rex.TerminalCreator + "." + name
-		if skip[full] {
-			continue
+	for _, cr := range sorted {
+		keysByAction := map[string][]api.ClientInspectResultActionKey{}
+		for _, k := range cr.API.Keys {
+			keysByAction[k.Action] = append(keysByAction[k.Action], api.ClientInspectResultActionKey{
+				Key:   k.Key,
+				Args:  k.Args,
+				Title: opt(k.Title),
+			})
 		}
-		m := info.API.Methods[name]
-		a := api.ClientInspectResultAction{Name: full, Kind: &kind, Description: opt(m.Description)}
-		if len(m.Actions) > 0 {
-			x := m.Actions[0]
-			a.Title, a.Category, a.Keywords = opt(x.Title), opt(x.Category), opt(x.Keywords)
-			if x.Description != "" {
-				a.Description = &x.Description
+		for _, name := range slices.Sorted(maps.Keys(cr.API.Methods)) {
+			full := cr.Name + "." + name
+			if skip[full] {
+				continue
 			}
-		} else if len(m.InputSchema) > 0 {
-			a.Args = m.InputSchema
+			m := cr.API.Methods[name]
+			a := api.ClientInspectResultAction{
+				Name:        full,
+				Kind:        &kind,
+				Description: m.Description,
+				Keys:        keysByAction[name],
+			}
+			if m.Action != nil && api.Val(m.Action.Category) != "" {
+				a.Title = opt(m.Action.Title)
+				a.Category = m.Action.Category
+				a.Keywords = m.Action.Keywords
+				if m.Action.Description != nil && *m.Action.Description != "" {
+					a.Description = m.Action.Description
+				}
+			} else if len(m.Actions) > 0 {
+				x := m.Actions[0]
+				a.Title, a.Category, a.Keywords = opt(x.Title), x.Category, x.Keywords
+				if x.Description != nil && *x.Description != "" {
+					a.Description = x.Description
+				}
+			} else if len(m.InputSchema) > 0 {
+				a.Args = m.InputSchema
+			}
+			out = append(out, a)
 		}
-		out = append(out, a)
 	}
 	return out
 }

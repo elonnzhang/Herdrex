@@ -206,6 +206,11 @@ func placeIn(v *api.View, sid string) server.Place {
 	return at
 }
 
+// ServerFocusHistoryReverse is the revision 68 name of FocusHistoryReverse.
+func (c *Common) ServerFocusHistoryReverse(ctx context.Context, caller *server.Client, p *api.ServerFocusHistoryReverseParams) (*api.ServerFocusHistoryReverseResult, error) {
+	return c.FocusHistoryReverse(ctx, caller, p)
+}
+
 // FocusHistoryReverse steps back to the newest place in the caller's history
 // that the filters allow, other than where focus is, and focuses it through
 // the implementation's session.focus_block, which must also activate the
