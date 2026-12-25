@@ -1,4 +1,4 @@
-package hc
+package backend
 
 import (
 	"archive/tar"
@@ -16,13 +16,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/internal/viewer"
 	"github.com/elonnzhang/herdrex/pkg/rex"
 	"github.com/elonnzhang/herdrex/pkg/rex/server"
 )
-
-var _ server.DataUploads = (*Backend)(nil)
 
 const (
 	// dropRefTTL is how long a drop waits for its content to start: Rex
@@ -115,8 +112,8 @@ func dataTitle(mime string) string {
 // viewer did: a file or folder in place from a path on this machine, data
 // from its inline content, and otherwise the content the client copies to
 // the drop: ref it answers with in send.
-func (b *Backend) ViewerDrop(ctx context.Context, _ *server.Client, t backend.BlockTarget, p *backend.ViewerDropParams) (*backend.ViewerDropResult, error) {
-	sock, err := b.viewerControl(ctx, t)
+func (v *Viewers) ViewerDrop(ctx context.Context, _ *server.Client, t BlockTarget, p *ViewerDropParams) (*ViewerDropResult, error) {
+	sock, err := v.host.ViewerSocket(ctx, t)
 	if err != nil {
 		return nil, err
 	}
@@ -128,10 +125,10 @@ func (b *Backend) ViewerDrop(ctx context.Context, _ *server.Client, t backend.Bl
 		return nil, rex.NewError(rex.CodeRefused, "nothing was dropped", 403)
 	}
 	it := p.Items[0]
-	name, path := backend.Val(it.Name), backend.Val(it.Path)
-	send := func(title string) *backend.ViewerDropResult {
-		ref := b.drops.add(pendingDrop{session: t.SessionID, block: t.BlockID, sock: sock, title: title})
-		return &backend.ViewerDropResult{Send: []backend.Send{{Item: 0, Ref: ref}}}
+	name, path := Val(it.Name), Val(it.Path)
+	send := func(title string) *ViewerDropResult {
+		ref := v.drops.add(pendingDrop{session: t.SessionID, block: t.BlockID, sock: sock, title: title})
+		return &ViewerDropResult{Send: []Send{{Item: 0, Ref: ref}}}
 	}
 	var item viewer.Item
 	switch it.Kind {
@@ -147,7 +144,7 @@ func (b *Backend) ViewerDrop(ctx context.Context, _ *server.Client, t backend.Bl
 		}
 		item = viewer.Item{Kind: "file", Name: name, Path: path}
 	default: // data, and any kind Rex does not know
-		title := cmp.Or(name, dataTitle(backend.Val(it.Mime)))
+		title := cmp.Or(name, dataTitle(Val(it.Mime)))
 		if it.Data == nil {
 			return send(title), nil
 		}
@@ -157,16 +154,16 @@ func (b *Backend) ViewerDrop(ctx context.Context, _ *server.Client, t backend.Bl
 		}
 		item = viewer.Item{Kind: "file", Name: title, Path: kept}
 	}
-	b.drops.replace(t.BlockID)
+	v.drops.replace(t.BlockID)
 	if _, err := sendViewer(ctx, sock, []viewer.Item{item}, 0); err != nil {
 		return nil, err
 	}
-	return &backend.ViewerDropResult{}, nil
+	return &ViewerDropResult{}, nil
 }
 
 // dropData decodes the inline content of items, failing as Rex 1.1.0-preview.2
 // did on content that is not base64.
-func dropData(items []backend.TerminalDropParamsItem) ([][]byte, error) {
+func dropData(items []TerminalDropParamsItem) ([][]byte, error) {
 	// BlockDropInput is named as Rex's is, so a decoding error reads the same.
 	type BlockDropInput struct {
 		Items []struct {
@@ -218,25 +215,25 @@ var (
 // client sends the item as a tar with one file, and the viewer shows it.
 // As Rex 1.1.0-preview.2 did, data.connect gives a ticket for any drop:
 // ref, and a ref no drop is waiting on ends its stream as unavailable.
-func (b *Backend) DataUpload(ctx context.Context, _ *server.Client, r server.DataRequest) (func(context.Context, *server.UploadStream), error) {
+func (v *Viewers) DataUpload(ctx context.Context, _ *server.Client, r server.DataRequest) (func(context.Context, *server.UploadStream), error) {
 	if !strings.HasPrefix(r.DataRefID, "drop:") {
 		return nil, nil
 	}
-	d, ok := b.drops.take(r.DataRefID, r.SessionID, r.BlockID)
+	d, ok := v.drops.take(r.DataRefID, r.SessionID, r.BlockID)
 	if !ok {
 		return func(_ context.Context, st *server.UploadStream) {
 			st.Close(rex.CloseProviderUnavailable, "data provider unavailable")
 		}, nil
 	}
 	return func(ctx context.Context, st *server.UploadStream) {
-		code, reason := b.receiveDrop(ctx, st, d)
+		code, reason := v.receiveDrop(ctx, st, d)
 		st.Close(code, reason)
 	}, nil
 }
 
 // receiveDrop takes the item of drop d from st and shows it, and returns
 // the code to end the stream with.
-func (b *Backend) receiveDrop(ctx context.Context, st *server.UploadStream, d pendingDrop) (int, string) {
+func (v *Viewers) receiveDrop(ctx context.Context, st *server.UploadStream, d pendingDrop) (int, string) {
 	if err := st.EndOutput(ctx); err != nil {
 		return rex.CloseProviderFailed, ""
 	}
@@ -302,7 +299,7 @@ func (b *Backend) receiveDrop(ctx context.Context, st *server.UploadStream, d pe
 	if _, err := io.Copy(io.Discard, pr); err != nil {
 		return rex.CloseProviderCanceled, ""
 	}
-	if !b.drops.current(d) {
+	if !v.drops.current(d) {
 		return rex.CloseProviderCanceled, "data provider canceled"
 	}
 	if _, err := sendViewer(ctx, d.sock, []viewer.Item{{Kind: "file", Name: d.title, Path: path}}, 0); err != nil {

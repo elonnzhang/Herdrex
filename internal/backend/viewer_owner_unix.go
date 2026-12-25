@@ -1,6 +1,6 @@
 //go:build unix
 
-package hc
+package backend
 
 import (
 	"io/fs"
