@@ -63,3 +63,18 @@ func pad(s string, w int) string {
 	}
 	return s
 }
+
+// skipCells drops the first skip terminal cells of s.
+func skipCells(s string, skip int) string {
+	if skip <= 0 {
+		return s
+	}
+	n := 0
+	for i, r := range s {
+		if n >= skip {
+			return s[i:]
+		}
+		n += runeCells(r)
+	}
+	return ""
+}

@@ -2,6 +2,7 @@ package viewer
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -26,10 +27,12 @@ func Run(ctx context.Context, term Term, items []Item, index int, control string
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	v := New(items, index)
-	// Opens from the control socket reach v only in the loop below.
+	// Requests from the control socket reach v only in the loop below.
 	opens := make(chan openRequest)
+	calls := make(chan callRequest)
+	closeCh := make(chan struct{}, 1)
 	if control != "" {
-		stop, err := Listen(control, func(items []Item, index int) (bool, error) {
+		stop, err := ListenControl(control, func(items []Item, index int) (bool, error) {
 			req := openRequest{items, index, make(chan openResult, 1)}
 			select {
 			case opens <- req:
@@ -38,6 +41,24 @@ func Run(ctx context.Context, term Term, items []Item, index int, control string
 			}
 			r := <-req.done
 			return r.declined, r.err
+		}, func(method string, args json.RawMessage) (any, func(), error) {
+			req := callRequest{method: method, args: args, done: make(chan callResult, 1)}
+			select {
+			case calls <- req:
+			case <-ctx.Done():
+				return nil, nil, &ErrConflict{Reason: "conflict: the block's user interface is not running"}
+			}
+			r := <-req.done
+			var after func()
+			if r.closeViewer {
+				after = func() {
+					select {
+					case closeCh <- struct{}{}:
+					default:
+					}
+				}
+			}
+			return r.result, after, r.err
 		})
 		if err != nil {
 			return fmt.Errorf("listening on %s: %w", control, err)
@@ -98,6 +119,14 @@ func Run(ctx context.Context, term Term, items []Item, index int, control string
 				draw()
 			}
 			req.done <- openResult{declined, err}
+		case <-closeCh:
+			return nil
+		case req := <-calls:
+			res, closeViewer, err := v.Do(req.method, req.args)
+			if err == nil && !closeViewer {
+				draw()
+			}
+			req.done <- callResult{result: res, closeViewer: closeViewer, err: err}
 		case <-escWait.C:
 			if string(pending) == "\x1b" {
 				pending = nil
@@ -134,6 +163,18 @@ type openRequest struct {
 type openResult struct {
 	declined bool
 	err      error
+}
+
+type callRequest struct {
+	method string
+	args   json.RawMessage
+	done   chan callResult
+}
+
+type callResult struct {
+	result      any
+	closeViewer bool
+	err         error
 }
 
 // sanitize is s without control characters, for a terminal title.

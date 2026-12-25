@@ -54,11 +54,20 @@ func decodeKeys(b []byte) (keys []string, rest []byte) {
 		case c == ' ':
 			keys = append(keys, "space")
 			b = b[1:]
-		case c == 0x03 || c == 0x04:
+		case c == 0x03:
 			keys = append(keys, "q")
 			b = b[1:]
+		case c == 0x02:
+			keys = append(keys, "ctrl+b")
+			b = b[1:]
+		case c == 0x04:
+			keys = append(keys, "ctrl+d")
+			b = b[1:]
 		case c == 0x06:
-			keys = append(keys, "/")
+			keys = append(keys, "ctrl+f")
+			b = b[1:]
+		case c == 0x15:
+			keys = append(keys, "ctrl+u")
 			b = b[1:]
 		case c < 0x20:
 			b = b[1:]

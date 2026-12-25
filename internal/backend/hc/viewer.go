@@ -283,6 +283,169 @@ func (b *Backend) ViewerOpen(ctx context.Context, _ *server.Client, t backend.Bl
 	return &backend.ViewerOpenResult{}, nil
 }
 
+// callViewer forwards a viewer action method over the viewer's Unix control
+// socket and maps viewer errors to Rex errors.
+func (b *Backend) callViewer(ctx context.Context, t backend.BlockTarget, method string, args any, out any) error {
+	sock, err := b.viewerControl(ctx, t)
+	if err != nil {
+		return err
+	}
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	raw, err := viewer.Call(cctx, sock, method, args)
+	if err != nil {
+		if br, ok := errors.AsType[*viewer.ErrBadRequest](err); ok {
+			return badRequest(br.Reason)
+		}
+		if cf, ok := errors.AsType[*viewer.ErrConflict](err); ok {
+			return rex.NewError(rex.CodeConflict, cf.Reason, 409)
+		}
+		if rf, ok := errors.AsType[*viewer.ErrRefused](err); ok {
+			return rex.NewError(rex.CodeRefused, rf.Reason, 403)
+		}
+		return rex.NewError(rex.CodeConflict, "conflict: the block's user interface is not running", 409)
+	}
+	if out != nil && len(raw) > 0 {
+		if err := json.Unmarshal(raw, out); err != nil {
+			return rex.NewError(rex.CodeInternal, err.Error(), 500)
+		}
+	}
+	return nil
+}
+
+func (b *Backend) ViewerClearFilter(ctx context.Context, _ *server.Client, t backend.BlockTarget) error {
+	return b.callViewer(ctx, t, "clear_filter", nil, nil)
+}
+
+func (b *Backend) ViewerClose(ctx context.Context, _ *server.Client, t backend.BlockTarget) error {
+	return b.callViewer(ctx, t, "close", nil, nil)
+}
+
+func (b *Backend) ViewerFilter(ctx context.Context, _ *server.Client, t backend.BlockTarget, p *backend.ViewerFilterParams) error {
+	if err := viewer.ValidateFilterText(p.Text); err != nil {
+		return badRequest(err.Error())
+	}
+	return b.callViewer(ctx, t, "filter", p, nil)
+}
+
+func (b *Backend) ViewerGoParent(ctx context.Context, _ *server.Client, t backend.BlockTarget) error {
+	return b.callViewer(ctx, t, "go_parent", nil, nil)
+}
+
+func (b *Backend) ViewerHalfPageDown(ctx context.Context, _ *server.Client, t backend.BlockTarget) error {
+	return b.callViewer(ctx, t, "half_page_down", nil, nil)
+}
+
+func (b *Backend) ViewerHalfPageUp(ctx context.Context, _ *server.Client, t backend.BlockTarget) error {
+	return b.callViewer(ctx, t, "half_page_up", nil, nil)
+}
+
+func (b *Backend) ViewerNextView(ctx context.Context, _ *server.Client, t backend.BlockTarget) error {
+	return b.callViewer(ctx, t, "next_view", nil, nil)
+}
+
+func (b *Backend) ViewerOpenEntry(ctx context.Context, _ *server.Client, t backend.BlockTarget) error {
+	return b.callViewer(ctx, t, "open_entry", nil, nil)
+}
+
+func (b *Backend) ViewerPageDown(ctx context.Context, _ *server.Client, t backend.BlockTarget) error {
+	return b.callViewer(ctx, t, "page_down", nil, nil)
+}
+
+func (b *Backend) ViewerPageUp(ctx context.Context, _ *server.Client, t backend.BlockTarget) error {
+	return b.callViewer(ctx, t, "page_up", nil, nil)
+}
+
+func (b *Backend) ViewerPreviousView(ctx context.Context, _ *server.Client, t backend.BlockTarget) error {
+	return b.callViewer(ctx, t, "previous_view", nil, nil)
+}
+
+func (b *Backend) ViewerReload(ctx context.Context, _ *server.Client, t backend.BlockTarget) error {
+	return b.callViewer(ctx, t, "reload", nil, nil)
+}
+
+func (b *Backend) ViewerScrollDown(ctx context.Context, _ *server.Client, t backend.BlockTarget) error {
+	return b.callViewer(ctx, t, "scroll_down", nil, nil)
+}
+
+func (b *Backend) ViewerScrollLeft(ctx context.Context, _ *server.Client, t backend.BlockTarget) error {
+	return b.callViewer(ctx, t, "scroll_left", nil, nil)
+}
+
+func (b *Backend) ViewerScrollRight(ctx context.Context, _ *server.Client, t backend.BlockTarget) error {
+	return b.callViewer(ctx, t, "scroll_right", nil, nil)
+}
+
+func (b *Backend) ViewerScrollToBottom(ctx context.Context, _ *server.Client, t backend.BlockTarget) error {
+	return b.callViewer(ctx, t, "scroll_to_bottom", nil, nil)
+}
+
+func (b *Backend) ViewerScrollToTop(ctx context.Context, _ *server.Client, t backend.BlockTarget) error {
+	return b.callViewer(ctx, t, "scroll_to_top", nil, nil)
+}
+
+func (b *Backend) ViewerScrollUp(ctx context.Context, _ *server.Client, t backend.BlockTarget) error {
+	return b.callViewer(ctx, t, "scroll_up", nil, nil)
+}
+
+func (b *Backend) ViewerSelectFirst(ctx context.Context, _ *server.Client, t backend.BlockTarget) error {
+	return b.callViewer(ctx, t, "select_first", nil, nil)
+}
+
+func (b *Backend) ViewerSelectLast(ctx context.Context, _ *server.Client, t backend.BlockTarget) error {
+	return b.callViewer(ctx, t, "select_last", nil, nil)
+}
+
+func (b *Backend) ViewerSelectNext(ctx context.Context, _ *server.Client, t backend.BlockTarget) error {
+	return b.callViewer(ctx, t, "select_next", nil, nil)
+}
+
+func (b *Backend) ViewerSelectPrevious(ctx context.Context, _ *server.Client, t backend.BlockTarget) error {
+	return b.callViewer(ctx, t, "select_previous", nil, nil)
+}
+
+func (b *Backend) ViewerShortcuts(ctx context.Context, _ *server.Client, t backend.BlockTarget) (*backend.ViewerShortcutsResult, error) {
+	var res backend.ViewerShortcutsResult
+	if err := b.callViewer(ctx, t, "shortcuts", nil, &res); err != nil {
+		return nil, err
+	}
+	if res.Actions == nil {
+		res.Actions = []backend.ViewerShortcutsResultAction{}
+	}
+	return &res, nil
+}
+
+func (b *Backend) ViewerShowView(ctx context.Context, _ *server.Client, t backend.BlockTarget, p *backend.ViewerShowViewParams) error {
+	if err := viewer.ValidateView(p.View); err != nil {
+		return badRequest(err.Error())
+	}
+	return b.callViewer(ctx, t, "show_view", p, nil)
+}
+
+func (b *Backend) ViewerToggleHeader(ctx context.Context, _ *server.Client, t backend.BlockTarget) error {
+	return b.callViewer(ctx, t, "toggle_header", nil, nil)
+}
+
+func (b *Backend) ViewerToggleHex(ctx context.Context, _ *server.Client, t backend.BlockTarget) error {
+	return b.callViewer(ctx, t, "toggle_hex", nil, nil)
+}
+
+func (b *Backend) ViewerToggleInspector(ctx context.Context, _ *server.Client, t backend.BlockTarget) error {
+	return b.callViewer(ctx, t, "toggle_inspector", nil, nil)
+}
+
+func (b *Backend) ViewerToggleLineNumbers(ctx context.Context, _ *server.Client, t backend.BlockTarget) error {
+	return b.callViewer(ctx, t, "toggle_line_numbers", nil, nil)
+}
+
+func (b *Backend) ViewerToggleNavigator(ctx context.Context, _ *server.Client, t backend.BlockTarget) error {
+	return b.callViewer(ctx, t, "toggle_navigator", nil, nil)
+}
+
+func (b *Backend) ViewerToggleWrap(ctx context.Context, _ *server.Client, t backend.BlockTarget) error {
+	return b.callViewer(ctx, t, "toggle_wrap", nil, nil)
+}
+
 // SessionOpenItems opens files or folders in a new viewer beside the
 // opener, as Rex 1.1.0-preview.2 did: it splits the opener's pane, the
 // viewer takes the focus, and the caller owns it.

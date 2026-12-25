@@ -18,21 +18,26 @@ type Viewer struct {
 	index int
 	docs  map[int]*doc
 
-	view    int  // index into the doc's views
-	top     int  // first line shown
-	wrap    bool // wrap long lines
-	numbers bool // number lines
-	header  bool // a table's first row is its header
-	details bool // the details panel is open
-	list    bool // the list of items or entries is open
+	view       int  // index into the doc's views
+	prevView   int  // view before toggle_hex
+	forcedInfo bool // showing info view even when not in d.views
+	top        int  // first line shown
+	left       int  // first column shown when not wrapped
+	wrap       bool // wrap long lines
+	numbers    bool // number lines
+	header     bool // a table's first row is its header
+	details    bool // the details panel is open
+	list       bool // the list of items or entries is open
 
 	// In a folder or archive: the entry stepped into, or -1, and the
 	// folders stepped into below it.
-	sel    int
-	stack  []*doc
-	filter string
-	typing bool // the filter is being typed
+	sel           int
+	stack         []*doc
+	filter        string
+	typing        bool // the filter is being typed
+	showShortcuts bool // the ? shortcuts overlay is open
 
+	width  int // the content's width at the last Screen, for horizontal paging
 	height int // the body's height at the last Screen, for paging
 }
 
@@ -57,7 +62,7 @@ func (v *Viewer) open(items []Item, index int) {
 
 // reset goes back to the top of the item shown, in its first view.
 func (v *Viewer) reset() {
-	v.view, v.top, v.sel, v.stack, v.filter, v.typing = 0, 0, -1, nil, "", false
+	v.view, v.prevView, v.forcedInfo, v.top, v.left, v.sel, v.stack, v.filter, v.typing, v.showShortcuts = 0, 0, false, 0, 0, -1, nil, "", false, false
 }
 
 // cur is the doc of the item shown, read on first use.
@@ -151,24 +156,61 @@ func (v *Viewer) Key(k string) bool {
 		v.sel = -1
 		return false
 	}
+	if v.showShortcuts {
+		switch k {
+		case "?", "escape", "q":
+			v.showShortcuts = false
+		}
+		return false
+	}
 	b := v.base()
 	inList := listing(b)
 	d := v.shown()
 	page := max(v.height-1, 1)
+	halfPage := max(v.height/2, 1)
+	halfWidth := max(v.width/2, 1)
 	switch k {
-	case "q", "escape":
+	case "q":
 		return true
+	case "escape":
+		if v.filter != "" {
+			v.filter = ""
+			return false
+		}
+		return true
+	case "?":
+		v.showShortcuts = true
 	case "tab":
+		v.forcedInfo = false
 		v.view = (v.view + 1) % len(d.views)
-		v.top = 0
+		v.top, v.left = 0, 0
+	case "shift+tab", "ctrl+shift+tab":
+		v.forcedInfo = false
+		v.view = (v.view + len(d.views) - 1) % len(d.views)
+		v.top, v.left = 0, 0
 	case "x":
 		if i := indexOf(d.views, viewHex); i >= 0 {
-			v.view, v.top = i, 0
+			if !v.forcedInfo && v.view == i {
+				v.view = v.prevView
+				if v.view < 0 || v.view >= len(d.views) || v.view == i {
+					v.view = 0
+				}
+			} else {
+				if !v.forcedInfo {
+					v.prevView = v.view
+				}
+				v.forcedInfo = false
+				v.view = i
+			}
+			v.top, v.left = 0, 0
 		}
 	case "i":
 		v.details = !v.details
 	case "w":
 		v.wrap = !v.wrap
+		if v.wrap {
+			v.left = 0
+		}
 	case "#":
 		v.numbers = !v.numbers
 	case "t":
@@ -177,10 +219,10 @@ func (v *Viewer) Key(k string) bool {
 		v.list = !v.list
 	case "R":
 		delete(v.docs, v.index)
-		v.stack, v.sel = nil, -1
+		v.stack, v.sel, v.forcedInfo, v.top, v.left = nil, -1, false, 0, 0
 	case "/":
-		if inList {
-			v.typing, v.filter, v.sel = true, "", -1
+		if inList || len(v.items) > 1 {
+			v.typing, v.filter, v.list = true, "", true
 		}
 	case "]", "[", "}", "{":
 		v.step(k, inList)
@@ -188,29 +230,41 @@ func (v *Viewer) Key(k string) bool {
 		if inList && v.sel >= 0 {
 			if es := v.entries(b); v.sel < len(es) && es[v.sel].dir && b.mime == "inode/directory" {
 				v.stack = append(v.stack, load(Item{Kind: "directory", Path: es[v.sel].path}))
-				v.sel, v.view, v.top = -1, 0, 0
+				v.sel, v.view, v.forcedInfo, v.top, v.left = -1, 0, false, 0, 0
+			}
+		} else if inList && v.sel < 0 {
+			if es := v.entries(b); len(es) > 0 {
+				v.sel, v.view, v.forcedInfo, v.top, v.left = 0, 0, false, 0, 0
 			}
 		}
 	case "backspace":
 		switch {
 		case v.sel >= 0:
-			v.sel, v.view, v.top = -1, 0, 0
+			v.sel, v.view, v.forcedInfo, v.top, v.left = -1, 0, false, 0, 0
 		case len(v.stack) > 0:
 			v.stack = v.stack[:len(v.stack)-1]
-			v.view, v.top = 0, 0
+			v.view, v.forcedInfo, v.top, v.left = 0, false, 0, 0
 		}
 	case "down", "j":
 		v.top++
 	case "up", "k":
-		v.top--
-	case "page_down", "space", "f":
+		v.top = max(v.top-1, 0)
+	case "page_down", "space", "f", "ctrl+f", "ctrl+F":
 		v.top += page
-	case "page_up", "b":
-		v.top -= page
+	case "page_up", "b", "ctrl+b", "ctrl+B":
+		v.top = max(v.top-page, 0)
+	case "ctrl+d", "ctrl+D":
+		v.top += halfPage
+	case "ctrl+u", "ctrl+U":
+		v.top = max(v.top-halfPage, 0)
 	case "home", "g":
 		v.top = 0
 	case "end", "G":
 		v.top = 1 << 30
+	case "left", "h":
+		v.left = max(v.left-halfWidth, 0)
+	case "right", "l":
+		v.left += halfWidth
 	}
 	return false
 }
@@ -233,7 +287,7 @@ func (v *Viewer) step(k string, inList bool) {
 		case "{":
 			v.sel = 0
 		}
-		v.view, v.top = 0, 0
+		v.view, v.forcedInfo, v.top, v.left = 0, false, 0, 0
 		return
 	}
 	n := len(v.items)
@@ -285,7 +339,7 @@ func (v *Viewer) Screen(w, h int) []string {
 	// The list column: a folder's or archive's entries, or several items.
 	var listLines []string
 	listW := 0
-	if listing(b) || len(v.items) > 1 && v.list {
+	if (listing(b) || len(v.items) > 1) && v.list {
 		listW = (w*2 + 4) / 9
 		listLines = v.listLines(b, listW, bodyH)
 	}
@@ -293,11 +347,32 @@ func (v *Viewer) Screen(w, h int) []string {
 	if listW > 0 {
 		contentW = w - listW - 1
 	}
+	v.width = contentW
+
+	if v.showShortcuts {
+		acts := v.shortcutsLocked()
+		var lines []string
+		for _, a := range acts {
+			ks := strings.Join(a.Keys, ", ")
+			lines = append(lines, fmt.Sprintf("  %-18s  %s", ks, a.Title))
+		}
+		rows := make([]string, 0, h)
+		rows = append(rows, headerLine("Keyboard Shortcuts", fmt.Sprintf("%d actions", len(acts)), w))
+		for i := range bodyH {
+			l := ""
+			if i < len(lines) {
+				l = lines[i]
+			}
+			rows = append(rows, pad(cut(l, w), w))
+		}
+		rows = append(rows, pad("? or esc close shortcuts", w))
+		return rows
+	}
 
 	var content []string
 	var right string
 	switch {
-	case listing(b) && v.sel < 0 && v.view == 0:
+	case listing(b) && v.sel < 0 && !v.forcedInfo && v.view == 0:
 		content = indent(cardLines(b), 1)
 		right = v.listRight(b)
 	default:
@@ -306,7 +381,7 @@ func (v *Viewer) Screen(w, h int) []string {
 			content = indent(content, 1)
 		}
 	}
-	if v.details && !(listing(b) && v.sel < 0 && v.view == 0) {
+	if v.details && !(listing(b) && v.sel < 0 && !v.forcedInfo && v.view == 0) {
 		content = withPanel(content, cardRows(d), contentW, bodyH)
 	}
 
@@ -386,6 +461,9 @@ func (v *Viewer) viewLines(d *doc, w, h int) ([]string, string) {
 	if d.err != nil {
 		return []string{cut(d.err.Error(), w)}, viewText
 	}
+	if v.forcedInfo {
+		return cardLines(d), viewInfo
+	}
 	switch d.views[v.view] {
 	case viewJSON:
 		return v.numbered(d.pretty, w, h, viewJSON)
@@ -418,9 +496,11 @@ func (v *Viewer) numbered(lines []string, w, h int, name string) ([]string, stri
 	last := v.top
 	for i := v.top; i < len(lines) && len(out) < h; i++ {
 		text := expandTabs(lines[i])
-		parts := []string{text}
+		var parts []string
 		if v.wrap {
 			parts = wrapCells(text, textW)
+		} else {
+			parts = []string{skipCells(text, v.left)}
 		}
 		for j, p := range parts {
 			if len(out) >= h {
@@ -479,7 +559,7 @@ func (v *Viewer) table(d *doc, w, h int) ([]string, string) {
 				b.WriteString(c)
 			}
 		}
-		return cut(b.String(), w)
+		return cut(skipCells(b.String(), v.left), w)
 	}
 	var out []string
 	bodyH := h
