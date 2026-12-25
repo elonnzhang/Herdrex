@@ -40,6 +40,9 @@ type fakeState struct {
 	external    map[string]bool                              // panes another Herdr client controls
 	splits      []map[string]any                             // the params of every pane.split
 	sentTexts   []map[string]any                             // the params of every pane.send_text
+	onCommand   func(argv []string)                          // when set, runs for each pane layout.apply starts with a command, without the lock
+	applies     []map[string]any                             // the params of every layout.apply
+	metadata    []map[string]any                             // the params of every pane.report_metadata
 	tabCreates  []map[string]any                             // the params of every tab.create
 	wsCreates   []map[string]any                             // the params of every workspace.create
 	clears      []string                                     // pane IDs passed to pane.clear
@@ -547,6 +550,71 @@ func (f *fakeHerdr) result(method string, p map[string]any) (any, string) {
 	case "pane.send_text":
 		s.sentTexts = append(s.sentTexts, p)
 		return map[string]any{"type": "pane_text_sent"}, ""
+	case "layout.apply":
+		// Only what the viewer needs: a new tab of one pane, which may
+		// start with a command.
+		s.applies = append(s.applies, p)
+		ws, _ := p["workspace_id"].(string)
+		root, _ := p["root"].(map[string]any)
+		if typ, _ := root["type"].(string); typ != "pane" {
+			return nil, "invalid_layout"
+		}
+		if !slices.ContainsFunc(s.snap.Workspaces, func(w jsonapi.Workspace) bool { return w.ID == ws }) {
+			return nil, "workspace_not_found"
+		}
+		nextTab := len(s.snap.Tabs) + 1
+		tab := fmt.Sprintf("%s:t%d", ws, nextTab)
+		for slices.ContainsFunc(s.snap.Tabs, func(t jsonapi.Tab) bool { return t.ID == tab }) {
+			nextTab++
+			tab = fmt.Sprintf("%s:t%d", ws, nextTab)
+		}
+		nextPane := len(s.snap.Panes) + 1
+		pane := fmt.Sprintf("%s:p%d", ws, nextPane)
+		for slices.ContainsFunc(s.snap.Panes, func(pp jsonapi.Pane) bool { return pp.ID == pane }) {
+			nextPane++
+			pane = fmt.Sprintf("%s:p%d", ws, nextPane)
+		}
+		s.addTab(ws, tab, pane)
+		var argv []string
+		if cmd, ok := root["command"].([]any); ok {
+			for _, a := range cmd {
+				if s, ok := a.(string); ok {
+					argv = append(argv, s)
+				}
+			}
+		}
+		if hook := s.onCommand; hook != nil && len(argv) > 0 {
+			f.mu.Unlock()
+			hook(argv)
+			f.mu.Lock()
+		}
+		return map[string]any{"type": "layout_apply", "layout": map[string]any{
+			"workspace_id": ws, "tab_id": tab, "focused_pane_id": pane,
+			"root": map[string]any{"type": "pane", "pane_id": pane, "command": argv},
+		}}, ""
+	case "pane.report_metadata":
+		s.metadata = append(s.metadata, p)
+		id, _ := p["pane_id"].(string)
+		tokens, _ := p["tokens"].(map[string]any)
+		if src, _ := p["source"].(string); src == "" || len(tokens) == 0 {
+			return nil, "invalid_metadata_request"
+		}
+		for i := range s.snap.Panes {
+			if x := &s.snap.Panes[i]; x.ID == id {
+				for k, v := range tokens {
+					if x.Tokens == nil {
+						x.Tokens = map[string]string{}
+					}
+					if v == nil {
+						delete(x.Tokens, k)
+					} else {
+						x.Tokens[k], _ = v.(string)
+					}
+				}
+				return map[string]any{"type": "ok"}, ""
+			}
+		}
+		return nil, "pane_not_found"
 	case "pane.focus":
 		id, _ := p["pane_id"].(string)
 		for _, x := range s.snap.Panes {

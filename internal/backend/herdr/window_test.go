@@ -24,8 +24,8 @@ func TestWindowFloat(t *testing.T) {
 	tab := jsonapi.Tab{ID: "t1"}
 	panes := []jsonapi.Pane{{ID: "p1", TabID: "t1"}, {ID: "p2", TabID: "t1"}, {ID: "p3", TabID: "t1"}}
 
-	plain := tabWindow(ids, tab, panes, root, nil)
-	w := tabWindow(ids, tab, panes, root, []backend.Float{{LayerID: "layer:f", PaneID: "p2", Bounds: [4]float64{0.1, 0.2, 0.5, 0.4}}})
+	plain := tabWindow(ids, tab, panes, root, nil, shellKinds)
+	w := tabWindow(ids, tab, panes, root, []backend.Float{{LayerID: "layer:f", PaneID: "p2", Bounds: [4]float64{0.1, 0.2, 0.5, 0.4}}}, shellKinds)
 
 	if len(w.Layers) != 2 {
 		t.Fatalf("layers = %d, want 2", len(w.Layers))
@@ -52,7 +52,7 @@ func TestWindowFloatAll(t *testing.T) {
 	ids := backend.NewIDs("/tmp/herdr.sock")
 	root := &jsonapi.LayoutNode{Type: "pane", PaneID: "p1"}
 	w := tabWindow(ids, jsonapi.Tab{ID: "t1"}, []jsonapi.Pane{{ID: "p1", TabID: "t1"}}, root,
-		[]backend.Float{{LayerID: "layer:f", PaneID: "p1", Bounds: [4]float64{0, 0, 1, 1}}})
+		[]backend.Float{{LayerID: "layer:f", PaneID: "p1", Bounds: [4]float64{0, 0, 1, 1}}}, shellKinds)
 	if w.Layers[0].Layout != nil || len(w.Layers[0].Blocks) != 0 || w.Layers[0].Blocks == nil {
 		t.Errorf("tiled layer = %+v, want null layout and empty blocks", w.Layers[0])
 	}
@@ -87,7 +87,7 @@ func TestSplitIDs(t *testing.T) {
 		for _, p := range []string{"w1:p1", "w1:p2", "w1:p3", "w1:p4", "w1:p5", "w1:p6", "w1:p7"} {
 			panes = append(panes, jsonapi.Pane{ID: p, TabID: tab})
 		}
-		w := tabWindow(ids, jsonapi.Tab{ID: tab}, panes, root, nil)
+		w := tabWindow(ids, jsonapi.Tab{ID: tab}, panes, root, nil, shellKinds)
 		got := map[string][]bool{}
 		splits(w.Layers[0].Layout, nil, got)
 		for id, path := range got {
@@ -105,3 +105,6 @@ func TestSplitIDs(t *testing.T) {
 		t.Errorf("%d split IDs, want 5", len(seen))
 	}
 }
+
+// shellKinds says every pane is a shell.
+func shellKinds(jsonapi.Pane) backend.Kind { return backend.ShellKind }

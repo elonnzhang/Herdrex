@@ -85,6 +85,9 @@ func (b *Backend) TerminalPwd(ctx context.Context, _ *rexsvr.Client, t backend.B
 	if err != nil {
 		return nil, err
 	}
+	if b.isViewerBlock(ctx, t) {
+		return &backend.TerminalPwdResult{}, nil // as Rex's viewer: it has none
+	}
 	x, err := b.pane(ctx, pane)
 	if err != nil {
 		return nil, err
@@ -139,6 +142,9 @@ func (b *Backend) TerminalProcess(ctx context.Context, _ *rexsvr.Client, t backe
 	if err != nil {
 		return nil, err
 	}
+	if b.isViewerBlock(ctx, t) {
+		return &backend.TerminalProcessResult{}, nil // as Rex's viewer: no process
+	}
 	res, _, err := processInfo(ctx, b, pane)
 	return res, err
 }
@@ -153,6 +159,9 @@ func (b *Backend) TerminalProgramStatus(ctx context.Context, _ *rexsvr.Client, t
 		return nil, err
 	}
 	res := &backend.TerminalProgramStatusResult{Records: []backend.TerminalProgramStatusResultRecord{}}
+	if b.viewerSocket(x) != "" {
+		return res, nil
+	}
 	if rec := b.statusRecord(x); rec != nil {
 		res.Records = append(res.Records, *rec)
 	}

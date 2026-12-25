@@ -51,6 +51,9 @@ type Pane struct {
 	ForegroundCWD string `json:"foreground_cwd"` // the foreground process's directory
 	Label         string `json:"label"`          // set with pane.rename; empty when unset
 	TerminalTitle string `json:"terminal_title"`
+	// Tokens are the metadata tokens clients reported with
+	// pane.report_metadata. Herdr forgets them when it restarts.
+	Tokens map[string]string `json:"tokens,omitempty"`
 }
 
 // Rect is a rectangle in character cells.

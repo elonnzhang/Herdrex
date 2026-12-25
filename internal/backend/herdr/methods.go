@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/elonnzhang/herdrex/internal/backend"
+	"github.com/elonnzhang/herdrex/pkg/rex"
 	rexsvr "github.com/elonnzhang/herdrex/pkg/rex/server"
 )
 
@@ -44,6 +45,9 @@ func (b *Backend) SessionDescribeBlock(ctx context.Context, c *rexsvr.Client, p 
 		return nil, err
 	}
 	api := backend.TerminalCreator(b.IDs.HostID).API
+	if backend.Val(r.Block.CreatorName) == rex.ViewerCreator {
+		api = backend.ViewerBlockAPI()
+	}
 	r.API = &api
 	return r, nil
 }

@@ -147,6 +147,9 @@ func hCreate(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (an
 			if err := checkLayout(layout); err != nil {
 				return nil, err
 			}
+			if err := b.checkViewerLayout(layout); err != nil {
+				return nil, err
+			}
 			specs = append(specs, winSpec{label: wm.Str("window_label"), layout: layout})
 		}
 	}
@@ -167,7 +170,18 @@ func hCreate(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (an
 		Tab       jsonapi.Tab       `json:"tab"`
 		Root      jsonapi.Pane      `json:"root_pane"`
 	}
-	if err := b.call(ctx, "workspace.create", params, &r); err != nil {
+	var first backend.P
+	if len(specs) > 0 {
+		first = specs[0].layout
+	}
+	rootPane, err := b.madeWith(ctx, first, func() (string, error) {
+		err := b.call(ctx, "workspace.create", params, &r)
+		return r.Root.ID, err
+	})
+	if err != nil {
+		if r.Workspace.ID != "" {
+			_ = b.call(ctx, "workspace.close", map[string]any{"workspace_id": r.Workspace.ID}, nil)
+		}
 		return nil, err
 	}
 	sid := b.IDs.Rex("session", r.Workspace.ID)
@@ -198,7 +212,7 @@ func hCreate(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (an
 			return nil, err
 		}
 	}
-	blocks0, err := b.fillTracked(ctx, c, r.Root.ID, specs[0].layout, &createdPanes, &createdBlocks)
+	blocks0, err := b.fillTracked(ctx, c, rootPane, specs[0].layout, &createdPanes, &createdBlocks)
 	if err != nil {
 		rollback()
 		return nil, err
@@ -220,11 +234,15 @@ func hCreate(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (an
 			Tab  jsonapi.Tab  `json:"tab"`
 			Root jsonapi.Pane `json:"root_pane"`
 		}
-		if err := b.call(ctx, "tab.create", tp, &tr); err != nil {
+		tabRoot, err := b.madeWith(ctx, spec.layout, func() (string, error) {
+			err := b.call(ctx, "tab.create", tp, &tr)
+			return tr.Root.ID, err
+		})
+		if err != nil {
 			rollback()
 			return nil, err
 		}
-		blocks, err := b.fillTracked(ctx, c, tr.Root.ID, spec.layout, &createdPanes, &createdBlocks)
+		blocks, err := b.fillTracked(ctx, c, tabRoot, spec.layout, &createdPanes, &createdBlocks)
 		if err != nil {
 			rollback()
 			return nil, err
@@ -280,6 +298,9 @@ func hNewWindow(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) 
 	if err := checkLayout(layout); err != nil {
 		return nil, err
 	}
+	if err := b.checkViewerLayout(layout); err != nil {
+		return nil, err
+	}
 	focus := true
 	if f, ok := p["focus"].(bool); ok {
 		focus = f
@@ -298,11 +319,18 @@ func hNewWindow(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) 
 		Tab  jsonapi.Tab  `json:"tab"`
 		Root jsonapi.Pane `json:"root_pane"`
 	}
-	if err := b.call(ctx, "tab.create", params, &r); err != nil {
+	root, err := b.madeWith(ctx, layout, func() (string, error) {
+		err := b.call(ctx, "tab.create", params, &r)
+		return r.Root.ID, err
+	})
+	if err != nil {
+		if r.Tab.ID != "" {
+			_ = b.call(ctx, "tab.close", map[string]any{"tab_id": r.Tab.ID}, nil)
+		}
 		return nil, err
 	}
 	var createdPanes, createdBlocks []string
-	blocks, err := b.fillTracked(ctx, c, r.Root.ID, layout, &createdPanes, &createdBlocks)
+	blocks, err := b.fillTracked(ctx, c, root, layout, &createdPanes, &createdBlocks)
 	if err != nil {
 		_ = b.call(ctx, "tab.close", map[string]any{"tab_id": r.Tab.ID}, nil)
 		b.rollbackBlocks(createdBlocks)
@@ -318,6 +346,10 @@ func hNewWindow(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) 
 // flavor and supported options, split nodes need a direction and both sides.
 func checkLayout(n backend.P) error {
 	if blk := n.Obj("block"); blk != nil {
+		if blk.Str("flavor") == rex.ViewerFlavor {
+			_, err := backend.ViewerPath(blk)
+			return err
+		}
 		if f := blk.Str("flavor"); f != "" && f != rex.ShellFlavor {
 			return rex.NewError("not_found", "no creator provides flavor "+f, 404)
 		}
@@ -460,6 +492,9 @@ func (b *Backend) fillTracked(ctx context.Context, c *rexsvr.Client, pane string
 		}
 		blockID := b.IDs.Rex("block", pane)
 		*createdBlocks = append(*createdBlocks, blockID)
+		if blk.Str("flavor") == rex.ViewerFlavor {
+			return []string{blockID}, nil // madeWith started it
+		}
 		if opts := blk.Obj("options"); opts != nil {
 			if theme := opts.Obj("theme"); len(theme) > 0 {
 				b.mu.Lock()
@@ -493,7 +528,9 @@ func (b *Backend) fillTracked(ctx context.Context, c *rexsvr.Client, pane string
 	if r, ok := sp["ratio"].(float64); ok {
 		ratio = r
 	}
-	other, err := b.splitPane(ctx, pane, sp.Str("direction"), ratio, leafCWD(sp.Obj("after")), b.leafEnv(sp.Obj("after")), false)
+	other, err := b.madeWith(ctx, sp.Obj("after"), func() (string, error) {
+		return b.splitPane(ctx, pane, sp.Str("direction"), ratio, leafCWD(sp.Obj("after")), b.leafEnv(sp.Obj("after")), false)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -633,6 +670,9 @@ func hNewSplit(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (
 	if err := checkLayout(layout); err != nil {
 		return nil, err
 	}
+	if err := b.checkViewerLayout(layout); err != nil {
+		return nil, err
+	}
 	ratio := 0.5
 	if r, ok := p["ratio"].(float64); ok {
 		if r <= 0 || r >= 1 {
@@ -663,7 +703,9 @@ func hNewSplit(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (
 			}
 		}
 	}
-	pane, err := b.splitPane(ctx, anchor.ID, p.Str("direction"), ratio, leafCWD(layout), b.leafEnv(layout), focus)
+	pane, err := b.madeWith(ctx, layout, func() (string, error) {
+		return b.splitPane(ctx, anchor.ID, p.Str("direction"), ratio, leafCWD(layout), b.leafEnv(layout), focus)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -1296,11 +1338,15 @@ func (b *Backend) activeFocus(ctx context.Context, ws string) (string, string) {
 // placement is a list_blocks item. Like Rex, it leaves owner out when the
 // block has none.
 func (b *Backend) placement(p jsonapi.Pane) map[string]any {
-	blk := paneBlock(b.IDs, p)
+	k := b.kindOf(p)
+	blk := paneBlock(b.IDs, p, k)
 	m := map[string]any{
 		"placement": "placed", "window_id": b.IDs.Rex("window", p.TabID),
 		"block_id": blk.BlockID, "label": blk.Label, "creator_name": blk.CreatorName,
 		"flavor": blk.Flavor, "host_id": blk.HostID,
+	}
+	if len(k.Drop) > 0 {
+		m["drop"] = k.Drop
 	}
 	if o := b.Owner(*blk.BlockID); o != "" {
 		m["owner"] = o

@@ -115,8 +115,9 @@ func TestRexHelp(t *testing.T) {
 				t.Fatalf("discovery missing control method %s", want)
 			}
 		}
-		if len(help.BlockTypes) != 1 || help.BlockTypes[0].Creator != rex.TerminalCreator {
-			t.Fatal("discovery did not advertise exactly the terminal creator")
+		// The terminal, then the viewer, as Rex lists them.
+		if len(help.BlockTypes) != 2 || help.BlockTypes[0].Creator != rex.TerminalCreator || help.BlockTypes[1].Creator != rex.ViewerCreator {
+			t.Fatal("discovery did not advertise the terminal and viewer creators")
 		}
 		methods := help.BlockTypes[0].Methods
 		if len(methods) != 22 {

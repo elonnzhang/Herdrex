@@ -28,14 +28,25 @@ func paneLabel(p jsonapi.Pane) string {
 	return p.ID
 }
 
-func paneBlock(ids *backend.IDs, p jsonapi.Pane) backend.BlockInfo {
+func paneBlock(ids *backend.IDs, p jsonapi.Pane, k backend.Kind) backend.BlockInfo {
 	return backend.BlockInfo{
 		BlockID:     backend.Ptr(ids.Rex("block", p.ID)),
-		Label:       backend.Ptr(paneLabel(p)),
-		CreatorName: backend.Ptr(rex.TerminalCreator),
-		Flavor:      backend.Ptr(rex.ShellFlavor),
+		Label:       backend.Ptr(kindLabel(p, k)),
+		CreatorName: backend.Ptr(k.Creator),
+		Flavor:      backend.Ptr(k.Flavor),
 		HostID:      backend.Ptr(ids.HostID),
+		Ui:          k.UI,
+		Drop:        k.Drop,
 	}
+}
+
+// kindLabel is the label of pane p, a block of kind k: its own, else the
+// kind's, else the shell's.
+func kindLabel(p jsonapi.Pane, k backend.Kind) string {
+	if p.Label == "" && k.Label != "" {
+		return k.Label
+	}
+	return paneLabel(p)
 }
 
 // hidden reports whether every pane of the subtree floats.
@@ -98,7 +109,7 @@ func splitID(ids *backend.IDs, tab string, path []bool) string {
 
 // tabWindow builds a Rex window from a Herdr tab. floats are the tab's
 // floating layers, back to front.
-func tabWindow(ids *backend.IDs, t jsonapi.Tab, panes []jsonapi.Pane, l *jsonapi.LayoutNode, floats []backend.Float) backend.WindowInfo {
+func tabWindow(ids *backend.IDs, t jsonapi.Tab, panes []jsonapi.Pane, l *jsonapi.LayoutNode, floats []backend.Float, kindOf func(jsonapi.Pane) backend.Kind) backend.WindowInfo {
 	w := backend.WindowInfo{WindowID: backend.Ptr(ids.Rex("window", t.ID)), Label: backend.Ptr(t.Label)}
 	floating := map[string]bool{}
 	for _, f := range floats {
@@ -110,9 +121,10 @@ func tabWindow(ids *backend.IDs, t jsonapi.Tab, panes []jsonapi.Pane, l *jsonapi
 		if p.TabID != t.ID {
 			continue
 		}
-		byPane[p.ID] = paneBlock(ids, p)
+		blk := paneBlock(ids, p, kindOf(p))
+		byPane[p.ID] = blk
 		if !floating[p.ID] {
-			blocks = append(blocks, paneBlock(ids, p))
+			blocks = append(blocks, blk)
 		}
 	}
 	w.Layers = []backend.LayerInfo{{
@@ -172,7 +184,7 @@ func (b *Backend) modelLocked(s *jsonapi.Snapshot, trees map[string]*jsonapi.Lay
 				continue
 			}
 			floats := b.floats[t.ID]
-			mw := backend.ModelWindow{View: tabWindow(b.IDs, t, panes, l, floats)}
+			mw := backend.ModelWindow{View: tabWindow(b.IDs, t, panes, l, floats, b.kindOf)}
 			b.applyWindowZoomLocked(&mw.View, t.ID, panes, l, floats)
 			floating := map[string]bool{}
 			for _, f := range floats {
@@ -211,6 +223,11 @@ func (b *Backend) modelLocked(s *jsonapi.Snapshot, trees map[string]*jsonapi.Lay
 // b.mu must be held.
 func (b *Backend) modelBlockLocked(p jsonapi.Pane) backend.ModelBlock {
 	block := b.IDs.Rex("block", p.ID)
+	if k := b.kindOf(p); k.Creator == rex.ViewerCreator {
+		// A viewer shows its file as the title, and has no directory or
+		// process for Rex to follow.
+		return backend.ModelBlock{ID: block, Label: kindLabel(p, k), Title: p.TerminalTitle, Kind: k}
+	}
 	mb := backend.ModelBlock{ID: block, Label: paneLabel(p), Title: p.TerminalTitle, Foreground: b.fgs[block], Ancestors: b.ancestors[block]}
 	if d := pwdOf(p); d != "" {
 		mb.Pwd = b.pwdURL(d)

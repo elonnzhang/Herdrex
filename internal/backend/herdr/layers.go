@@ -490,7 +490,11 @@ func layoutBlock(p backend.P) (backend.P, error) {
 	case isSplit:
 		return nil, rex.NewError("bad_request", "herdrex floats one block per layer: layout must be a single block", 400)
 	}
-	if f := backend.P(blk).Str("flavor"); f != "" && f != rex.ShellFlavor {
+	if f := backend.P(blk).Str("flavor"); f == rex.ViewerFlavor {
+		if _, err := backend.ViewerPath(backend.P(blk)); err != nil {
+			return nil, err
+		}
+	} else if f != "" && f != rex.ShellFlavor {
 		return nil, rex.NewError("not_found", `block flavor not found: "`+f+`"`, 404)
 	}
 	return backend.P(n), nil
@@ -533,6 +537,9 @@ func hNewLayer(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (
 	}
 	layout, err := layoutBlock(p)
 	if err != nil {
+		return nil, err
+	}
+	if err := b.checkViewerLayout(layout); err != nil {
 		return nil, err
 	}
 	tab, s, err := b.windowArg(ctx, ws, p.Str("window_id"))
@@ -584,7 +591,9 @@ func hNewLayer(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (
 		reZoom()
 		return nil, rex.NewError("conflict", "window has no blocks", 409)
 	}
-	pane, err := b.splitPane(ctx, anchor, "horizontal", 0.5, cwd, b.leafEnv(layout), false)
+	pane, err := b.madeWith(ctx, layout, func() (string, error) {
+		return b.splitPane(ctx, anchor, "horizontal", 0.5, cwd, b.leafEnv(layout), false)
+	})
 	if err != nil {
 		reZoom()
 		return nil, err

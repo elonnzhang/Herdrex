@@ -159,22 +159,6 @@ type openItems struct {
 	index int
 }
 
-// ViewerItems are the items a new viewer for layout block blk shows first,
-// and the one to show from: those session.open_items gave, or blk's path.
-func ViewerItems(ctx context.Context, blk P) (items []viewer.Item, index int) {
-	if oi, ok := ctx.Value(openItemsKey{}).(openItems); ok {
-		return oi.items, oi.index
-	}
-	if path, _ := ViewerPath(blk); path != "" {
-		kind := "file"
-		if st, err := os.Stat(path); err == nil && st.IsDir() {
-			kind = "directory"
-		}
-		return []viewer.Item{{Kind: kind, Path: path}}, 0
-	}
-	return nil, 0
-}
-
 // NewViewerSocket is the path of a control socket for a new viewer.
 func (v *Viewers) NewViewerSocket() string {
 	return filepath.Join(v.ViewerDir, NewViewerToken()+".sock")
@@ -188,7 +172,7 @@ func NewViewerToken() string {
 }
 
 // ViewerArgv is the command of a viewer answering on control socket sock,
-// showing what ViewerItems gives for ctx and blk.
+// showing the items session.open_items gave in ctx, or else blk's path.
 func (v *Viewers) ViewerArgv(ctx context.Context, blk P, sock string) []string {
 	argv := append(append([]string(nil), v.ViewerProgram...), "--control", sock)
 	if oi, ok := ctx.Value(openItemsKey{}).(openItems); ok {
@@ -282,28 +266,6 @@ func sendViewer(ctx context.Context, sock string, items []viewer.Item, index int
 		return false, rex.NewError(rex.CodeInternal, err.Error(), 500)
 	}
 	return declined, nil
-}
-
-// ShowWhenReady shows items from index in the viewer starting at sock once
-// it answers there, or fails when ctx ends first.
-func ShowWhenReady(ctx context.Context, sock string, items []viewer.Item, index int) error {
-	for {
-		conn, err := (&net.Dialer{}).DialContext(ctx, "unix", sock)
-		if err == nil {
-			conn.Close()
-			break
-		}
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("the viewer at %s did not start: %w", sock, err)
-		case <-time.After(20 * time.Millisecond):
-		}
-	}
-	if len(items) == 0 {
-		return nil
-	}
-	_, err := sendViewer(ctx, sock, items, index)
-	return err
 }
 
 func viewerItems(items []Item) []viewer.Item {

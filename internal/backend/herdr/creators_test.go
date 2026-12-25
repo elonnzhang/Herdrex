@@ -26,8 +26,9 @@ func TestCreatorEvents(t *testing.T) {
 	if err := conn.Call(t.Context(), "block_creator.list", nil, &r); err != nil {
 		t.Fatal(err)
 	}
-	if len(r.Creators) != 1 {
-		t.Fatalf("%d creators, want 1", len(r.Creators))
+	// The terminal, then the viewer; this test is about the terminal's.
+	if len(r.Creators) != 2 {
+		t.Fatalf("%d creators, want the terminal and the viewer", len(r.Creators))
 	}
 	listed := slices.Sorted(maps.Keys(r.Creators[0].API.Events))
 	if !slices.Equal(listed, api.BlockEventNames) {

@@ -22,6 +22,9 @@ import (
 // before calling Refresh, Watch, WatchStatus or Poll.
 type Backend struct {
 	backend.Common
+	// Viewers serves viewer blocks: Herdr panes whose shell became herdrex
+	// view.
+	backend.Viewers
 
 	H   *jsonapi.Client
 	IDs *backend.IDs
@@ -142,6 +145,7 @@ func New(socket string) *Backend {
 	}
 	b.track = backend.NewTracker(b.Owner, backend.TrackerOptions{BridgeOrder: true, ChangesOnly: true})
 	b.Version, b.HostID = Version, b.IDs.HostID
+	b.InitViewers(b)
 	return b
 }
 
