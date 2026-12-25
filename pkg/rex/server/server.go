@@ -151,8 +151,13 @@ func (s *Server) serveControl(w http.ResponseWriter, r *http.Request) {
 	if !trustedHost(w, r) {
 		return
 	}
+	// Match the real Rex server by negotiating permessage-deflate without
+	// context takeover when offered; Rex.app over HTTP (CFNetwork) closes
+	// with 1009 on uncompressed control messages larger than 64 KiB, such
+	// as block_creator.list.
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		Subprotocols: []string{rex.ControlProtocol}, CompressionMode: websocket.CompressionDisabled,
+		Subprotocols:    []string{rex.ControlProtocol},
+		CompressionMode: websocket.CompressionNoContextTakeover,
 	})
 	if err != nil {
 		return

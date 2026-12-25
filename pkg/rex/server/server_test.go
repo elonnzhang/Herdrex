@@ -2,14 +2,18 @@ package server_test
 
 import (
 	"bufio"
+	"bytes"
+	"compress/flate"
 	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -21,6 +25,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/elonnzhang/herdrex/pkg/rex"
+	"github.com/elonnzhang/herdrex/pkg/rex/api"
 	"github.com/elonnzhang/herdrex/pkg/rex/client"
 	rexsvr "github.com/elonnzhang/herdrex/pkg/rex/server"
 	"github.com/elonnzhang/herdrex/pkg/rex/termstream"
@@ -723,5 +728,233 @@ func TestClientPerformNonDeadlockAndTimeout(t *testing.T) {
 	}
 	if len(performDeadlines) == 0 || performDeadlines[0] < 30*time.Second {
 		t.Fatalf("client.perform timeout = %v, want >= 30s (35s)", performDeadlines)
+	}
+}
+
+// TestControlCompression verifies that /api/control negotiates RFC 7692
+// permessage-deflate with no context takeover when offered (as Rex.app's
+// URLSessionWebSocketTask and the Rex CLI do), compressing large control
+// responses like block_creator.list well below 64 KiB on the wire, while
+// remaining interoperable with clients that do not offer compression.
+func TestControlCompression(t *testing.T) {
+	var termCreator, viewerCreator api.Creator
+	if err := json.Unmarshal(api.TerminalCreatorJSON, &termCreator); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(api.ViewerCreatorJSON, &viewerCreator); err != nil {
+		t.Fatal(err)
+	}
+
+	s, srvURL := newServer(t)
+	s.Handle("block_creator.list", func(ctx context.Context, c *rexsvr.Client, p json.RawMessage) (any, error) {
+		return &api.BlockCreatorListResult{
+			Creators: []api.Creator{termCreator, viewerCreator},
+		}, nil
+	})
+
+	u, err := url.Parse(srvURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Raw handshake cases matching Rex.app (CFNetwork) and Rex CLI (coder/websocket).
+	for _, tc := range []struct {
+		name   string
+		offer  string
+		wantEx string
+	}{
+		{
+			name:   "cfnetwork_offer",
+			offer:  "permessage-deflate",
+			wantEx: "permessage-deflate; client_no_context_takeover; server_no_context_takeover",
+		},
+		{
+			name:   "no_context_takeover_offer",
+			offer:  "permessage-deflate; client_no_context_takeover; server_no_context_takeover",
+			wantEx: "permessage-deflate; client_no_context_takeover; server_no_context_takeover",
+		},
+		{
+			name:   "no_compression_offer",
+			offer:  "",
+			wantEx: "",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rawConn, err := net.DialTimeout("tcp", u.Host, 2*time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rawConn.Close()
+			rawConn.SetDeadline(time.Now().Add(5 * time.Second))
+
+			req := "GET /api/control HTTP/1.1\r\n" +
+				"Host: " + u.Host + "\r\n" +
+				"Upgrade: websocket\r\n" +
+				"Connection: Upgrade\r\n" +
+				"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" +
+				"Sec-WebSocket-Version: 13\r\n" +
+				"Sec-WebSocket-Protocol: " + rex.ControlProtocol + "\r\n"
+			if tc.offer != "" {
+				req += "Sec-WebSocket-Extensions: " + tc.offer + "\r\n"
+			}
+			req += "\r\n"
+			if _, err := io.WriteString(rawConn, req); err != nil {
+				t.Fatal(err)
+			}
+
+			br := bufio.NewReader(rawConn)
+			resp, err := http.ReadResponse(br, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if resp.StatusCode != http.StatusSwitchingProtocols {
+				t.Fatalf("status = %d, want 101", resp.StatusCode)
+			}
+			if got := resp.Header.Get("Sec-WebSocket-Extensions"); got != tc.wantEx {
+				t.Fatalf("Sec-WebSocket-Extensions = %q, want %q", got, tc.wantEx)
+			}
+
+			writeMaskedText := func(payload []byte) {
+				t.Helper()
+				var hdr []byte
+				hdr = append(hdr, 0x81) // FIN + text
+				n := len(payload)
+				switch {
+				case n < 126:
+					hdr = append(hdr, 0x80|byte(n))
+				case n < 65536:
+					hdr = append(hdr, 0x80|126, byte(n>>8), byte(n))
+				default:
+					var b [8]byte
+					binary.BigEndian.PutUint64(b[:], uint64(n))
+					hdr = append(hdr, 0x80|127)
+					hdr = append(hdr, b[:]...)
+				}
+				mask := [4]byte{0x12, 0x34, 0x56, 0x78}
+				hdr = append(hdr, mask[:]...)
+				masked := make([]byte, n)
+				for i, c := range payload {
+					masked[i] = c ^ mask[i%4]
+				}
+				if _, err := rawConn.Write(append(hdr, masked...)); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			readMessage := func() (rsv1 bool, wire []byte) {
+				t.Helper()
+				for i := 0; ; i++ {
+					var h [2]byte
+					if _, err := io.ReadFull(br, h[:]); err != nil {
+						t.Fatal(err)
+					}
+					fin := h[0]&0x80 != 0
+					if i == 0 {
+						rsv1 = h[0]&0x40 != 0
+					}
+					ln := uint64(h[1] & 0x7f)
+					switch ln {
+					case 126:
+						var b [2]byte
+						if _, err := io.ReadFull(br, b[:]); err != nil {
+							t.Fatal(err)
+						}
+						ln = uint64(binary.BigEndian.Uint16(b[:]))
+					case 127:
+						var b [8]byte
+						if _, err := io.ReadFull(br, b[:]); err != nil {
+							t.Fatal(err)
+						}
+						ln = binary.BigEndian.Uint64(b[:])
+					}
+					part := make([]byte, ln)
+					if _, err := io.ReadFull(br, part); err != nil {
+						t.Fatal(err)
+					}
+					wire = append(wire, part...)
+					if fin {
+						return rsv1, wire
+					}
+				}
+			}
+
+			writeMaskedText([]byte(`{"type":"hello","api_revision":64,"api_min_revision":64,"client":{"name":"test"}}`))
+			_, welcomeWire := readMessage()
+			if !bytes.Contains(welcomeWire, []byte(`"type":"welcome"`)) {
+				t.Fatalf("expected welcome message, got %q", welcomeWire)
+			}
+
+			writeMaskedText([]byte(`{"type":"request","id":"r1","method":"block_creator.list"}`))
+			rsv1, wire := readMessage()
+
+			plain := wire
+			if tc.wantEx != "" {
+				if !rsv1 {
+					t.Fatalf("expected compressed frame (RSV1=1) for large block_creator.list response")
+				}
+				const cfNetworkWireLimit = 64 << 10
+				if len(wire) > cfNetworkWireLimit {
+					t.Fatalf("compressed block_creator.list wire length = %d, exceeds %d bytes", len(wire), cfNetworkWireLimit)
+				}
+				// Append the RFC 7692 sync-flush tail plus a final empty stored
+				// deflate block so flate.NewReader ends with io.EOF.
+				fr := flate.NewReader(io.MultiReader(bytes.NewReader(wire), strings.NewReader("\x00\x00\xff\xff\x01\x00\x00\xff\xff")))
+				plain, err = io.ReadAll(fr)
+				fr.Close()
+				if err != nil {
+					t.Fatalf("inflate response: %v", err)
+				}
+			} else if rsv1 {
+				t.Fatalf("unexpected compressed frame (RSV1=1) when compression was not offered")
+			}
+
+			if len(plain) <= 64<<10 {
+				t.Fatalf("test fixture uncompressed size = %d, want > 65536 to exercise the 64 KiB boundary", len(plain))
+			}
+			var env struct {
+				Type    string                     `json:"type"`
+				ID      string                     `json:"id"`
+				Payload api.BlockCreatorListResult `json:"payload"`
+			}
+			if err := json.Unmarshal(plain, &env); err != nil {
+				t.Fatalf("unmarshal response: %v", err)
+			}
+			if env.Type != "response" || env.ID != "r1" || len(env.Payload.Creators) != 2 {
+				t.Fatalf("unexpected response: type=%q id=%q creators=%d", env.Type, env.ID, len(env.Payload.Creators))
+			}
+			if env.Payload.Creators[0].Name != rex.TerminalCreator || env.Payload.Creators[1].Name != rex.ViewerCreator {
+				t.Fatalf("creators = [%q, %q], want [%q, %q]", env.Payload.Creators[0].Name, env.Payload.Creators[1].Name, rex.TerminalCreator, rex.ViewerCreator)
+			}
+		})
+	}
+
+	// Verify coder/websocket client with CompressionNoContextTakeover works end-to-end.
+	ws, resp, err := websocket.Dial(ctx(t), "ws"+strings.TrimPrefix(srvURL, "http")+"/api/control", &websocket.DialOptions{
+		Subprotocols:    []string{rex.ControlProtocol},
+		CompressionMode: websocket.CompressionNoContextTakeover,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.CloseNow()
+	ws.SetReadLimit(rex.MaxMessageBytes)
+	if got := resp.Header.Get("Sec-WebSocket-Extensions"); got != "permessage-deflate; client_no_context_takeover; server_no_context_takeover" {
+		t.Fatalf("dial Sec-WebSocket-Extensions = %q", got)
+	}
+	if err := ws.Write(ctx(t), websocket.MessageText, []byte(`{"type":"hello","api_revision":64,"api_min_revision":64}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ws.Read(ctx(t)); err != nil {
+		t.Fatal(err)
+	}
+	if err := ws.Write(ctx(t), websocket.MessageText, []byte(`{"type":"request","id":"r2","method":"block_creator.list"}`)); err != nil {
+		t.Fatal(err)
+	}
+	_, data, err := ws.Read(ctx(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) <= 64<<10 {
+		t.Fatalf("uncompressed length = %d, want > 65536", len(data))
 	}
 }
