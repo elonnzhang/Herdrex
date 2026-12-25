@@ -176,6 +176,19 @@ func (s PlatformClient) PairingClose(ctx context.Context) (*api.ServerPairingClo
 	return &out, nil
 }
 
+// PairingAdmit calls server.pairing.admit.
+func (s PlatformClient) PairingAdmit(ctx context.Context, p *api.ServerPairingAdmitParams) (*api.ServerPairingAdmitResult, error) {
+	var payload any
+	if p != nil {
+		payload = p
+	}
+	var out api.ServerPairingAdmitResult
+	if err := s.c.Call(ctx, "server.pairing.admit", payload, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // TailscaleEnable calls server.tailscale.enable.
 func (s PlatformClient) TailscaleEnable(ctx context.Context, p *api.ServerTailscaleEnableParams) (*api.ServerTailscaleEnableResult, error) {
 	var payload any
@@ -818,6 +831,19 @@ func (s FocusClient) HistoryReverse(ctx context.Context, p *api.FocusHistoryReve
 	return &out, nil
 }
 
+// ServerHistoryReverse calls server.focus_history.reverse.
+func (s FocusClient) ServerHistoryReverse(ctx context.Context, p *api.ServerFocusHistoryReverseParams) (*api.ServerFocusHistoryReverseResult, error) {
+	var payload any
+	if p != nil {
+		payload = p
+	}
+	var out api.ServerFocusHistoryReverseResult
+	if err := s.c.Call(ctx, "server.focus_history.reverse", payload, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // OwnershipClient calls block ownership methods.
 type OwnershipClient struct{ c *Conn }
 
@@ -1300,6 +1326,20 @@ func (s TerminalClient) Write(ctx context.Context, t api.BlockTarget, p *api.Ter
 	return &out, nil
 }
 
+// ClearFilter calls com.superlogical.viewer.clear_filter via block.method.
+func (s ViewerClient) ClearFilter(ctx context.Context, t api.BlockTarget) error {
+	args := map[string]any{}
+	req := map[string]any{"session_id": t.SessionID, "block_id": t.BlockID, "method": "clear_filter", "args": args}
+	return s.c.Call(ctx, "block.method", req, nil)
+}
+
+// Close calls com.superlogical.viewer.close via block.method.
+func (s ViewerClient) Close(ctx context.Context, t api.BlockTarget) error {
+	args := map[string]any{}
+	req := map[string]any{"session_id": t.SessionID, "block_id": t.BlockID, "method": "close", "args": args}
+	return s.c.Call(ctx, "block.method", req, nil)
+}
+
 // Drop calls com.superlogical.viewer.drop via block.method.
 func (s ViewerClient) Drop(ctx context.Context, t api.BlockTarget, p *api.ViewerDropParams) (*api.ViewerDropResult, error) {
 	var args any = p
@@ -1314,6 +1354,44 @@ func (s ViewerClient) Drop(ctx context.Context, t api.BlockTarget, p *api.Viewer
 	return &out, nil
 }
 
+// Filter calls com.superlogical.viewer.filter via block.method.
+func (s ViewerClient) Filter(ctx context.Context, t api.BlockTarget, p *api.ViewerFilterParams) error {
+	var args any = p
+	if p == nil {
+		args = map[string]any{}
+	}
+	req := map[string]any{"session_id": t.SessionID, "block_id": t.BlockID, "method": "filter", "args": args}
+	return s.c.Call(ctx, "block.method", req, nil)
+}
+
+// GoParent calls com.superlogical.viewer.go_parent via block.method.
+func (s ViewerClient) GoParent(ctx context.Context, t api.BlockTarget) error {
+	args := map[string]any{}
+	req := map[string]any{"session_id": t.SessionID, "block_id": t.BlockID, "method": "go_parent", "args": args}
+	return s.c.Call(ctx, "block.method", req, nil)
+}
+
+// HalfPageDown calls com.superlogical.viewer.half_page_down via block.method.
+func (s ViewerClient) HalfPageDown(ctx context.Context, t api.BlockTarget) error {
+	args := map[string]any{}
+	req := map[string]any{"session_id": t.SessionID, "block_id": t.BlockID, "method": "half_page_down", "args": args}
+	return s.c.Call(ctx, "block.method", req, nil)
+}
+
+// HalfPageUp calls com.superlogical.viewer.half_page_up via block.method.
+func (s ViewerClient) HalfPageUp(ctx context.Context, t api.BlockTarget) error {
+	args := map[string]any{}
+	req := map[string]any{"session_id": t.SessionID, "block_id": t.BlockID, "method": "half_page_up", "args": args}
+	return s.c.Call(ctx, "block.method", req, nil)
+}
+
+// NextView calls com.superlogical.viewer.next_view via block.method.
+func (s ViewerClient) NextView(ctx context.Context, t api.BlockTarget) error {
+	args := map[string]any{}
+	req := map[string]any{"session_id": t.SessionID, "block_id": t.BlockID, "method": "next_view", "args": args}
+	return s.c.Call(ctx, "block.method", req, nil)
+}
+
 // Open calls com.superlogical.viewer.open via block.method.
 func (s ViewerClient) Open(ctx context.Context, t api.BlockTarget, p *api.ViewerOpenParams) (*api.ViewerOpenResult, error) {
 	var args any = p
@@ -1326,4 +1404,172 @@ func (s ViewerClient) Open(ctx context.Context, t api.BlockTarget, p *api.Viewer
 		return nil, err
 	}
 	return &out, nil
+}
+
+// OpenEntry calls com.superlogical.viewer.open_entry via block.method.
+func (s ViewerClient) OpenEntry(ctx context.Context, t api.BlockTarget) error {
+	args := map[string]any{}
+	req := map[string]any{"session_id": t.SessionID, "block_id": t.BlockID, "method": "open_entry", "args": args}
+	return s.c.Call(ctx, "block.method", req, nil)
+}
+
+// PageDown calls com.superlogical.viewer.page_down via block.method.
+func (s ViewerClient) PageDown(ctx context.Context, t api.BlockTarget) error {
+	args := map[string]any{}
+	req := map[string]any{"session_id": t.SessionID, "block_id": t.BlockID, "method": "page_down", "args": args}
+	return s.c.Call(ctx, "block.method", req, nil)
+}
+
+// PageUp calls com.superlogical.viewer.page_up via block.method.
+func (s ViewerClient) PageUp(ctx context.Context, t api.BlockTarget) error {
+	args := map[string]any{}
+	req := map[string]any{"session_id": t.SessionID, "block_id": t.BlockID, "method": "page_up", "args": args}
+	return s.c.Call(ctx, "block.method", req, nil)
+}
+
+// PreviousView calls com.superlogical.viewer.previous_view via block.method.
+func (s ViewerClient) PreviousView(ctx context.Context, t api.BlockTarget) error {
+	args := map[string]any{}
+	req := map[string]any{"session_id": t.SessionID, "block_id": t.BlockID, "method": "previous_view", "args": args}
+	return s.c.Call(ctx, "block.method", req, nil)
+}
+
+// Reload calls com.superlogical.viewer.reload via block.method.
+func (s ViewerClient) Reload(ctx context.Context, t api.BlockTarget) error {
+	args := map[string]any{}
+	req := map[string]any{"session_id": t.SessionID, "block_id": t.BlockID, "method": "reload", "args": args}
+	return s.c.Call(ctx, "block.method", req, nil)
+}
+
+// ScrollDown calls com.superlogical.viewer.scroll_down via block.method.
+func (s ViewerClient) ScrollDown(ctx context.Context, t api.BlockTarget) error {
+	args := map[string]any{}
+	req := map[string]any{"session_id": t.SessionID, "block_id": t.BlockID, "method": "scroll_down", "args": args}
+	return s.c.Call(ctx, "block.method", req, nil)
+}
+
+// ScrollLeft calls com.superlogical.viewer.scroll_left via block.method.
+func (s ViewerClient) ScrollLeft(ctx context.Context, t api.BlockTarget) error {
+	args := map[string]any{}
+	req := map[string]any{"session_id": t.SessionID, "block_id": t.BlockID, "method": "scroll_left", "args": args}
+	return s.c.Call(ctx, "block.method", req, nil)
+}
+
+// ScrollRight calls com.superlogical.viewer.scroll_right via block.method.
+func (s ViewerClient) ScrollRight(ctx context.Context, t api.BlockTarget) error {
+	args := map[string]any{}
+	req := map[string]any{"session_id": t.SessionID, "block_id": t.BlockID, "method": "scroll_right", "args": args}
+	return s.c.Call(ctx, "block.method", req, nil)
+}
+
+// ScrollToBottom calls com.superlogical.viewer.scroll_to_bottom via block.method.
+func (s ViewerClient) ScrollToBottom(ctx context.Context, t api.BlockTarget) error {
+	args := map[string]any{}
+	req := map[string]any{"session_id": t.SessionID, "block_id": t.BlockID, "method": "scroll_to_bottom", "args": args}
+	return s.c.Call(ctx, "block.method", req, nil)
+}
+
+// ScrollToTop calls com.superlogical.viewer.scroll_to_top via block.method.
+func (s ViewerClient) ScrollToTop(ctx context.Context, t api.BlockTarget) error {
+	args := map[string]any{}
+	req := map[string]any{"session_id": t.SessionID, "block_id": t.BlockID, "method": "scroll_to_top", "args": args}
+	return s.c.Call(ctx, "block.method", req, nil)
+}
+
+// ScrollUp calls com.superlogical.viewer.scroll_up via block.method.
+func (s ViewerClient) ScrollUp(ctx context.Context, t api.BlockTarget) error {
+	args := map[string]any{}
+	req := map[string]any{"session_id": t.SessionID, "block_id": t.BlockID, "method": "scroll_up", "args": args}
+	return s.c.Call(ctx, "block.method", req, nil)
+}
+
+// SelectFirst calls com.superlogical.viewer.select_first via block.method.
+func (s ViewerClient) SelectFirst(ctx context.Context, t api.BlockTarget) error {
+	args := map[string]any{}
+	req := map[string]any{"session_id": t.SessionID, "block_id": t.BlockID, "method": "select_first", "args": args}
+	return s.c.Call(ctx, "block.method", req, nil)
+}
+
+// SelectLast calls com.superlogical.viewer.select_last via block.method.
+func (s ViewerClient) SelectLast(ctx context.Context, t api.BlockTarget) error {
+	args := map[string]any{}
+	req := map[string]any{"session_id": t.SessionID, "block_id": t.BlockID, "method": "select_last", "args": args}
+	return s.c.Call(ctx, "block.method", req, nil)
+}
+
+// SelectNext calls com.superlogical.viewer.select_next via block.method.
+func (s ViewerClient) SelectNext(ctx context.Context, t api.BlockTarget) error {
+	args := map[string]any{}
+	req := map[string]any{"session_id": t.SessionID, "block_id": t.BlockID, "method": "select_next", "args": args}
+	return s.c.Call(ctx, "block.method", req, nil)
+}
+
+// SelectPrevious calls com.superlogical.viewer.select_previous via block.method.
+func (s ViewerClient) SelectPrevious(ctx context.Context, t api.BlockTarget) error {
+	args := map[string]any{}
+	req := map[string]any{"session_id": t.SessionID, "block_id": t.BlockID, "method": "select_previous", "args": args}
+	return s.c.Call(ctx, "block.method", req, nil)
+}
+
+// Shortcuts calls com.superlogical.viewer.shortcuts via block.method.
+func (s ViewerClient) Shortcuts(ctx context.Context, t api.BlockTarget) (*api.ViewerShortcutsResult, error) {
+	args := map[string]any{}
+	req := map[string]any{"session_id": t.SessionID, "block_id": t.BlockID, "method": "shortcuts", "args": args}
+	var out api.ViewerShortcutsResult
+	if err := s.c.Call(ctx, "block.method", req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ShowView calls com.superlogical.viewer.show_view via block.method.
+func (s ViewerClient) ShowView(ctx context.Context, t api.BlockTarget, p *api.ViewerShowViewParams) error {
+	var args any = p
+	if p == nil {
+		args = map[string]any{}
+	}
+	req := map[string]any{"session_id": t.SessionID, "block_id": t.BlockID, "method": "show_view", "args": args}
+	return s.c.Call(ctx, "block.method", req, nil)
+}
+
+// ToggleHeader calls com.superlogical.viewer.toggle_header via block.method.
+func (s ViewerClient) ToggleHeader(ctx context.Context, t api.BlockTarget) error {
+	args := map[string]any{}
+	req := map[string]any{"session_id": t.SessionID, "block_id": t.BlockID, "method": "toggle_header", "args": args}
+	return s.c.Call(ctx, "block.method", req, nil)
+}
+
+// ToggleHex calls com.superlogical.viewer.toggle_hex via block.method.
+func (s ViewerClient) ToggleHex(ctx context.Context, t api.BlockTarget) error {
+	args := map[string]any{}
+	req := map[string]any{"session_id": t.SessionID, "block_id": t.BlockID, "method": "toggle_hex", "args": args}
+	return s.c.Call(ctx, "block.method", req, nil)
+}
+
+// ToggleInspector calls com.superlogical.viewer.toggle_inspector via block.method.
+func (s ViewerClient) ToggleInspector(ctx context.Context, t api.BlockTarget) error {
+	args := map[string]any{}
+	req := map[string]any{"session_id": t.SessionID, "block_id": t.BlockID, "method": "toggle_inspector", "args": args}
+	return s.c.Call(ctx, "block.method", req, nil)
+}
+
+// ToggleLineNumbers calls com.superlogical.viewer.toggle_line_numbers via block.method.
+func (s ViewerClient) ToggleLineNumbers(ctx context.Context, t api.BlockTarget) error {
+	args := map[string]any{}
+	req := map[string]any{"session_id": t.SessionID, "block_id": t.BlockID, "method": "toggle_line_numbers", "args": args}
+	return s.c.Call(ctx, "block.method", req, nil)
+}
+
+// ToggleNavigator calls com.superlogical.viewer.toggle_navigator via block.method.
+func (s ViewerClient) ToggleNavigator(ctx context.Context, t api.BlockTarget) error {
+	args := map[string]any{}
+	req := map[string]any{"session_id": t.SessionID, "block_id": t.BlockID, "method": "toggle_navigator", "args": args}
+	return s.c.Call(ctx, "block.method", req, nil)
+}
+
+// ToggleWrap calls com.superlogical.viewer.toggle_wrap via block.method.
+func (s ViewerClient) ToggleWrap(ctx context.Context, t api.BlockTarget) error {
+	args := map[string]any{}
+	req := map[string]any{"session_id": t.SessionID, "block_id": t.BlockID, "method": "toggle_wrap", "args": args}
+	return s.c.Call(ctx, "block.method", req, nil)
 }

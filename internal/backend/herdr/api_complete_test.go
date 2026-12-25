@@ -570,7 +570,7 @@ func TestClientOpsHelpConfigAndUnsupportedMethods(t *testing.T) {
 		BlockTypes []map[string]any `json:"block_types"`
 	}
 	call(t, c1, "session.help", map[string]any{"session_id": sid}, &sh)
-	if len(sh.Methods) != 84 || len(sh.BlockTypes) != 1 {
+	if len(sh.Methods) != 86 || len(sh.BlockTypes) != 1 {
 		t.Fatalf("session.help = methods:%d block_types:%d", len(sh.Methods), len(sh.BlockTypes))
 	}
 

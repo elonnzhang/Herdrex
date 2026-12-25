@@ -68,16 +68,26 @@ type Open struct {
 type API struct {
 	Events  json.RawMessage         `json:"events,omitempty"`
 	Methods map[string]MethodsEntry `json:"methods,omitempty"`
+	Keys    []Key                   `json:"keys,omitempty"`
 }
 
 type MethodsEntry struct {
-	Description  *string         `json:"description,omitempty"`
-	InputSchema  json.RawMessage `json:"input_schema,omitempty"`
-	OutputSchema json.RawMessage `json:"output_schema,omitempty"`
-	Actions      []Action        `json:"actions,omitempty"`
+	Description  *string              `json:"description,omitempty"`
+	InputSchema  json.RawMessage      `json:"input_schema,omitempty"`
+	OutputSchema json.RawMessage      `json:"output_schema,omitempty"`
+	Action       *Action              `json:"action,omitempty"`
+	Actions      []MethodsEntryAction `json:"actions,omitempty"`
 }
 
 type Action struct {
+	Title       string  `json:"title"`
+	Description *string `json:"description,omitempty"`
+	Category    *string `json:"category,omitempty"`
+	Keywords    *string `json:"keywords,omitempty"`
+	Repeats     *bool   `json:"repeats,omitempty"`
+}
+
+type MethodsEntryAction struct {
 	Name        string          `json:"name"`
 	Title       string          `json:"title"`
 	Description *string         `json:"description,omitempty"`
@@ -85,6 +95,13 @@ type Action struct {
 	Keywords    *string         `json:"keywords,omitempty"`
 	Args        json.RawMessage `json:"args,omitempty"`
 	Repeats     *bool           `json:"repeats,omitempty"`
+}
+
+type Key struct {
+	Key    string          `json:"key"`
+	Action string          `json:"action"`
+	Args   json.RawMessage `json:"args,omitempty"`
+	Title  string          `json:"title"`
 }
 
 type Availability struct {
@@ -164,25 +181,32 @@ type Principal struct {
 }
 
 type ClientInspectResultAction struct {
-	Name        string          `json:"name"`
-	Kind        *string         `json:"kind,omitempty"`
-	Title       *string         `json:"title,omitempty"`
-	Description *string         `json:"description,omitempty"`
-	Category    *string         `json:"category,omitempty"`
-	Keywords    *string         `json:"keywords,omitempty"`
-	Args        json.RawMessage `json:"args,omitempty"`
-	Repeats     *bool           `json:"repeats,omitempty"`
-	Source      *string         `json:"source,omitempty"`
+	Name        string                         `json:"name"`
+	Kind        *string                        `json:"kind,omitempty"`
+	Title       *string                        `json:"title,omitempty"`
+	Description *string                        `json:"description,omitempty"`
+	Category    *string                        `json:"category,omitempty"`
+	Keywords    *string                        `json:"keywords,omitempty"`
+	Args        json.RawMessage                `json:"args,omitempty"`
+	Repeats     *bool                          `json:"repeats,omitempty"`
+	Source      *string                        `json:"source,omitempty"`
+	Keys        []ClientInspectResultActionKey `json:"keys,omitempty"`
+}
+
+type ClientInspectResultActionKey struct {
+	Key   string          `json:"key"`
+	Args  json.RawMessage `json:"args,omitempty"`
+	Title *string         `json:"title,omitempty"`
 }
 
 type ClientKeyParams struct {
-	SessionID string   `json:"session_id"`
-	Key       Key      `json:"key"`
-	BlockID   *string  `json:"block_id,omitempty"`
-	Prefix    []string `json:"prefix,omitempty"`
+	SessionID string             `json:"session_id"`
+	Key       ClientKeyParamsKey `json:"key"`
+	BlockID   *string            `json:"block_id,omitempty"`
+	Prefix    []string           `json:"prefix,omitempty"`
 }
 
-type Key struct {
+type ClientKeyParamsKey struct {
 	Key                string `json:"key"`
 	Mods               string `json:"mods"`
 	ConsumedMods       string `json:"consumed_mods"`
@@ -210,11 +234,12 @@ type Default struct {
 }
 
 type Binding struct {
-	Keys   []string        `json:"keys"`
-	Action string          `json:"action"`
-	Args   json.RawMessage `json:"args,omitempty"`
-	Source *string         `json:"source,omitempty"`
-	Mode   *string         `json:"mode,omitempty"`
+	Keys      []string        `json:"keys"`
+	Action    string          `json:"action"`
+	Args      json.RawMessage `json:"args,omitempty"`
+	Source    *string         `json:"source,omitempty"`
+	Mode      *string         `json:"mode,omitempty"`
+	BlockType *string         `json:"block_type,omitempty"`
 }
 
 type Removal struct {
@@ -399,6 +424,16 @@ type ServerConfigReloadResult struct {
 	Diagnostics []Diagnostic `json:"diagnostics"`
 }
 
+type ServerPairingAdmitParams struct {
+	DeviceID  string  `json:"device_id"`
+	SessionID *string `json:"session_id,omitempty"`
+	BlockID   *string `json:"block_id,omitempty"`
+}
+
+type ServerPairingAdmitResult struct {
+	Address string `json:"address"`
+}
+
 type ServerPairingCloseResult struct {
 	Pairing Pairing `json:"pairing"`
 }
@@ -409,6 +444,7 @@ type Pairing struct {
 	OpenUntil *string  `json:"open_until,omitempty"`
 	Request   *Request `json:"request,omitempty"`
 	Devices   []Device `json:"devices,omitempty"`
+	Guests    []Guest  `json:"guests,omitempty"`
 }
 
 type Request struct {
@@ -423,6 +459,13 @@ type Device struct {
 	Name      *string `json:"name,omitempty"`
 	PairedAt  *string `json:"paired_at,omitempty"`
 	Connected *bool   `json:"connected,omitempty"`
+}
+
+type Guest struct {
+	ID         string `json:"id"`
+	ClientID   string `json:"client_id"`
+	AdmittedAt string `json:"admitted_at"`
+	Connected  *bool  `json:"connected,omitempty"`
 }
 
 type ServerPairingConfirmParams struct {
@@ -1426,6 +1469,10 @@ type TerminalWriteParams struct {
 	Data string `json:"data"`
 }
 
+type ViewerFilterParams struct {
+	Text string `json:"text"`
+}
+
 type ViewerOpenParams struct {
 	Items []ViewerOpenParamsItem `json:"items,omitempty"`
 	Index *int64                 `json:"index,omitempty"`
@@ -1443,7 +1490,30 @@ type ViewerOpenResult struct {
 	Declined *bool `json:"declined,omitempty"`
 }
 
+type ViewerShortcutsResult struct {
+	Actions []ViewerShortcutsResultAction `json:"actions"`
+}
+
+type ViewerShortcutsResultAction struct {
+	Method         string          `json:"method"`
+	Args           json.RawMessage `json:"args,omitempty"`
+	Title          string          `json:"title"`
+	Description    *string         `json:"description,omitempty"`
+	Category       *string         `json:"category,omitempty"`
+	Keys           []string        `json:"keys,omitempty"`
+	Checked        *bool           `json:"checked,omitempty"`
+	DisabledReason *string         `json:"disabled_reason,omitempty"`
+}
+
+type ViewerShowViewParams struct {
+	View string `json:"view"`
+}
+
 type HelpAllResult = json.RawMessage
+
+type ServerFocusHistoryReverseParams = FocusHistoryReverseParams
+
+type ServerFocusHistoryReverseResult = FocusHistoryReverseResult
 
 type ServerPairingConfirmResult = ServerPairingCloseResult
 

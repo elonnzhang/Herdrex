@@ -101,14 +101,15 @@ func TestRexHelp(t *testing.T) {
 		t.Fatal("HTTP and control discovery disagree")
 	}
 	for _, help := range []document{control, httpHelp} {
-		if len(help.Methods) != 84 {
-			t.Fatalf("got %d control methods, want 84", len(help.Methods))
+		if len(help.Methods) != 86 {
+			t.Fatalf("got %d control methods, want 86", len(help.Methods))
 		}
 		for _, want := range []string{
 			"help.all", "server.stop", "client.perform", "client.reply", "client.action",
 			"client.inspect", "client.set_script", "session.help", "server.config_reload",
 			"session.new_block", "session.detach_block", "hosts.put", "hosts.remove",
-			"server.apple.privacy_status", "server.pairing.open", "server.tailscale.enable",
+			"server.apple.privacy_status", "server.pairing.open", "server.pairing.admit",
+			"server.focus_history.reverse", "server.tailscale.enable",
 		} {
 			if !slices.ContainsFunc(help.Methods, func(entry method) bool { return entry.Name == want }) {
 				t.Fatalf("discovery missing control method %s", want)

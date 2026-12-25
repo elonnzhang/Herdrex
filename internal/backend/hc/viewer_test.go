@@ -168,10 +168,25 @@ func TestViewerFromLayout(t *testing.T) {
 			}
 		}
 	})
-	wantMethods := []string{"blob_read", "clear", "clipboard_read", "drop", "format", "input", "modes", "open",
-		"process", "program_status", "pwd", "reset", "resize", "set_theme", "size", "title", "write"}
+	wantMethods := []string{
+		"blob_read", "clear", "clear_filter", "clipboard_read", "close", "drop",
+		"filter", "format", "go_parent", "half_page_down", "half_page_up", "input",
+		"modes", "next_view", "open", "open_entry", "page_down", "page_up",
+		"previous_view", "process", "program_status", "pwd", "reload", "reset",
+		"resize", "scroll_down", "scroll_left", "scroll_right", "scroll_to_bottom",
+		"scroll_to_top", "scroll_up", "select_first", "select_last", "select_next",
+		"select_previous", "set_theme", "shortcuts", "show_view", "size", "title",
+		"toggle_header", "toggle_hex", "toggle_inspector", "toggle_line_numbers",
+		"toggle_navigator", "toggle_wrap", "write",
+	}
 	if !slices.Equal(methods, wantMethods) {
 		t.Errorf("describe_block api methods = %q, want %q", methods, wantMethods)
+	}
+	if len(d.API.Keys) != 45 {
+		t.Errorf("describe_block api keys = %d, want 45", len(d.API.Keys))
+	}
+	if d.API.Methods["scroll_down"].Action == nil || d.API.Methods["scroll_down"].Action.Title != "Scroll Down" {
+		t.Errorf("describe_block scroll_down action = %+v", d.API.Methods["scroll_down"].Action)
 	}
 
 	var list api.SessionListBlocksResult
@@ -289,8 +304,24 @@ func TestViewerCreator(t *testing.T) {
 		!slices.Equal(f.Open[0].Types, []string{"*/*"}) || api.Val(f.Open[0].Rank) != "fallback" || !api.Val(f.Open[0].Many) {
 		t.Errorf("viewer flavor = %+v", f)
 	}
-	if _, ok := viewer.API.Methods["open"]; !ok || len(viewer.API.Methods) != 2 {
-		t.Errorf("viewer api methods = %v, want open and drop", viewer.API.Methods)
+	if _, ok := viewer.API.Methods["open"]; !ok || len(viewer.API.Methods) != 32 {
+		t.Errorf("viewer api methods count = %d, want 32", len(viewer.API.Methods))
+	}
+	if len(viewer.API.Keys) != 45 {
+		t.Errorf("viewer api keys count = %d, want 45", len(viewer.API.Keys))
+	}
+	if viewer.API.Methods["show_view"].Action == nil || viewer.API.Methods["show_view"].Action.Title != "Show View" {
+		t.Errorf("viewer show_view action = %+v", viewer.API.Methods["show_view"].Action)
+	}
+	for _, c := range res.Creators {
+		if c.Name == rex.TerminalCreator {
+			if c.API.Methods["clear"].Action == nil || c.API.Methods["clear"].Action.Title != "Clear Terminal" {
+				t.Errorf("terminal clear action = %+v", c.API.Methods["clear"].Action)
+			}
+			if c.API.Methods["reset"].Action == nil || c.API.Methods["reset"].Action.Title != "Reset Terminal" {
+				t.Errorf("terminal reset action = %+v", c.API.Methods["reset"].Action)
+			}
+		}
 	}
 	if !strings.Contains(viewer.Description, "Shows a file") {
 		t.Errorf("description = %q", viewer.Description)

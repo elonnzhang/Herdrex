@@ -80,6 +80,14 @@ func (Unsupported) ServerConfigReload(context.Context, *Client) (*api.ServerConf
 	return nil, notSupported("server.config_reload")
 }
 
+func (Unsupported) ServerFocusHistoryReverse(context.Context, *Client, *api.ServerFocusHistoryReverseParams) (*api.ServerFocusHistoryReverseResult, error) {
+	return nil, notSupported("server.focus_history.reverse")
+}
+
+func (Unsupported) ServerPairingAdmit(context.Context, *Client, *api.ServerPairingAdmitParams) (*api.ServerPairingAdmitResult, error) {
+	return nil, notSupported("server.pairing.admit")
+}
+
 func (Unsupported) ServerPairingClose(context.Context, *Client) (*api.ServerPairingCloseResult, error) {
 	return nil, notSupported("server.pairing.close")
 }
@@ -404,10 +412,130 @@ func (Unsupported) TerminalWrite(context.Context, *Client, api.BlockTarget, *api
 	return nil, notSupported("com.superlogical.terminal.write")
 }
 
+func (Unsupported) ViewerClearFilter(context.Context, *Client, api.BlockTarget) error {
+	return notSupported("com.superlogical.viewer.clear_filter")
+}
+
+func (Unsupported) ViewerClose(context.Context, *Client, api.BlockTarget) error {
+	return notSupported("com.superlogical.viewer.close")
+}
+
 func (Unsupported) ViewerDrop(context.Context, *Client, api.BlockTarget, *api.ViewerDropParams) (*api.ViewerDropResult, error) {
 	return nil, notSupported("com.superlogical.viewer.drop")
 }
 
+func (Unsupported) ViewerFilter(context.Context, *Client, api.BlockTarget, *api.ViewerFilterParams) error {
+	return notSupported("com.superlogical.viewer.filter")
+}
+
+func (Unsupported) ViewerGoParent(context.Context, *Client, api.BlockTarget) error {
+	return notSupported("com.superlogical.viewer.go_parent")
+}
+
+func (Unsupported) ViewerHalfPageDown(context.Context, *Client, api.BlockTarget) error {
+	return notSupported("com.superlogical.viewer.half_page_down")
+}
+
+func (Unsupported) ViewerHalfPageUp(context.Context, *Client, api.BlockTarget) error {
+	return notSupported("com.superlogical.viewer.half_page_up")
+}
+
+func (Unsupported) ViewerNextView(context.Context, *Client, api.BlockTarget) error {
+	return notSupported("com.superlogical.viewer.next_view")
+}
+
 func (Unsupported) ViewerOpen(context.Context, *Client, api.BlockTarget, *api.ViewerOpenParams) (*api.ViewerOpenResult, error) {
 	return nil, notSupported("com.superlogical.viewer.open")
+}
+
+func (Unsupported) ViewerOpenEntry(context.Context, *Client, api.BlockTarget) error {
+	return notSupported("com.superlogical.viewer.open_entry")
+}
+
+func (Unsupported) ViewerPageDown(context.Context, *Client, api.BlockTarget) error {
+	return notSupported("com.superlogical.viewer.page_down")
+}
+
+func (Unsupported) ViewerPageUp(context.Context, *Client, api.BlockTarget) error {
+	return notSupported("com.superlogical.viewer.page_up")
+}
+
+func (Unsupported) ViewerPreviousView(context.Context, *Client, api.BlockTarget) error {
+	return notSupported("com.superlogical.viewer.previous_view")
+}
+
+func (Unsupported) ViewerReload(context.Context, *Client, api.BlockTarget) error {
+	return notSupported("com.superlogical.viewer.reload")
+}
+
+func (Unsupported) ViewerScrollDown(context.Context, *Client, api.BlockTarget) error {
+	return notSupported("com.superlogical.viewer.scroll_down")
+}
+
+func (Unsupported) ViewerScrollLeft(context.Context, *Client, api.BlockTarget) error {
+	return notSupported("com.superlogical.viewer.scroll_left")
+}
+
+func (Unsupported) ViewerScrollRight(context.Context, *Client, api.BlockTarget) error {
+	return notSupported("com.superlogical.viewer.scroll_right")
+}
+
+func (Unsupported) ViewerScrollToBottom(context.Context, *Client, api.BlockTarget) error {
+	return notSupported("com.superlogical.viewer.scroll_to_bottom")
+}
+
+func (Unsupported) ViewerScrollToTop(context.Context, *Client, api.BlockTarget) error {
+	return notSupported("com.superlogical.viewer.scroll_to_top")
+}
+
+func (Unsupported) ViewerScrollUp(context.Context, *Client, api.BlockTarget) error {
+	return notSupported("com.superlogical.viewer.scroll_up")
+}
+
+func (Unsupported) ViewerSelectFirst(context.Context, *Client, api.BlockTarget) error {
+	return notSupported("com.superlogical.viewer.select_first")
+}
+
+func (Unsupported) ViewerSelectLast(context.Context, *Client, api.BlockTarget) error {
+	return notSupported("com.superlogical.viewer.select_last")
+}
+
+func (Unsupported) ViewerSelectNext(context.Context, *Client, api.BlockTarget) error {
+	return notSupported("com.superlogical.viewer.select_next")
+}
+
+func (Unsupported) ViewerSelectPrevious(context.Context, *Client, api.BlockTarget) error {
+	return notSupported("com.superlogical.viewer.select_previous")
+}
+
+func (Unsupported) ViewerShortcuts(context.Context, *Client, api.BlockTarget) (*api.ViewerShortcutsResult, error) {
+	return nil, notSupported("com.superlogical.viewer.shortcuts")
+}
+
+func (Unsupported) ViewerShowView(context.Context, *Client, api.BlockTarget, *api.ViewerShowViewParams) error {
+	return notSupported("com.superlogical.viewer.show_view")
+}
+
+func (Unsupported) ViewerToggleHeader(context.Context, *Client, api.BlockTarget) error {
+	return notSupported("com.superlogical.viewer.toggle_header")
+}
+
+func (Unsupported) ViewerToggleHex(context.Context, *Client, api.BlockTarget) error {
+	return notSupported("com.superlogical.viewer.toggle_hex")
+}
+
+func (Unsupported) ViewerToggleInspector(context.Context, *Client, api.BlockTarget) error {
+	return notSupported("com.superlogical.viewer.toggle_inspector")
+}
+
+func (Unsupported) ViewerToggleLineNumbers(context.Context, *Client, api.BlockTarget) error {
+	return notSupported("com.superlogical.viewer.toggle_line_numbers")
+}
+
+func (Unsupported) ViewerToggleNavigator(context.Context, *Client, api.BlockTarget) error {
+	return notSupported("com.superlogical.viewer.toggle_navigator")
+}
+
+func (Unsupported) ViewerToggleWrap(context.Context, *Client, api.BlockTarget) error {
+	return notSupported("com.superlogical.viewer.toggle_wrap")
 }

@@ -38,6 +38,8 @@ type PlatformHandler interface {
 	ServerPairingRemove(ctx context.Context, c *Client, p *api.ServerPairingRemoveParams) (*api.ServerPairingRemoveResult, error)
 	// server.pairing.close
 	ServerPairingClose(ctx context.Context, c *Client) (*api.ServerPairingCloseResult, error)
+	// server.pairing.admit
+	ServerPairingAdmit(ctx context.Context, c *Client, p *api.ServerPairingAdmitParams) (*api.ServerPairingAdmitResult, error)
 	// server.tailscale.enable
 	ServerTailscaleEnable(ctx context.Context, c *Client, p *api.ServerTailscaleEnableParams) (*api.ServerTailscaleEnableResult, error)
 	// server.tailscale.disable
@@ -156,6 +158,8 @@ type FocusHandler interface {
 	SessionFocusPreviousPane(ctx context.Context, c *Client, p *api.SessionFocusPreviousPaneParams) (*api.SessionFocusPreviousPaneResult, error)
 	// focus_history.reverse
 	FocusHistoryReverse(ctx context.Context, c *Client, p *api.FocusHistoryReverseParams) (*api.FocusHistoryReverseResult, error)
+	// server.focus_history.reverse
+	ServerFocusHistoryReverse(ctx context.Context, c *Client, p *api.ServerFocusHistoryReverseParams) (*api.ServerFocusHistoryReverseResult, error)
 }
 
 // OwnershipHandler decides which client's size a block follows.
@@ -258,8 +262,68 @@ type TerminalHandler interface {
 // ViewerHandler serves the block methods of viewer blocks that are the
 // viewer's own. A viewer block's terminal methods go to TerminalHandler.
 type ViewerHandler interface {
+	// com.superlogical.viewer.clear_filter
+	ViewerClearFilter(ctx context.Context, c *Client, t api.BlockTarget) error
+	// com.superlogical.viewer.close
+	ViewerClose(ctx context.Context, c *Client, t api.BlockTarget) error
 	// com.superlogical.viewer.drop
 	ViewerDrop(ctx context.Context, c *Client, t api.BlockTarget, p *api.ViewerDropParams) (*api.ViewerDropResult, error)
+	// com.superlogical.viewer.filter
+	ViewerFilter(ctx context.Context, c *Client, t api.BlockTarget, p *api.ViewerFilterParams) error
+	// com.superlogical.viewer.go_parent
+	ViewerGoParent(ctx context.Context, c *Client, t api.BlockTarget) error
+	// com.superlogical.viewer.half_page_down
+	ViewerHalfPageDown(ctx context.Context, c *Client, t api.BlockTarget) error
+	// com.superlogical.viewer.half_page_up
+	ViewerHalfPageUp(ctx context.Context, c *Client, t api.BlockTarget) error
+	// com.superlogical.viewer.next_view
+	ViewerNextView(ctx context.Context, c *Client, t api.BlockTarget) error
 	// com.superlogical.viewer.open
 	ViewerOpen(ctx context.Context, c *Client, t api.BlockTarget, p *api.ViewerOpenParams) (*api.ViewerOpenResult, error)
+	// com.superlogical.viewer.open_entry
+	ViewerOpenEntry(ctx context.Context, c *Client, t api.BlockTarget) error
+	// com.superlogical.viewer.page_down
+	ViewerPageDown(ctx context.Context, c *Client, t api.BlockTarget) error
+	// com.superlogical.viewer.page_up
+	ViewerPageUp(ctx context.Context, c *Client, t api.BlockTarget) error
+	// com.superlogical.viewer.previous_view
+	ViewerPreviousView(ctx context.Context, c *Client, t api.BlockTarget) error
+	// com.superlogical.viewer.reload
+	ViewerReload(ctx context.Context, c *Client, t api.BlockTarget) error
+	// com.superlogical.viewer.scroll_down
+	ViewerScrollDown(ctx context.Context, c *Client, t api.BlockTarget) error
+	// com.superlogical.viewer.scroll_left
+	ViewerScrollLeft(ctx context.Context, c *Client, t api.BlockTarget) error
+	// com.superlogical.viewer.scroll_right
+	ViewerScrollRight(ctx context.Context, c *Client, t api.BlockTarget) error
+	// com.superlogical.viewer.scroll_to_bottom
+	ViewerScrollToBottom(ctx context.Context, c *Client, t api.BlockTarget) error
+	// com.superlogical.viewer.scroll_to_top
+	ViewerScrollToTop(ctx context.Context, c *Client, t api.BlockTarget) error
+	// com.superlogical.viewer.scroll_up
+	ViewerScrollUp(ctx context.Context, c *Client, t api.BlockTarget) error
+	// com.superlogical.viewer.select_first
+	ViewerSelectFirst(ctx context.Context, c *Client, t api.BlockTarget) error
+	// com.superlogical.viewer.select_last
+	ViewerSelectLast(ctx context.Context, c *Client, t api.BlockTarget) error
+	// com.superlogical.viewer.select_next
+	ViewerSelectNext(ctx context.Context, c *Client, t api.BlockTarget) error
+	// com.superlogical.viewer.select_previous
+	ViewerSelectPrevious(ctx context.Context, c *Client, t api.BlockTarget) error
+	// com.superlogical.viewer.shortcuts
+	ViewerShortcuts(ctx context.Context, c *Client, t api.BlockTarget) (*api.ViewerShortcutsResult, error)
+	// com.superlogical.viewer.show_view
+	ViewerShowView(ctx context.Context, c *Client, t api.BlockTarget, p *api.ViewerShowViewParams) error
+	// com.superlogical.viewer.toggle_header
+	ViewerToggleHeader(ctx context.Context, c *Client, t api.BlockTarget) error
+	// com.superlogical.viewer.toggle_hex
+	ViewerToggleHex(ctx context.Context, c *Client, t api.BlockTarget) error
+	// com.superlogical.viewer.toggle_inspector
+	ViewerToggleInspector(ctx context.Context, c *Client, t api.BlockTarget) error
+	// com.superlogical.viewer.toggle_line_numbers
+	ViewerToggleLineNumbers(ctx context.Context, c *Client, t api.BlockTarget) error
+	// com.superlogical.viewer.toggle_navigator
+	ViewerToggleNavigator(ctx context.Context, c *Client, t api.BlockTarget) error
+	// com.superlogical.viewer.toggle_wrap
+	ViewerToggleWrap(ctx context.Context, c *Client, t api.BlockTarget) error
 }

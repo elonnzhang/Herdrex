@@ -4,11 +4,11 @@ package api
 
 // The Rex server this package follows, and the schema it was generated from.
 const (
-	RexVersion     = "1.1.0-preview.2"
-	RexCommit      = "be7e4dfeaaa349aba882553a7f6ea50d7ee983e2"
-	APIRevision    = 64
+	RexVersion     = "1.1.0-preview.4"
+	RexCommit      = "7d21151e83b8e4add3ca8c690a676058c9d47a90"
+	APIRevision    = 69
 	APIMinRevision = 7
-	SchemaSHA256   = "12b3bdb94a37f7e82d160fcd1bd077e586d0daa9015333590d45ef0ee33c6a00"
+	SchemaSHA256   = "690ed3e83bcf4e3eb4d493914e23f3b37511728434cead2e40c76d510e69ce23"
 )
 
 // Methods lists every Rex call and the Go method that serves it.
@@ -36,6 +36,8 @@ var Methods = []Method{
 	{Rex: "server.apple.grant_file_access", Go: "ServerAppleGrantFileAccess", Interface: "PlatformHandler", ServedBy: ""},
 	{Rex: "server.apple.privacy_status", Go: "ServerApplePrivacyStatus", Interface: "PlatformHandler", ServedBy: ""},
 	{Rex: "server.config_reload", Go: "ServerConfigReload", Interface: "ServerHandler", ServedBy: ""},
+	{Rex: "server.focus_history.reverse", Go: "ServerFocusHistoryReverse", Interface: "FocusHandler", ServedBy: "", Since: 68},
+	{Rex: "server.pairing.admit", Go: "ServerPairingAdmit", Interface: "PlatformHandler", ServedBy: "", Since: 66},
 	{Rex: "server.pairing.close", Go: "ServerPairingClose", Interface: "PlatformHandler", ServedBy: "", Since: 30},
 	{Rex: "server.pairing.confirm", Go: "ServerPairingConfirm", Interface: "PlatformHandler", ServedBy: "", Since: 30},
 	{Rex: "server.pairing.open", Go: "ServerPairingOpen", Interface: "PlatformHandler", ServedBy: "", Since: 30},
@@ -119,6 +121,36 @@ var Methods = []Method{
 	{Rex: "com.superlogical.terminal.title", Go: "TerminalTitle", Interface: "TerminalHandler", BlockMethod: true, Creator: "com.superlogical.terminal"},
 	{Rex: "com.superlogical.terminal.upload_begin", Go: "TerminalUploadBegin", Interface: "TerminalHandler", BlockMethod: true, Creator: "com.superlogical.terminal"},
 	{Rex: "com.superlogical.terminal.write", Go: "TerminalWrite", Interface: "TerminalHandler", BlockMethod: true, Creator: "com.superlogical.terminal"},
+	{Rex: "com.superlogical.viewer.clear_filter", Go: "ViewerClearFilter", Interface: "ViewerHandler", BlockMethod: true, Creator: "com.superlogical.viewer"},
+	{Rex: "com.superlogical.viewer.close", Go: "ViewerClose", Interface: "ViewerHandler", BlockMethod: true, Creator: "com.superlogical.viewer"},
 	{Rex: "com.superlogical.viewer.drop", Go: "ViewerDrop", Interface: "ViewerHandler", BlockMethod: true, Creator: "com.superlogical.viewer"},
+	{Rex: "com.superlogical.viewer.filter", Go: "ViewerFilter", Interface: "ViewerHandler", BlockMethod: true, Creator: "com.superlogical.viewer"},
+	{Rex: "com.superlogical.viewer.go_parent", Go: "ViewerGoParent", Interface: "ViewerHandler", BlockMethod: true, Creator: "com.superlogical.viewer"},
+	{Rex: "com.superlogical.viewer.half_page_down", Go: "ViewerHalfPageDown", Interface: "ViewerHandler", BlockMethod: true, Creator: "com.superlogical.viewer"},
+	{Rex: "com.superlogical.viewer.half_page_up", Go: "ViewerHalfPageUp", Interface: "ViewerHandler", BlockMethod: true, Creator: "com.superlogical.viewer"},
+	{Rex: "com.superlogical.viewer.next_view", Go: "ViewerNextView", Interface: "ViewerHandler", BlockMethod: true, Creator: "com.superlogical.viewer"},
 	{Rex: "com.superlogical.viewer.open", Go: "ViewerOpen", Interface: "ViewerHandler", BlockMethod: true, Creator: "com.superlogical.viewer"},
+	{Rex: "com.superlogical.viewer.open_entry", Go: "ViewerOpenEntry", Interface: "ViewerHandler", BlockMethod: true, Creator: "com.superlogical.viewer"},
+	{Rex: "com.superlogical.viewer.page_down", Go: "ViewerPageDown", Interface: "ViewerHandler", BlockMethod: true, Creator: "com.superlogical.viewer"},
+	{Rex: "com.superlogical.viewer.page_up", Go: "ViewerPageUp", Interface: "ViewerHandler", BlockMethod: true, Creator: "com.superlogical.viewer"},
+	{Rex: "com.superlogical.viewer.previous_view", Go: "ViewerPreviousView", Interface: "ViewerHandler", BlockMethod: true, Creator: "com.superlogical.viewer"},
+	{Rex: "com.superlogical.viewer.reload", Go: "ViewerReload", Interface: "ViewerHandler", BlockMethod: true, Creator: "com.superlogical.viewer"},
+	{Rex: "com.superlogical.viewer.scroll_down", Go: "ViewerScrollDown", Interface: "ViewerHandler", BlockMethod: true, Creator: "com.superlogical.viewer"},
+	{Rex: "com.superlogical.viewer.scroll_left", Go: "ViewerScrollLeft", Interface: "ViewerHandler", BlockMethod: true, Creator: "com.superlogical.viewer"},
+	{Rex: "com.superlogical.viewer.scroll_right", Go: "ViewerScrollRight", Interface: "ViewerHandler", BlockMethod: true, Creator: "com.superlogical.viewer"},
+	{Rex: "com.superlogical.viewer.scroll_to_bottom", Go: "ViewerScrollToBottom", Interface: "ViewerHandler", BlockMethod: true, Creator: "com.superlogical.viewer"},
+	{Rex: "com.superlogical.viewer.scroll_to_top", Go: "ViewerScrollToTop", Interface: "ViewerHandler", BlockMethod: true, Creator: "com.superlogical.viewer"},
+	{Rex: "com.superlogical.viewer.scroll_up", Go: "ViewerScrollUp", Interface: "ViewerHandler", BlockMethod: true, Creator: "com.superlogical.viewer"},
+	{Rex: "com.superlogical.viewer.select_first", Go: "ViewerSelectFirst", Interface: "ViewerHandler", BlockMethod: true, Creator: "com.superlogical.viewer"},
+	{Rex: "com.superlogical.viewer.select_last", Go: "ViewerSelectLast", Interface: "ViewerHandler", BlockMethod: true, Creator: "com.superlogical.viewer"},
+	{Rex: "com.superlogical.viewer.select_next", Go: "ViewerSelectNext", Interface: "ViewerHandler", BlockMethod: true, Creator: "com.superlogical.viewer"},
+	{Rex: "com.superlogical.viewer.select_previous", Go: "ViewerSelectPrevious", Interface: "ViewerHandler", BlockMethod: true, Creator: "com.superlogical.viewer"},
+	{Rex: "com.superlogical.viewer.shortcuts", Go: "ViewerShortcuts", Interface: "ViewerHandler", BlockMethod: true, Creator: "com.superlogical.viewer"},
+	{Rex: "com.superlogical.viewer.show_view", Go: "ViewerShowView", Interface: "ViewerHandler", BlockMethod: true, Creator: "com.superlogical.viewer"},
+	{Rex: "com.superlogical.viewer.toggle_header", Go: "ViewerToggleHeader", Interface: "ViewerHandler", BlockMethod: true, Creator: "com.superlogical.viewer"},
+	{Rex: "com.superlogical.viewer.toggle_hex", Go: "ViewerToggleHex", Interface: "ViewerHandler", BlockMethod: true, Creator: "com.superlogical.viewer"},
+	{Rex: "com.superlogical.viewer.toggle_inspector", Go: "ViewerToggleInspector", Interface: "ViewerHandler", BlockMethod: true, Creator: "com.superlogical.viewer"},
+	{Rex: "com.superlogical.viewer.toggle_line_numbers", Go: "ViewerToggleLineNumbers", Interface: "ViewerHandler", BlockMethod: true, Creator: "com.superlogical.viewer"},
+	{Rex: "com.superlogical.viewer.toggle_navigator", Go: "ViewerToggleNavigator", Interface: "ViewerHandler", BlockMethod: true, Creator: "com.superlogical.viewer"},
+	{Rex: "com.superlogical.viewer.toggle_wrap", Go: "ViewerToggleWrap", Interface: "ViewerHandler", BlockMethod: true, Creator: "com.superlogical.viewer"},
 }

@@ -328,6 +328,12 @@
         "type": "object",
         "additionalProperties": false
       },
+      "action": {
+        "title": "Clear Terminal",
+        "description": "Clear the screen and scrollback, keeping the current line.",
+        "category": "Pane",
+        "keywords": "terminal clear screen scrollback erase cmd+k ctrl+l"
+      },
       "actions": [
         {
           "name": "clear",
@@ -337,6 +343,21 @@
           "keywords": "terminal clear screen scrollback erase cmd+k ctrl+l"
         }
       ]
+    },
+    "clear_filter": {
+      "description": "Remove the filter, and show the whole list again. The call fails with the error code conflict if the list has no filter.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "action": {
+        "title": "Clear Filter",
+        "description": "Show the whole list again."
+      }
     },
     "clipboard_read": {
       "description": "Read text that the program copied to the clipboard. The server keeps each copy for about a minute, so a client can read text too large to send in an event.",
@@ -387,6 +408,21 @@
           "eof"
         ],
         "additionalProperties": false
+      }
+    },
+    "close": {
+      "description": "Close the viewer, and with it the block.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "action": {
+        "title": "Close Viewer",
+        "description": "Close the viewer."
       }
     },
     "drop": {
@@ -497,6 +533,30 @@
           }
         },
         "additionalProperties": false
+      }
+    },
+    "filter": {
+      "description": "Show only the names in the list that contain the given text. If the list was hidden, this also shows it. The file on the screen does not change, even if its name does not match. The filter stays until clear_filter is called or the viewer gets another list. The call fails with the error code conflict if there is no list.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "The text that a name must contain to stay in the list. Case does not matter. To show every name again, call clear_filter."
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "action": {
+        "title": "Filter List",
+        "description": "Show only the names that contain some text."
       }
     },
     "format": {
@@ -684,6 +744,53 @@
         "additionalProperties": false
       }
     },
+    "go_parent": {
+      "description": "Go back from a file to the archive or folder that it is in. The call fails with the error code conflict if the viewer has not gone into an archive or folder.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "action": {
+        "title": "Go Back Out",
+        "description": "Show the archive or folder that this file is in."
+      }
+    },
+    "half_page_down": {
+      "description": "Scroll down half a page. The call fails with the error code conflict if there is nothing to scroll, or while a view is loading.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "action": {
+        "title": "Half Page Down",
+        "description": "Scroll down half a page.",
+        "repeats": true
+      }
+    },
+    "half_page_up": {
+      "description": "Scroll up half a page. The call fails with the error code conflict if there is nothing to scroll, or while a view is loading.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "action": {
+        "title": "Half Page Up",
+        "description": "Scroll up half a page.",
+        "repeats": true
+      }
+    },
     "input": {
       "description": "Send text, pastes, and key presses to the terminal in one write, so no other input can land between them. If the program has stopped, it starts again and receives the input.",
       "input_schema": {
@@ -804,6 +911,21 @@
         "additionalProperties": false
       }
     },
+    "next_view": {
+      "description": "Show the file in the next view that can show it. After the last view comes the first one. The call returns before the view has loaded. It fails with the error code conflict if no other view can show the file, or if the viewer has not found the type of the file yet.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "action": {
+        "title": "Next View",
+        "description": "Show this file in the next view."
+      }
+    },
     "open": {
       "description": "Shows items in the block, starting with the one at index. The output is empty if the block accepts them. It sets declined if another block should be tried instead. An error with the code refused means the block can't show them, and its message says why. Call it only on a block whose flavor lists open.",
       "input_schema": {
@@ -864,6 +986,68 @@
           }
         },
         "additionalProperties": false
+      }
+    },
+    "open_entry": {
+      "description": "Go into the archive or folder on the screen, and show one of the files in it. That is the file that was shown last, or the first one. The call returns before the file has loaded. It fails with the error code conflict if there is nothing to go into, and with the error code refused if the archive or folder is itself inside another one.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "action": {
+        "title": "Go Inside",
+        "description": "Show a file in this archive or folder."
+      }
+    },
+    "page_down": {
+      "description": "Scroll down one page. The call fails with the error code conflict if there is nothing to scroll, or while a view is loading.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "action": {
+        "title": "Page Down",
+        "description": "Scroll down one page.",
+        "repeats": true
+      }
+    },
+    "page_up": {
+      "description": "Scroll up one page. The call fails with the error code conflict if there is nothing to scroll, or while a view is loading.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "action": {
+        "title": "Page Up",
+        "description": "Scroll up one page.",
+        "repeats": true
+      }
+    },
+    "previous_view": {
+      "description": "Show the file in the previous view that can show it. Before the first view comes the last one. The call returns before the view has loaded. It fails with the error code conflict if no other view can show the file, or if the viewer has not found the type of the file yet.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "action": {
+        "title": "Previous View",
+        "description": "Show this file in the previous view."
       }
     },
     "process": {
@@ -1196,6 +1380,21 @@
         "additionalProperties": false
       }
     },
+    "reload": {
+      "description": "Read the file again. This also finds its type again, in case the file has changed. The view keeps its position. The call returns before the file has loaded. It fails with the error code conflict if there is no file to read.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "action": {
+        "title": "Reload File",
+        "description": "Read this file again."
+      }
+    },
     "reset": {
       "description": "Reset the terminal to its starting state and clear the screen and scrollback. The program keeps running and is asked to draw its screen again.",
       "input_schema": {
@@ -1205,6 +1404,12 @@
       "output_schema": {
         "type": "object",
         "additionalProperties": false
+      },
+      "action": {
+        "title": "Reset Terminal",
+        "description": "Return the terminal to its starting state and clear the screen and scrollback.",
+        "category": "Pane",
+        "keywords": "terminal reset clear scrollback emulator can ris"
       },
       "actions": [
         {
@@ -1263,6 +1468,162 @@
         "additionalProperties": false
       }
     },
+    "scroll_down": {
+      "description": "Scroll down one row. The call fails with the error code conflict if there is nothing to scroll, or while a view is loading.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "action": {
+        "title": "Scroll Down",
+        "description": "Scroll down one row.",
+        "repeats": true
+      }
+    },
+    "scroll_left": {
+      "description": "Scroll half the width of the pane to the left. The call fails with the error code conflict if there is nothing to scroll, or while a view is loading.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "action": {
+        "title": "Scroll Left",
+        "description": "Scroll half the width of the pane to the left.",
+        "repeats": true
+      }
+    },
+    "scroll_right": {
+      "description": "Scroll half the width of the pane to the right. The call fails with the error code conflict if there is nothing to scroll, or while a view is loading.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "action": {
+        "title": "Scroll Right",
+        "description": "Scroll half the width of the pane to the right.",
+        "repeats": true
+      }
+    },
+    "scroll_to_bottom": {
+      "description": "Go to the end of the file. The call fails with the error code conflict if there is nothing to scroll, or while a view is loading.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "action": {
+        "title": "Go to End",
+        "description": "Go to the end of the file."
+      }
+    },
+    "scroll_to_top": {
+      "description": "Go to the start of the file. The call fails with the error code conflict if there is nothing to scroll, or while a view is loading.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "action": {
+        "title": "Go to Start",
+        "description": "Go to the start of the file."
+      }
+    },
+    "scroll_up": {
+      "description": "Scroll up one row. The call fails with the error code conflict if there is nothing to scroll, or while a view is loading.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "action": {
+        "title": "Scroll Up",
+        "description": "Scroll up one row.",
+        "repeats": true
+      }
+    },
+    "select_first": {
+      "description": "Show the first file in the list. The list holds the items that the viewer was given, or the contents of an archive or folder. The call returns before the file has loaded. It fails with the error code conflict if there is no list, or no file to move to.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "action": {
+        "title": "First File",
+        "description": "Show the first file in the list."
+      }
+    },
+    "select_last": {
+      "description": "Show the last file in the list. The list holds the items that the viewer was given, or the contents of an archive or folder. The call returns before the file has loaded. It fails with the error code conflict if there is no list, or no file to move to.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "action": {
+        "title": "Last File",
+        "description": "Show the last file in the list."
+      }
+    },
+    "select_next": {
+      "description": "Show the next file in the list. The list holds the items that the viewer was given, or the contents of an archive or folder. The call returns before the file has loaded. It fails with the error code conflict if there is no list, or no file to move to.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "action": {
+        "title": "Next File",
+        "description": "Show the next file in the list.",
+        "repeats": true
+      }
+    },
+    "select_previous": {
+      "description": "Show the previous file in the list. The list holds the items that the viewer was given, or the contents of an archive or folder. The call returns before the file has loaded. It fails with the error code conflict if there is no list, or no file to move to.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "action": {
+        "title": "Previous File",
+        "description": "Show the previous file in the list.",
+        "repeats": true
+      }
+    },
     "set_theme": {
       "description": "Replace the terminal's default colors. As with resize, they apply at once if the caller owns the block or no client does, and otherwise when the caller becomes the owner.",
       "input_schema": {
@@ -1300,6 +1661,105 @@
       "output_schema": {
         "type": "object",
         "additionalProperties": false
+      }
+    },
+    "shortcuts": {
+      "description": "List what a person can do in the block now, and the keys for it.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "actions": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "description": "The method that performs the action."
+                },
+                "args": {
+                  "type": "object",
+                  "description": "The arguments to call the method with. Left out if the action supplies none, even if the method requires some."
+                },
+                "title": {
+                  "type": "string",
+                  "description": "What the action does, in a few words."
+                },
+                "description": {
+                  "type": "string",
+                  "description": "What the action does, in more detail."
+                },
+                "category": {
+                  "type": "string",
+                  "description": "A heading that groups related actions."
+                },
+                "keys": {
+                  "type": [
+                    "null",
+                    "array"
+                  ],
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "The keys that perform the action now, such as r or ctrl+c."
+                },
+                "checked": {
+                  "type": "boolean",
+                  "description": "True if the action turns something on or off, and it is on now."
+                },
+                "disabled_reason": {
+                  "type": "string",
+                  "description": "Why the action cannot run now. Left out if it can run."
+                }
+              },
+              "required": [
+                "method",
+                "title"
+              ],
+              "additionalProperties": false
+            },
+            "description": "What a person can do in the block now. An action can be listed more than once, with different arguments."
+          }
+        },
+        "required": [
+          "actions"
+        ],
+        "additionalProperties": false
+      },
+      "action": {
+        "title": "Keyboard Shortcuts",
+        "description": "List what a person can do in the block now, and the keys for it."
+      }
+    },
+    "show_view": {
+      "description": "Show the file in the view with the given name. The call returns before the view has loaded. It fails with the error code conflict if the view cannot show the file, or if the viewer has not found the type of the file yet.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "view": {
+            "type": "string",
+            "description": "The view to show: image, table, json, archive, folder, text, hex or info."
+          }
+        },
+        "required": [
+          "view"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "action": {
+        "title": "Show View",
+        "description": "Show this file in another view."
       }
     },
     "size": {
@@ -1436,6 +1896,96 @@
         "additionalProperties": false
       }
     },
+    "toggle_header": {
+      "description": "Use the first row of a table as the header, or as data. The call fails with the error code conflict if the view on the screen does not have this setting, or while a view is loading.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "action": {
+        "title": "Toggle Table Header",
+        "description": "Use the first row of a table as the header, or as data."
+      }
+    },
+    "toggle_hex": {
+      "description": "Show the bytes of the file in the hex view. If the hex view is on the screen already, go back to the view that was shown before it. The call returns before the view has loaded. It fails with the error code conflict if the hex view cannot show the file, or if the viewer has not found the type of the file yet.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "action": {
+        "title": "Toggle Hex",
+        "description": "Show this file as hex, or go back to the last view."
+      }
+    },
+    "toggle_inspector": {
+      "description": "Show the details of the file next to the main pane, or hide them if they are shown. If the block is too narrow, the details appear once there is room. The call fails with the error code conflict if the viewer is empty.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "action": {
+        "title": "Toggle Details",
+        "description": "Show or hide the details of this file."
+      }
+    },
+    "toggle_line_numbers": {
+      "description": "Show or hide the line numbers. The call fails with the error code conflict if the view on the screen does not have this setting, or while a view is loading.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "action": {
+        "title": "Toggle Line Numbers",
+        "description": "Show or hide the line numbers."
+      }
+    },
+    "toggle_navigator": {
+      "description": "Show the list of files next to the main pane, or hide it if it is shown. If the block is too narrow, the list appears once there is room. The call fails with the error code conflict if there is no list, or if the list is already waiting for room.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "action": {
+        "title": "Toggle File List",
+        "description": "Show or hide the list of files."
+      }
+    },
+    "toggle_wrap": {
+      "description": "Turn line wrapping on or off. The call fails with the error code conflict if the view on the screen does not have this setting, or while a view is loading.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "action": {
+        "title": "Toggle Line Wrapping",
+        "description": "Turn line wrapping on or off."
+      }
+    },
     "write": {
       "description": "Type text into the terminal as if the user had typed it. The call returns once the text is queued, without waiting for the program to read it. If the program has stopped, it starts again and receives the text.",
       "input_schema": {
@@ -1465,5 +2015,232 @@
         "additionalProperties": false
       }
     }
-  }
+  },
+  "keys": [
+    {
+      "key": "]",
+      "action": "select_next",
+      "title": "Next File"
+    },
+    {
+      "key": "[",
+      "action": "select_previous",
+      "title": "Previous File"
+    },
+    {
+      "key": "{",
+      "action": "select_first",
+      "title": "First File"
+    },
+    {
+      "key": "}",
+      "action": "select_last",
+      "title": "Last File"
+    },
+    {
+      "key": "n",
+      "action": "toggle_navigator",
+      "title": "Toggle File List"
+    },
+    {
+      "key": "esc",
+      "action": "clear_filter",
+      "title": "Clear Filter"
+    },
+    {
+      "key": "/",
+      "action": "filter",
+      "title": "Filter List"
+    },
+    {
+      "key": "enter",
+      "action": "open_entry",
+      "title": "Go Inside"
+    },
+    {
+      "key": "backspace",
+      "action": "go_parent",
+      "title": "Go Back Out"
+    },
+    {
+      "key": "tab",
+      "action": "next_view",
+      "title": "Next View"
+    },
+    {
+      "key": "shift+tab",
+      "action": "previous_view",
+      "title": "Previous View"
+    },
+    {
+      "key": "ctrl+shift+tab",
+      "action": "previous_view",
+      "title": "Previous View"
+    },
+    {
+      "key": "x",
+      "action": "toggle_hex",
+      "title": "Toggle Hex"
+    },
+    {
+      "key": "i",
+      "action": "toggle_inspector",
+      "title": "Toggle Details"
+    },
+    {
+      "key": "w",
+      "action": "toggle_wrap",
+      "title": "Toggle Line Wrapping"
+    },
+    {
+      "key": "#",
+      "action": "toggle_line_numbers",
+      "title": "Toggle Line Numbers"
+    },
+    {
+      "key": "t",
+      "action": "toggle_header",
+      "title": "Toggle Table Header"
+    },
+    {
+      "key": "j",
+      "action": "scroll_down",
+      "title": "Scroll Down"
+    },
+    {
+      "key": "down",
+      "action": "scroll_down",
+      "title": "Scroll Down"
+    },
+    {
+      "key": "k",
+      "action": "scroll_up",
+      "title": "Scroll Up"
+    },
+    {
+      "key": "up",
+      "action": "scroll_up",
+      "title": "Scroll Up"
+    },
+    {
+      "key": "pgdown",
+      "action": "page_down",
+      "title": "Page Down"
+    },
+    {
+      "key": "space",
+      "action": "page_down",
+      "title": "Page Down"
+    },
+    {
+      "key": "ctrl+f",
+      "action": "page_down",
+      "title": "Page Down"
+    },
+    {
+      "key": "ctrl+F",
+      "action": "page_down",
+      "title": "Page Down"
+    },
+    {
+      "key": "pgup",
+      "action": "page_up",
+      "title": "Page Up"
+    },
+    {
+      "key": "b",
+      "action": "page_up",
+      "title": "Page Up"
+    },
+    {
+      "key": "ctrl+b",
+      "action": "page_up",
+      "title": "Page Up"
+    },
+    {
+      "key": "ctrl+B",
+      "action": "page_up",
+      "title": "Page Up"
+    },
+    {
+      "key": "ctrl+d",
+      "action": "half_page_down",
+      "title": "Half Page Down"
+    },
+    {
+      "key": "ctrl+D",
+      "action": "half_page_down",
+      "title": "Half Page Down"
+    },
+    {
+      "key": "ctrl+u",
+      "action": "half_page_up",
+      "title": "Half Page Up"
+    },
+    {
+      "key": "ctrl+U",
+      "action": "half_page_up",
+      "title": "Half Page Up"
+    },
+    {
+      "key": "g",
+      "action": "scroll_to_top",
+      "title": "Go to Start"
+    },
+    {
+      "key": "home",
+      "action": "scroll_to_top",
+      "title": "Go to Start"
+    },
+    {
+      "key": "G",
+      "action": "scroll_to_bottom",
+      "title": "Go to End"
+    },
+    {
+      "key": "end",
+      "action": "scroll_to_bottom",
+      "title": "Go to End"
+    },
+    {
+      "key": "h",
+      "action": "scroll_left",
+      "title": "Scroll Left"
+    },
+    {
+      "key": "left",
+      "action": "scroll_left",
+      "title": "Scroll Left"
+    },
+    {
+      "key": "l",
+      "action": "scroll_right",
+      "title": "Scroll Right"
+    },
+    {
+      "key": "right",
+      "action": "scroll_right",
+      "title": "Scroll Right"
+    },
+    {
+      "key": "R",
+      "action": "reload",
+      "title": "Reload File"
+    },
+    {
+      "key": "q",
+      "action": "close",
+      "title": "Close Viewer"
+    },
+    {
+      "key": "esc",
+      "action": "close",
+      "title": "Close Viewer"
+    },
+    {
+      "key": "?",
+      "action": "shortcuts",
+      "title": "Keyboard Shortcuts"
+    }
+  ]
 }

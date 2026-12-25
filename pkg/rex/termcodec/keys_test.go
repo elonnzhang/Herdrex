@@ -89,7 +89,7 @@ func TestEncodeKeyChord(t *testing.T) {
 }
 
 func TestKeyEventFromAPIAndParseKeyEvent(t *testing.T) {
-	got := KeyEventFromAPI(api.Key{Key: "key_a", Mods: "ctrl", ConsumedMods: "alt", Text: "a", UnshiftedCodepoint: 97, Composing: true, Action: "press"})
+	got := KeyEventFromAPI(api.ClientKeyParamsKey{Key: "key_a", Mods: "ctrl", ConsumedMods: "alt", Text: "a", UnshiftedCodepoint: 97, Composing: true, Action: "press"})
 	want := KeyEvent{Key: "key_a", Mods: "ctrl", ConsumedMods: "alt", Text: "a", UnshiftedCodepoint: 'a', Composing: true, Action: "press"}
 	if got != want {
 		t.Errorf("KeyEventFromAPI = %+v, want %+v", got, want)

@@ -16,7 +16,7 @@ var TerminalCreatorJSON []byte
 
 // ViewerCreatorJSON is the viewer's block_creator.list entry, and
 // ViewerBlockAPIJSON the api that session.describe_block gives for a viewer
-// block, as Rex 1.1.0-preview.2 answered them: host_id left out, and only
+// block, as Rex 1.1.0-preview.4 answered them: host_id left out, and only
 // the events Herdrex sends, as for the terminal (no progress_report or
 // url_clicked).
 //

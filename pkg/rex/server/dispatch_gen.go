@@ -168,6 +168,24 @@ var handlers = map[string]func(b Backend) Handler{
 			return result(b.ServerConfigReload(ctx, c))
 		}
 	},
+	"server.focus_history.reverse": func(b Backend) Handler {
+		return func(ctx context.Context, c *Client, raw json.RawMessage) (any, error) {
+			p := new(api.ServerFocusHistoryReverseParams)
+			if err := decode(raw, p); err != nil {
+				return nil, err
+			}
+			return result(b.ServerFocusHistoryReverse(ctx, c, p))
+		}
+	},
+	"server.pairing.admit": func(b Backend) Handler {
+		return func(ctx context.Context, c *Client, raw json.RawMessage) (any, error) {
+			p := new(api.ServerPairingAdmitParams)
+			if err := decode(raw, p, "device_id"); err != nil {
+				return nil, err
+			}
+			return result(b.ServerPairingAdmit(ctx, c, p))
+		}
+	},
 	"server.pairing.close": func(b Backend) Handler {
 		return func(ctx context.Context, c *Client, raw json.RawMessage) (any, error) {
 			if err := checkObject(raw); err != nil {
@@ -889,6 +907,22 @@ var blockMethods = map[string]func(b Backend) blockHandler{
 // viewerMethods serve the viewer's own block methods, by method name, with
 // the call's args as raw.
 var viewerMethods = map[string]func(b Backend) blockHandler{
+	"clear_filter": func(b Backend) blockHandler {
+		return func(ctx context.Context, c *Client, t api.BlockTarget, raw json.RawMessage) (any, error) {
+			if err := checkObject(raw); err != nil {
+				return nil, err
+			}
+			return nil, b.ViewerClearFilter(ctx, c, t)
+		}
+	},
+	"close": func(b Backend) blockHandler {
+		return func(ctx context.Context, c *Client, t api.BlockTarget, raw json.RawMessage) (any, error) {
+			if err := checkObject(raw); err != nil {
+				return nil, err
+			}
+			return nil, b.ViewerClose(ctx, c, t)
+		}
+	},
 	"drop": func(b Backend) blockHandler {
 		return func(ctx context.Context, c *Client, t api.BlockTarget, raw json.RawMessage) (any, error) {
 			p := new(api.ViewerDropParams)
@@ -898,6 +932,47 @@ var viewerMethods = map[string]func(b Backend) blockHandler{
 			return result(b.ViewerDrop(ctx, c, t, p))
 		}
 	},
+	"filter": func(b Backend) blockHandler {
+		return func(ctx context.Context, c *Client, t api.BlockTarget, raw json.RawMessage) (any, error) {
+			p := new(api.ViewerFilterParams)
+			if err := decode(raw, p, "text"); err != nil {
+				return nil, err
+			}
+			return nil, b.ViewerFilter(ctx, c, t, p)
+		}
+	},
+	"go_parent": func(b Backend) blockHandler {
+		return func(ctx context.Context, c *Client, t api.BlockTarget, raw json.RawMessage) (any, error) {
+			if err := checkObject(raw); err != nil {
+				return nil, err
+			}
+			return nil, b.ViewerGoParent(ctx, c, t)
+		}
+	},
+	"half_page_down": func(b Backend) blockHandler {
+		return func(ctx context.Context, c *Client, t api.BlockTarget, raw json.RawMessage) (any, error) {
+			if err := checkObject(raw); err != nil {
+				return nil, err
+			}
+			return nil, b.ViewerHalfPageDown(ctx, c, t)
+		}
+	},
+	"half_page_up": func(b Backend) blockHandler {
+		return func(ctx context.Context, c *Client, t api.BlockTarget, raw json.RawMessage) (any, error) {
+			if err := checkObject(raw); err != nil {
+				return nil, err
+			}
+			return nil, b.ViewerHalfPageUp(ctx, c, t)
+		}
+	},
+	"next_view": func(b Backend) blockHandler {
+		return func(ctx context.Context, c *Client, t api.BlockTarget, raw json.RawMessage) (any, error) {
+			if err := checkObject(raw); err != nil {
+				return nil, err
+			}
+			return nil, b.ViewerNextView(ctx, c, t)
+		}
+	},
 	"open": func(b Backend) blockHandler {
 		return func(ctx context.Context, c *Client, t api.BlockTarget, raw json.RawMessage) (any, error) {
 			p := new(api.ViewerOpenParams)
@@ -905,6 +980,191 @@ var viewerMethods = map[string]func(b Backend) blockHandler{
 				return nil, err
 			}
 			return result(b.ViewerOpen(ctx, c, t, p))
+		}
+	},
+	"open_entry": func(b Backend) blockHandler {
+		return func(ctx context.Context, c *Client, t api.BlockTarget, raw json.RawMessage) (any, error) {
+			if err := checkObject(raw); err != nil {
+				return nil, err
+			}
+			return nil, b.ViewerOpenEntry(ctx, c, t)
+		}
+	},
+	"page_down": func(b Backend) blockHandler {
+		return func(ctx context.Context, c *Client, t api.BlockTarget, raw json.RawMessage) (any, error) {
+			if err := checkObject(raw); err != nil {
+				return nil, err
+			}
+			return nil, b.ViewerPageDown(ctx, c, t)
+		}
+	},
+	"page_up": func(b Backend) blockHandler {
+		return func(ctx context.Context, c *Client, t api.BlockTarget, raw json.RawMessage) (any, error) {
+			if err := checkObject(raw); err != nil {
+				return nil, err
+			}
+			return nil, b.ViewerPageUp(ctx, c, t)
+		}
+	},
+	"previous_view": func(b Backend) blockHandler {
+		return func(ctx context.Context, c *Client, t api.BlockTarget, raw json.RawMessage) (any, error) {
+			if err := checkObject(raw); err != nil {
+				return nil, err
+			}
+			return nil, b.ViewerPreviousView(ctx, c, t)
+		}
+	},
+	"reload": func(b Backend) blockHandler {
+		return func(ctx context.Context, c *Client, t api.BlockTarget, raw json.RawMessage) (any, error) {
+			if err := checkObject(raw); err != nil {
+				return nil, err
+			}
+			return nil, b.ViewerReload(ctx, c, t)
+		}
+	},
+	"scroll_down": func(b Backend) blockHandler {
+		return func(ctx context.Context, c *Client, t api.BlockTarget, raw json.RawMessage) (any, error) {
+			if err := checkObject(raw); err != nil {
+				return nil, err
+			}
+			return nil, b.ViewerScrollDown(ctx, c, t)
+		}
+	},
+	"scroll_left": func(b Backend) blockHandler {
+		return func(ctx context.Context, c *Client, t api.BlockTarget, raw json.RawMessage) (any, error) {
+			if err := checkObject(raw); err != nil {
+				return nil, err
+			}
+			return nil, b.ViewerScrollLeft(ctx, c, t)
+		}
+	},
+	"scroll_right": func(b Backend) blockHandler {
+		return func(ctx context.Context, c *Client, t api.BlockTarget, raw json.RawMessage) (any, error) {
+			if err := checkObject(raw); err != nil {
+				return nil, err
+			}
+			return nil, b.ViewerScrollRight(ctx, c, t)
+		}
+	},
+	"scroll_to_bottom": func(b Backend) blockHandler {
+		return func(ctx context.Context, c *Client, t api.BlockTarget, raw json.RawMessage) (any, error) {
+			if err := checkObject(raw); err != nil {
+				return nil, err
+			}
+			return nil, b.ViewerScrollToBottom(ctx, c, t)
+		}
+	},
+	"scroll_to_top": func(b Backend) blockHandler {
+		return func(ctx context.Context, c *Client, t api.BlockTarget, raw json.RawMessage) (any, error) {
+			if err := checkObject(raw); err != nil {
+				return nil, err
+			}
+			return nil, b.ViewerScrollToTop(ctx, c, t)
+		}
+	},
+	"scroll_up": func(b Backend) blockHandler {
+		return func(ctx context.Context, c *Client, t api.BlockTarget, raw json.RawMessage) (any, error) {
+			if err := checkObject(raw); err != nil {
+				return nil, err
+			}
+			return nil, b.ViewerScrollUp(ctx, c, t)
+		}
+	},
+	"select_first": func(b Backend) blockHandler {
+		return func(ctx context.Context, c *Client, t api.BlockTarget, raw json.RawMessage) (any, error) {
+			if err := checkObject(raw); err != nil {
+				return nil, err
+			}
+			return nil, b.ViewerSelectFirst(ctx, c, t)
+		}
+	},
+	"select_last": func(b Backend) blockHandler {
+		return func(ctx context.Context, c *Client, t api.BlockTarget, raw json.RawMessage) (any, error) {
+			if err := checkObject(raw); err != nil {
+				return nil, err
+			}
+			return nil, b.ViewerSelectLast(ctx, c, t)
+		}
+	},
+	"select_next": func(b Backend) blockHandler {
+		return func(ctx context.Context, c *Client, t api.BlockTarget, raw json.RawMessage) (any, error) {
+			if err := checkObject(raw); err != nil {
+				return nil, err
+			}
+			return nil, b.ViewerSelectNext(ctx, c, t)
+		}
+	},
+	"select_previous": func(b Backend) blockHandler {
+		return func(ctx context.Context, c *Client, t api.BlockTarget, raw json.RawMessage) (any, error) {
+			if err := checkObject(raw); err != nil {
+				return nil, err
+			}
+			return nil, b.ViewerSelectPrevious(ctx, c, t)
+		}
+	},
+	"shortcuts": func(b Backend) blockHandler {
+		return func(ctx context.Context, c *Client, t api.BlockTarget, raw json.RawMessage) (any, error) {
+			if err := checkObject(raw); err != nil {
+				return nil, err
+			}
+			return result(b.ViewerShortcuts(ctx, c, t))
+		}
+	},
+	"show_view": func(b Backend) blockHandler {
+		return func(ctx context.Context, c *Client, t api.BlockTarget, raw json.RawMessage) (any, error) {
+			p := new(api.ViewerShowViewParams)
+			if err := decode(raw, p, "view"); err != nil {
+				return nil, err
+			}
+			return nil, b.ViewerShowView(ctx, c, t, p)
+		}
+	},
+	"toggle_header": func(b Backend) blockHandler {
+		return func(ctx context.Context, c *Client, t api.BlockTarget, raw json.RawMessage) (any, error) {
+			if err := checkObject(raw); err != nil {
+				return nil, err
+			}
+			return nil, b.ViewerToggleHeader(ctx, c, t)
+		}
+	},
+	"toggle_hex": func(b Backend) blockHandler {
+		return func(ctx context.Context, c *Client, t api.BlockTarget, raw json.RawMessage) (any, error) {
+			if err := checkObject(raw); err != nil {
+				return nil, err
+			}
+			return nil, b.ViewerToggleHex(ctx, c, t)
+		}
+	},
+	"toggle_inspector": func(b Backend) blockHandler {
+		return func(ctx context.Context, c *Client, t api.BlockTarget, raw json.RawMessage) (any, error) {
+			if err := checkObject(raw); err != nil {
+				return nil, err
+			}
+			return nil, b.ViewerToggleInspector(ctx, c, t)
+		}
+	},
+	"toggle_line_numbers": func(b Backend) blockHandler {
+		return func(ctx context.Context, c *Client, t api.BlockTarget, raw json.RawMessage) (any, error) {
+			if err := checkObject(raw); err != nil {
+				return nil, err
+			}
+			return nil, b.ViewerToggleLineNumbers(ctx, c, t)
+		}
+	},
+	"toggle_navigator": func(b Backend) blockHandler {
+		return func(ctx context.Context, c *Client, t api.BlockTarget, raw json.RawMessage) (any, error) {
+			if err := checkObject(raw); err != nil {
+				return nil, err
+			}
+			return nil, b.ViewerToggleNavigator(ctx, c, t)
+		}
+	},
+	"toggle_wrap": func(b Backend) blockHandler {
+		return func(ctx context.Context, c *Client, t api.BlockTarget, raw json.RawMessage) (any, error) {
+			if err := checkObject(raw); err != nil {
+				return nil, err
+			}
+			return nil, b.ViewerToggleWrap(ctx, c, t)
 		}
 	},
 }

@@ -19,8 +19,8 @@ type KeyEvent struct {
 	Action             string `json:"action,omitempty"`
 }
 
-// KeyEventFromAPI converts an api.Key (from client.key) into a KeyEvent.
-func KeyEventFromAPI(k api.Key) KeyEvent {
+// KeyEventFromAPI converts an api.ClientKeyParamsKey (from client.key) into a KeyEvent.
+func KeyEventFromAPI(k api.ClientKeyParamsKey) KeyEvent {
 	return KeyEvent{
 		Key:                k.Key,
 		Mods:               k.Mods,

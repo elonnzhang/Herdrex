@@ -44,6 +44,8 @@ SINCE = {
     "server.pairing.close": 30,
     "server.plugin_restart": 44,
     "session.open_items": 59,
+    "server.pairing.admit": 66,
+    "server.focus_history.reverse": 68,
 }
 
 # Rex calls pkg/rex/server answers itself, or dispatches to other methods.
@@ -71,7 +73,7 @@ CATEGORIES = [
     ("Platform", "is the real Rex server's macOS permissions, pairing and Tailscale management.", [
         "server.apple.privacy_status", "server.apple.grant_file_access",
         "server.pairing.open", "server.pairing.confirm", "server.pairing.reject",
-        "server.pairing.remove", "server.pairing.close",
+        "server.pairing.remove", "server.pairing.close", "server.pairing.admit",
         "server.tailscale.enable", "server.tailscale.disable", "server.tailscale.login",
         "server.tailscale.logout", "server.tailscale.rename"]),
     ("Session", "lists, attaches, creates and arranges sessions.", [
@@ -93,7 +95,7 @@ CATEGORIES = [
         "session.set_layer_state"]),
     ("Focus", "moves focus between blocks and back through focus history.", [
         "session.focus_block", "session.focus_direction", "session.focus_next_pane",
-        "session.focus_previous_pane", "focus_history.reverse"]),
+        "session.focus_previous_pane", "focus_history.reverse", "server.focus_history.reverse"]),
     ("Ownership", "decides which client's size a block follows.", [
         "session.own_block", "session.disown_block"]),
     ("Client", "serves client keys, keymaps, actions and scripts.", [
@@ -122,6 +124,7 @@ CLIENT_GROUPS = [
         ("server.pairing.reject", "PairingReject"),
         ("server.pairing.remove", "PairingRemove"),
         ("server.pairing.close", "PairingClose"),
+        ("server.pairing.admit", "PairingAdmit"),
         ("server.tailscale.enable", "TailscaleEnable"),
         ("server.tailscale.disable", "TailscaleDisable"),
         ("server.tailscale.login", "TailscaleLogin"),
@@ -183,6 +186,7 @@ CLIENT_GROUPS = [
         ("session.focus_next_pane", "NextPane"),
         ("session.focus_previous_pane", "PreviousPane"),
         ("focus_history.reverse", "HistoryReverse"),
+        ("server.focus_history.reverse", "ServerHistoryReverse"),
     ]),
     ("Ownership", "OwnershipClient", "calls block ownership methods.", [
         ("session.own_block", "OwnBlock"),
