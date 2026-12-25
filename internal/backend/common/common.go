@@ -52,6 +52,9 @@ type Common struct {
 	uploads map[string]*uploadBatch // batch key ->
 
 	inputMu sync.Mutex // held while TerminalInput writes its parts
+
+	dropMu sync.Mutex
+	drops  map[string]dropRef // drops on terminals waiting for content, by ref
 }
 
 type binder interface {

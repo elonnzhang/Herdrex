@@ -18,7 +18,6 @@ import (
 
 var (
 	_ server.BlockCreators = (*Backend)(nil)
-	_ server.DataUploads   = (*Backend)(nil)
 	_ backend.ViewerHost   = (*Backend)(nil)
 )
 

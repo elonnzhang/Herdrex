@@ -397,6 +397,11 @@
             "payload": {
               "block_id": "block/%1",
               "creator_name": "com.superlogical.terminal",
+              "drop": [
+                "file",
+                "directory",
+                "text/plain"
+              ],
               "flavor": "com.superlogical.terminal.shell",
               "label": "%1",
               "ui": [
@@ -586,6 +591,11 @@
             "payload": {
               "block_id": "block/%2",
               "creator_name": "com.superlogical.terminal",
+              "drop": [
+                "file",
+                "directory",
+                "text/plain"
+              ],
               "flavor": "com.superlogical.terminal.shell",
               "label": "%2",
               "ui": [
@@ -853,6 +863,11 @@
             "payload": {
               "block_id": "block/%3",
               "creator_name": "com.superlogical.terminal",
+              "drop": [
+                "file",
+                "directory",
+                "text/plain"
+              ],
               "flavor": "com.superlogical.terminal.shell",
               "label": "%3",
               "ui": [
@@ -986,6 +1001,11 @@
             "payload": {
               "block_id": "block/%4",
               "creator_name": "com.superlogical.terminal",
+              "drop": [
+                "file",
+                "directory",
+                "text/plain"
+              ],
               "flavor": "com.superlogical.terminal.shell",
               "label": "%4",
               "ui": [

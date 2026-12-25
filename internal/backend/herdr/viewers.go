@@ -31,7 +31,6 @@ const (
 
 var (
 	_ rexsvr.BlockCreators = (*Backend)(nil)
-	_ rexsvr.DataUploads   = (*Backend)(nil)
 	_ backend.ViewerHost   = (*Backend)(nil)
 )
 

@@ -495,6 +495,11 @@
             "payload": {
               "block_id": "block/w1:p2",
               "creator_name": "com.superlogical.terminal",
+              "drop": [
+                "file",
+                "directory",
+                "text/plain"
+              ],
               "flavor": "com.superlogical.terminal.shell",
               "label": "w1:p2",
               "ui": [
@@ -658,6 +663,11 @@
             "payload": {
               "block_id": "block/w1:p3",
               "creator_name": "com.superlogical.terminal",
+              "drop": [
+                "file",
+                "directory",
+                "text/plain"
+              ],
               "flavor": "com.superlogical.terminal.shell",
               "label": "w1:p3",
               "ui": [
@@ -841,6 +851,11 @@
             "payload": {
               "block_id": "block/w2:p1",
               "creator_name": "com.superlogical.terminal",
+              "drop": [
+                "file",
+                "directory",
+                "text/plain"
+              ],
               "flavor": "com.superlogical.terminal.shell",
               "label": "w2:p1",
               "ui": [
@@ -894,6 +909,11 @@
             "payload": {
               "block_id": "block/w2:p2",
               "creator_name": "com.superlogical.terminal",
+              "drop": [
+                "file",
+                "directory",
+                "text/plain"
+              ],
               "flavor": "com.superlogical.terminal.shell",
               "label": "w2:p2",
               "ui": [
@@ -930,6 +950,11 @@
             "payload": {
               "block_id": "block/w2:p3",
               "creator_name": "com.superlogical.terminal",
+              "drop": [
+                "file",
+                "directory",
+                "text/plain"
+              ],
               "flavor": "com.superlogical.terminal.shell",
               "label": "w2:p3",
               "ui": [

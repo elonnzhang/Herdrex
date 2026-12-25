@@ -242,9 +242,10 @@ func TestTrackerDestroyedSessionNoChildExited(t *testing.T) {
 }
 
 // block_created and block_closed name the block's creator, flavor and label,
-// as Rex 1.1.0-preview.2 sent for a new split, a block whose program
+// as Rex 1.1.0-preview.4 sends for a new split, a block whose program
 // exited, and the blocks of a destroyed session, whatever order a backend's
-// changes take. block_created says the block presents a terminal, and
+// changes take. block_created says the block presents a terminal and
+// takes files, folders and text dropped on it, and
 // block_closed why it closed: exit when its program ended, session when its
 // session did.
 func TestTrackerBlockCreatedClosedForm(t *testing.T) {
@@ -258,7 +259,7 @@ func TestTrackerBlockCreatedClosedForm(t *testing.T) {
 		r.send(t, tr.Apply(one, noExit))
 		evs := r.send(t, tr.Apply(two, noExit))
 		checkEvents(t, "block_created", named(evs, "block_created"),
-			`{"block_id":"block:2","creator_name":"com.superlogical.terminal","flavor":"com.superlogical.terminal.shell","label":"logs","ui":["terminal"]}`)
+			`{"block_id":"block:2","creator_name":"com.superlogical.terminal","flavor":"com.superlogical.terminal.shell","label":"logs","ui":["terminal"],"drop":["file","directory","text/plain"]}`)
 		evs = r.send(t, tr.Apply(one, func(string) (*ChildExited, bool) { return &ChildExited{}, true }))
 		checkEvents(t, "block_closed", named(evs, "block_closed"),
 			`{"block_id":"block:2","creator_name":"com.superlogical.terminal","flavor":"com.superlogical.terminal.shell","label":"logs","reason":"exit"}`)

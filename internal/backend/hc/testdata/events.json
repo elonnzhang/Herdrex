@@ -68,6 +68,11 @@
             "payload": {
               "block_id": "block/pin1",
               "creator_name": "com.superlogical.terminal",
+              "drop": [
+                "file",
+                "directory",
+                "text/plain"
+              ],
               "flavor": "com.superlogical.terminal.shell",
               "label": "vim notes",
               "ui": [
@@ -607,6 +612,11 @@
             "payload": {
               "block_id": "block/t1",
               "creator_name": "com.superlogical.terminal",
+              "drop": [
+                "file",
+                "directory",
+                "text/plain"
+              ],
               "flavor": "com.superlogical.terminal.shell",
               "label": "zsh",
               "ui": [
@@ -797,6 +807,11 @@
             "payload": {
               "block_id": "block/t2",
               "creator_name": "com.superlogical.terminal",
+              "drop": [
+                "file",
+                "directory",
+                "text/plain"
+              ],
               "flavor": "com.superlogical.terminal.shell",
               "label": "zsh",
               "ui": [
@@ -1055,6 +1070,11 @@
             "payload": {
               "block_id": "block/pin2",
               "creator_name": "com.superlogical.terminal",
+              "drop": [
+                "file",
+                "directory",
+                "text/plain"
+              ],
               "flavor": "com.superlogical.terminal.shell",
               "label": "second",
               "ui": [

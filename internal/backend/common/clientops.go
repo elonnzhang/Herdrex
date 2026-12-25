@@ -327,6 +327,13 @@ var parsedCreator = sync.OnceValue(func() api.Creator {
 	if err := json.Unmarshal(api.TerminalCreatorJSON, &c); err != nil {
 		panic(err)
 	}
+	// The shell takes drops, as Rex 1.1.0-preview.4's does.
+	for i := range c.Flavors {
+		if c.Flavors[i].Flavor == rex.ShellFlavor {
+			c.Flavors[i].Ui = []string{"terminal"}
+			c.Flavors[i].Drop = []string{"file", "directory", "text/plain"}
+		}
+	}
 	return c
 })
 

@@ -17,11 +17,14 @@ type Kind struct {
 // and block_created: a terminal.
 var TerminalUI = []string{"terminal"}
 
-// The kinds of block Herdrex makes, as Rex 1.1.0-preview.2 described its
-// own: a shell takes no drops, since Herdrex does not serve terminal.drop,
-// and a viewer, labeled file, takes files, directories and text.
+// The kinds of block Herdrex makes, as Rex 1.1.0-preview.4 describes its
+// own: a shell takes files, folders and text dropped on it, and a viewer,
+// labeled file, takes the same.
 var (
-	ShellKind  = Kind{Creator: rex.TerminalCreator, Flavor: rex.ShellFlavor, UI: TerminalUI}
+	ShellKind = Kind{
+		Creator: rex.TerminalCreator, Flavor: rex.ShellFlavor, UI: TerminalUI,
+		Drop: []string{"file", "directory", "text/plain"},
+	}
 	ViewerKind = Kind{
 		Creator: rex.ViewerCreator, Flavor: rex.ViewerFlavor, UI: TerminalUI,
 		Drop: []string{"file", "directory", "text/plain"}, Label: "file",

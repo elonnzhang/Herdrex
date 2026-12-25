@@ -1,13 +1,10 @@
 package backend
 
 import (
-	"archive/tar"
 	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/base32"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -16,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/elonnzhang/herdrex/internal/backend/common"
 	"github.com/elonnzhang/herdrex/internal/viewer"
 	"github.com/elonnzhang/herdrex/pkg/rex"
 	"github.com/elonnzhang/herdrex/pkg/rex/server"
@@ -117,7 +115,7 @@ func (v *Viewers) ViewerDrop(ctx context.Context, _ *server.Client, t BlockTarge
 	if err != nil {
 		return nil, err
 	}
-	data, err := dropData(p.Items)
+	data, err := common.DropData(p.Items)
 	if err != nil {
 		return nil, err
 	}
@@ -161,27 +159,6 @@ func (v *Viewers) ViewerDrop(ctx context.Context, _ *server.Client, t BlockTarge
 	return &ViewerDropResult{}, nil
 }
 
-// dropData decodes the inline content of items, failing as Rex 1.1.0-preview.2
-// did on content that is not base64.
-func dropData(items []TerminalDropParamsItem) ([][]byte, error) {
-	// BlockDropInput is named as Rex's is, so a decoding error reads the same.
-	type BlockDropInput struct {
-		Items []struct {
-			Data []byte `json:"data"`
-		} `json:"items"`
-	}
-	raw, _ := json.Marshal(map[string]any{"items": items})
-	var in BlockDropInput
-	if err := json.Unmarshal(raw, &in); err != nil {
-		return nil, badRequest("decoding input: " + err.Error())
-	}
-	out := make([][]byte, len(in.Items))
-	for i, it := range in.Items {
-		out[i] = it.Data
-	}
-	return out, nil
-}
-
 // keepDrop copies dropped content into dir, which the viewer removes when it
 // closes, in a file with the extension of title, and returns its path.
 func keepDrop(dir, title string, r io.Reader) (string, error) {
@@ -194,7 +171,7 @@ func keepDrop(dir, title string, r io.Reader) (string, error) {
 	}
 	n, err := io.Copy(f, io.LimitReader(r, maxDropSize+1))
 	if err == nil && n > maxDropSize {
-		err = errTooBig
+		err = common.ErrTooBig
 	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
@@ -206,117 +183,57 @@ func keepDrop(dir, title string, r io.Reader) (string, error) {
 	return f.Name(), nil
 }
 
-var (
-	errTooBig    = fmt.Errorf("the drop holds more than %d bytes", maxDropSize)
-	errAbandoned = errors.New("the client left the drop")
-)
-
-// DataUpload serves the drop: refs a viewer answered a drop with: the
-// client sends the item as a tar with one file, and the viewer shows it.
-// As Rex 1.1.0-preview.2 did, data.connect gives a ticket for any drop:
-// ref, and a ref no drop is waiting on ends its stream as unavailable.
-func (v *Viewers) DataUpload(ctx context.Context, _ *server.Client, r server.DataRequest) (func(context.Context, *server.UploadStream), error) {
-	if !strings.HasPrefix(r.DataRefID, "drop:") {
-		return nil, nil
-	}
+// ViewerDropUpload serves the drop: refs a viewer answered a drop with:
+// the client sends the item as a tar with one file, and the viewer shows
+// it. It reports false for a ref no viewer drop made. Common.DataUpload
+// asks it for the refs that are not a terminal's.
+func (v *Viewers) ViewerDropUpload(_ context.Context, _ *server.Client, r server.DataRequest) (func(context.Context, *server.UploadStream), bool) {
 	d, ok := v.drops.take(r.DataRefID, r.SessionID, r.BlockID)
 	if !ok {
-		return func(_ context.Context, st *server.UploadStream) {
-			st.Close(rex.CloseProviderUnavailable, "data provider unavailable")
-		}, nil
+		return nil, false
 	}
 	return func(ctx context.Context, st *server.UploadStream) {
 		code, reason := v.receiveDrop(ctx, st, d)
 		st.Close(code, reason)
-	}, nil
+	}, true
 }
 
 // receiveDrop takes the item of drop d from st and shows it, and returns
 // the code to end the stream with.
 func (v *Viewers) receiveDrop(ctx context.Context, st *server.UploadStream, d pendingDrop) (int, string) {
-	if err := st.EndOutput(ctx); err != nil {
-		return rex.CloseProviderFailed, ""
-	}
-	// The client's messages are the tar, and an empty one ends it.
-	pr, pw := io.Pipe()
-	go func() {
-		for {
-			msg, err := st.Read(ctx)
-			if err != nil {
-				pw.CloseWithError(errAbandoned)
-				return
-			}
-			if len(msg) == 0 {
-				pw.Close()
-				return
-			}
-			if _, err := pw.Write(msg); err != nil {
-				return
-			}
-		}
-	}()
-	defer pr.Close()
-	broke := func() (int, string) { return rex.ClosePolicy, "data stream broke a rule" }
-
-	// tar.Reader reads exactly what each header and file needs, so cr counts
-	// where the file's content ends.
-	cr := &countingReader{r: pr}
-	tr := tar.NewReader(cr)
-	hdr, err := tr.Next()
-	if errors.Is(err, errAbandoned) {
-		return rex.CloseProviderCanceled, ""
-	}
-	if err != nil || (hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA) { //nolint:staticcheck // old tars use TypeRegA
-		return broke()
-	}
-	path, err := keepDrop(viewer.DropDir(d.sock), d.title, tr)
-	switch {
-	case errors.Is(err, errAbandoned):
-		return rex.CloseProviderCanceled, ""
-	case errors.Is(err, io.ErrUnexpectedEOF):
-		return broke()
-	case err != nil:
-		return rex.CloseProviderFailed, ""
-	}
-	shown := false
-	defer func() {
-		if !shown {
-			os.Remove(path)
-		}
-	}()
-	// One top-level entry: the file's padding, then the end marker of two
-	// zero blocks. A tar.Reader would also take a tar cut short after it.
-	rest := make([]byte, (512-cr.n%512)%512+1024)
-	if _, err := io.ReadFull(cr, rest); err != nil {
-		if errors.Is(err, errAbandoned) {
-			return rex.CloseProviderCanceled, ""
-		}
-		return broke()
-	}
-	if strings.Trim(string(rest), "\x00") != "" {
-		return broke()
-	}
-	if _, err := io.Copy(io.Discard, pr); err != nil {
-		return rex.CloseProviderCanceled, ""
+	path, code, reason := keepDropFrom(ctx, st, viewer.DropDir(d.sock), d.title)
+	if path == "" {
+		return code, reason
 	}
 	if !v.drops.current(d) {
+		os.Remove(path)
 		return rex.CloseProviderCanceled, "data provider canceled"
 	}
 	if _, err := sendViewer(ctx, d.sock, []viewer.Item{{Kind: "file", Name: d.title, Path: path}}, 0); err != nil {
+		os.Remove(path)
 		return rex.CloseProviderFailed, ""
 	}
-	shown = true
 	return rex.CloseNormal, ""
 }
 
-// countingReader counts the bytes read through it.
-type countingReader struct {
-	r io.Reader
-	n int64
-}
-
-func (c *countingReader) Read(p []byte) (int, error) {
-	n, err := c.r.Read(p)
-	c.n += int64(n)
-	return n, err
+// keepDropFrom reads the tar of one file from st into a new file in dir,
+// with the extension of title, and returns its path, or "" and the code to
+// end the stream with.
+func keepDropFrom(ctx context.Context, st *server.UploadStream, dir, title string) (path string, code int, reason string) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", rex.CloseProviderFailed, ""
+	}
+	f, err := os.CreateTemp(dir, "drop-*"+filepath.Ext(title))
+	if err != nil {
+		return "", rex.CloseProviderFailed, ""
+	}
+	code, reason, ok := common.ReadDropTar(ctx, st, common.LimitWriter(f, maxDropSize))
+	if cerr := f.Close(); ok && cerr != nil {
+		ok, code, reason = false, rex.CloseProviderFailed, ""
+	}
+	if !ok {
+		os.Remove(f.Name())
+		return "", code, reason
+	}
+	return f.Name(), rex.CloseNormal, ""
 }
