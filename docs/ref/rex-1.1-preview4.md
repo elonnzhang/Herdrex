@@ -50,9 +50,34 @@
 
 详见 [rex-viewer.md](rex-viewer.md) 的“Rex 1.1.0-preview.4 按键方法（实测）”一节。
 
+## `terminal.drop`(实测)
+
+在原生 preview.4 隔离 server 上逐项实测，Herdrex 在 `internal/backend/common/drop.go` 里对齐，三后端相同。终端的 `shell` flavor 声明 `ui:["terminal"]`、`drop:["file","directory","text/plain"]`。
+
+- `text/plain`(mime 不分大小写)的 item 拼成一次 bracketed paste。`\n` 换成 `\r`;其他 C0 控制符和 DEL 换成空格;tab、CR 和 C1 字符保留。
+- 文本合计 2097152 字节(2 MiB)可以，多一个字节拒绝。
+- 路径用反斜杠转义后粘贴，ASCII 字母数字和 `._-/=,@+%:^` 以及非 ASCII 字符不转义，每个路径后跟一个空格。
+- 不在本机的文件：回答里给 `drop:` ref,客户端经 `/api/data` 送来单文件 tar,桥接收下后粘贴副本的路径。数据流结束码：不是 tar 为 4006,文本不是合法 UTF-8 为 1011,ref 用过或不认识为 1008。
+- 不在本机的文件夹：原生发 ref 拷过去，Herdrex 拒绝(`refused`)。
+
+拒绝文本照抄原生：
+
+| 情况 | 文本 |
+|---|---|
+| item 既不是文件、文件夹也不是文本 | `an item is not a file or folder, and a terminal only takes files and folders` |
+| 文本和文件混在一次 drop 里 | `a terminal takes text or files in one drop, but not both` |
+| 文本不是 UTF-8 | `the text is not valid UTF-8, so the terminal can't paste it` |
+| 文本超过 2 MiB | `the text is larger than 2 MB, the most a terminal takes in one paste` |
+| 路径里有控制字符或不可见字符 | `the path of "NAME" has a control character or an invisible character in it, and pasting it could run a command or hide part of the line` |
+| 文件名不合法 | `cannot paste "NAME": it is not a name a file can have` |
+| 不在本机的文件夹(Herdrex 独有) | `cannot paste NAME: a folder that is not on the machine the terminal runs on cannot be copied there` |
+
+## viewer 在三个后端
+
+hc、tmux、herdr 都能建 viewer,机制见 [rex-viewer.md](rex-viewer.md) 的“Herdrex 的实现”。
+
 ## 未纳入本次范围的项目
 
 - `com.superlogical.fs`、音频、隧道、Lua 插件等 Herdrex 未实现的 block 类型。
-- `terminal.drop` 接受 `text/plain`（最大 2 MB）一次性粘贴（选做，留待后续）。
-- `client.keymap` 按客户端重绑定 block 按键（选做；已输出默认 `keys`）。
-- tmux 和 herdr 后端的 viewer（它们原本不创建 viewer）。
+- `client.keymap` 按客户端重绑定 block 按键(选做；已输出默认 `keys`)。
+- 不在本机的文件夹 drop(见上)。

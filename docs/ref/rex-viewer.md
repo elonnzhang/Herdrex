@@ -212,14 +212,33 @@ viewer 上共用的终端方法：`pwd` 是 `{}`,`process` 是 `{"last_exit":nul
 - tar 里只能有一个普通文件，名字随意，显示用 item 的标题。
 - 结束码：成功 1000;tar 坏了、截断、两个条目、条目是目录都是 4006 `data stream broke a rule`;ref 不认识、已经用过、subprotocol 不对是 1008 `data provider unavailable`;被同一 block 上更新的 drop 取代是 1001 `data provider canceled`,内容不显示。
 
-## Herdrex 的实现(hc)
+## Herdrex 的实现
 
-- viewer 是一个跑 `herdrex view --control SOCK -- PATH...` 的 hc 终端，带 label `rex.flavor=com.superlogical.viewer.file` 和 `rex.viewer_control=SOCK`。socket 在 `$TMPDIR/herdrex-UID/` 下，名字 12 个十六进制字符，避开 macOS 104 字节的限制。这个文件夹必须属于当前用户、权限 0700、不是符号链接，否则不建 viewer。
+三个后端共用 `internal/backend/viewers.go` 的 `backend.Viewers`,各自实现 `ViewerHost`(找出 viewer 的 socket、opener、建分屏、block 大小)。
+
+- viewer 是一个跑 `herdrex view --control SOCK -- PATH...` 的 pane。socket 在 `$TMPDIR/herdrex-UID/` 下，名字 12 个十六进制字符，避开 macOS 104 字节的限制。这个文件夹必须属于当前用户、权限 0700、不是符号链接，否则不建 viewer。
 - `viewer.open` 和 `viewer.drop` 经 socket 交给程序。drop 的内容存在 `SOCK.d`,程序关闭时删掉 socket 和 `SOCK.d`。被 SIGKILL 的 viewer 留下的，下一个 viewer 启动时清掉(socket 连不上且超过一分钟)。
-- `send` 的数据流由 `pkg/rex/server` 的 `Server.Uploads`(backend 实现 `DataUploads`)接收。一次 drop 最多收 256 MiB,超过算 1011。没人打开的 ref 一分钟后作废。
-- 只在本机做 viewer:远程机器上的 hc 终端和 `--remote` 都不做(拒绝为 `refused`),tmux、herdr 后端和 Windows 也不做。
+- `send` 的数据流由 `Common.DataUpload` 接收:终端 drop 的 ref 由 `common` 自己处理，其他 ref 交给 `ViewerDropUpload`。一次 viewer drop 最多收 256 MiB,超过算 1011。没人打开的 ref 一分钟后作废。
+- 只在本机做 viewer:`--remote` 下 `block_creator.list` 只有终端，远程机器上的 hc 终端做 opener 时拒绝为 `refused`。Windows 也不做。
 - describe_block 的 api 用原生的方法，事件只列 Herdrex 会发的(去掉 progress_report、url_clicked)。
 - 原生的 `open_items` 在调用方本身是 block 时以它为 opener。Herdrex 的调用方都是外部 client,没有这种情况。
+
+### hc
+
+viewer 是带 label `rex.flavor=com.superlogical.viewer.file` 和 `rex.viewer_control=SOCK` 的 hc 终端。
+
+### tmux
+
+- 新 pane 直接以 `herdrex view --control SOCK -- PATH...` 为命令启动，桥接从 `pane_start_command` 认出它：按 tmux 的引号规则(双引号、含 `"` 时用单引号、反斜杠、空串为 `''`)拆开，第一个参数是 `herdrex view`、`--control` 的 socket 在上面那个文件夹里且以 `.sock` 结尾才算。没用 pane option 标记，因为 option 要在 pane 建好后再设，中间有窗口能看到未标记的 pane。
+- 桥接重启后照样认得出：`pane_start_command` 跟着 pane 走。
+- viewer 程序退出时 tmux 关掉 pane。
+
+### herdr
+
+- Herdr 0.9.5 的 `pane.split` 只能起用户的 shell,只有 `layout.apply` 的 pane 节点(`command: [...]`)能直接起命令，而它总是新建一个 tab。所以建 viewer 分几步，在 `refreshMu` 下做：先按要求的位置建一个占位 pane;在同一 workspace 里 `layout.apply` 起 viewer;用 `pane.report_metadata` 给它写 token `rex_flavor`、`rex_viewer`(socket 的 12 位名字，Herdr 的值限 80 个字符);`pane.move` 到占位 pane 旁边(向右，比例 0.5);再关掉占位 pane。viewer 接过占位 pane 的位置和比例，那个空 tab 随之关闭。冷启动约 0.06 秒。
+- 桥接从 `pane.get` 和 `session.snapshot` 里的 token 认出 viewer。
+- 早先试过在占位 pane 的 shell 里打 `exec herdrex view ...`,真实环境里 shell 启动时的提示(例如 mise trust)会吃掉输入，已放弃。
+- Herdr 在命令退出时关掉 pane。Herdr 自己重启后 token 丢失，pane 会以 shell 重新起来，不再是 viewer。
 
 ## Rex 1.1.0-preview.4 按键方法(实测)
 
