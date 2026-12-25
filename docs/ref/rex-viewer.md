@@ -220,3 +220,55 @@ viewer 上共用的终端方法：`pwd` 是 `{}`,`process` 是 `{"last_exit":nul
 - 只在本机做 viewer:远程机器上的 hc 终端和 `--remote` 都不做(拒绝为 `refused`),tmux、herdr 后端和 Windows 也不做。
 - describe_block 的 api 用原生的方法，事件只列 Herdrex 会发的(去掉 progress_report、url_clicked)。
 - 原生的 `open_items` 在调用方本身是 block 时以它为 opener。Herdrex 的调用方都是外部 client,没有这种情况。
+
+## Rex 1.1.0-preview.4 按键方法(实测)
+
+在隔离的 Rex `1.1.0-preview.4`(API revision 69)上实测，2026-12-25。
+
+- `block_creator.list` 的 `com.superlogical.viewer` 列出 32 个方法(`open`、`drop` + 30 个按键方法)和 45 条 `api.keys`；`session.describe_block` 列出 47 个方法(32 个 viewer 方法 + 15 个共用终端方法)和 45 条 `api.keys`。
+- 所有 30 个方法在 `api.methods.<name>.action` 里都有 `title` 和 `description`，其中 10 个滚动与步进方法(`scroll_down`/`up`/`left`/`right`、`page_down`/`up`、`half_page_down`/`up`、`select_next`/`previous`)带 `repeats: true`。
+- 除 `shortcuts` 返回 `{"actions": [...]}` 外，其余 29 个方法成功时均返回 `{}`。
+
+### `shortcuts` 与状态适用性
+
+`shortcuts` 返回当前状态下所有可用的 action，每项为 `{"method", "title", "description", "keys"?}`（无默认按键的 `show_view` 省略 `keys`），按固定顺序排列。对当前状态不适用的方法，调用时返回 `conflict`(409)：`conflict: action "<name>" does not apply now`；viewer 界面未启动时返回 `conflict`(409)：`conflict: the block's user interface is not running`。
+
+各状态实测的 `shortcuts` 数量与关键差异：
+
+| 状态 | `shortcuts` 数量 | 适用规则 |
+|---|---:|---|
+| 空 viewer(无文件) | 2 | 仅 `close`、`shortcuts`；其余全部 `conflict` |
+| 文本(`text`) / JSON(`json`) | 20 | 含 `toggle_wrap`、`toggle_line_numbers`、`toggle_hex`、`toggle_inspector`、10 个滚动、`next/previous/show_view`、`reload`、`close`、`shortcuts` |
+| CSV(`table`) | 19 | 有 `toggle_header`，无 `toggle_wrap`、`toggle_line_numbers` |
+| 二进制(`info`) / `hex` 视图 | 18 | 无 `toggle_wrap`、`toggle_line_numbers`、`toggle_header` |
+| 目录(`folder`)根目录 | 24 | 含 6 个列表导航(`select_*`、`toggle_navigator`、`filter`)与 `open_entry`，无 `toggle_hex`、`go_parent`、`clear_filter` |
+| 目录进入文件后 / 过滤后 | 25 | 进入条目后出现 `go_parent`（文件条目不再适用 `open_entry`）；过滤后出现 `clear_filter` |
+| 压缩包(`zip`)根目录 | 25 | 同目录，另含 `toggle_hex` |
+| 多文件(`open_items` 3 个文件，当前为文本) | 26 | 文本的 20 项 + 6 个列表导航(`select_*`、`toggle_navigator`、`filter`) |
+
+### 参数校验与特殊错误(实测)
+
+参数校验优先于“当前状态是否适用”检查（即使 viewer 为空或 UI 未启动也先报 `bad_request`）：
+
+| 方法与输入 | 回答 |
+|---|---|
+| `show_view` `{"view": ""}` | `bad_request` 400: `input: validating: view is empty` |
+| `show_view` `{"view": "bogus"}` | `bad_request` 400: `input: validating: there is no view "bogus": use one of image, table, json, archive, folder, text, hex, info` |
+| `show_view` 合法视图但该文件不支持(如文本调 `table`) | `conflict` 409: `The table view cannot show this file.` |
+| `show_view` `{"view": "info"}` | 所有非空文件/目录/压缩包均返回 `{}` |
+| `filter` `{}`(缺 `text`) | `bad_request` 400: `validating input: validating root: required: missing properties: ["text"]` |
+| `filter` `{"text": ""}` | `bad_request` 400: `input: validating: text is empty` |
+| `filter` `{"text": "alp"}` 在无列表的单文件上 | `conflict` 409: `conflict: action "filter" does not apply now` |
+| `filter` 在目录/压缩包/多文件上(即使无匹配项) | `{}`；同时显示隐藏的列表，当前画面文件不变 |
+| `clear_filter` 无激活过滤时 | `conflict` 409: `conflict: action "clear_filter" does not apply now` |
+| `select_previous` 已在首项 | `conflict` 409: `This is the first item.` |
+| `select_next` 已在末项 | `conflict` 409: `This is the last item.` |
+| `select_first` / `select_last` 已在首/末项 | `{}` |
+| `toggle_hex` 连调两次 | 第一次切到 `hex`，第二次回到之前的视图 |
+| `close` | 返回 `{}` 后关闭 viewer，触发 `block_closed`(reason `exit`) |
+
+### Herdrex 的控制通道扩展
+
+- `internal/viewer/control.go` 保持 `open` 请求格式兼容，在单行 JSON 协议上增加 `method`/`args` 与带 `error_code`(`bad_request`/`conflict`/`refused`)及 `result` 的应答，由 `Viewer.Do` 和 `Viewer.Shortcuts` 在 `Run` 的主事件循环里串行执行。
+- `close` 先把 `{}` 写回控制 socket，再通过回调信号通知主循环退出，避免进程提前退出导致调用方收不到应答。
+- `hc.Backend` 的 30 个 `ViewerHandler` 方法通过 `callViewer` 转发到控制 socket，`ViewerShowView` 和 `ViewerFilter` 在拨号前先做参数校验，与原生顺序一致。
