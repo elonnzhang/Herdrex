@@ -3,8 +3,10 @@ package common
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -578,8 +580,8 @@ func TestPreview4MethodsAndRevisions(t *testing.T) {
 		t.Fatalf("server.focus_history.reverse at rev 64: %v, want revision_too_low", err)
 	}
 
-	// Revision 66 allows server.pairing.admit (missing device_id -> bad_request,
-	// with device_id -> not_supported), but still rejects server.focus_history.reverse (rev 68).
+	// Revision 66 allows server.pairing.admit (validation errors -> bad_request,
+	// a validated device -> not_supported), but still rejects server.focus_history.reverse (rev 68).
 	c66, err := client.Dial(t.Context(), s.URL, &client.Options{APIRevision: 66})
 	if err != nil {
 		t.Fatal(err)
@@ -588,7 +590,11 @@ func TestPreview4MethodsAndRevisions(t *testing.T) {
 	if err := c66.Call(t.Context(), "server.pairing.admit", map[string]any{}, nil); codeOf(err) != rex.CodeBadRequest {
 		t.Fatalf("server.pairing.admit without device_id at rev 66: %v, want bad_request", err)
 	}
-	if err := c66.Call(t.Context(), "server.pairing.admit", map[string]any{"device_id": "nodekey:abc"}, nil); codeOf(err) != rex.CodeNotSupported {
+	if err := c66.Call(t.Context(), "server.pairing.admit", map[string]any{"device_id": "nodekey:abc"}, nil); codeOf(err) != rex.CodeBadRequest {
+		t.Fatalf("server.pairing.admit with bad device_id at rev 66: %v, want bad_request", err)
+	}
+	validDevice := "nodekey:" + strings.Repeat("ab", 32)
+	if err := c66.CallForwarded(t.Context(), "client:c1", "server.pairing.admit", map[string]any{"device_id": validDevice}, nil); codeOf(err) != rex.CodeNotSupported {
 		t.Fatalf("server.pairing.admit at rev 66: %v, want not_supported", err)
 	}
 	if err := c66.Call(t.Context(), "server.focus_history.reverse", map[string]any{}, nil); codeOf(err) != rex.CodeRevisionTooLow {
@@ -766,5 +772,55 @@ func TestPreview4MetadataFollowsRevision(t *testing.T) {
 		if got := len(mine.Keys) > 0; got != tc.keys {
 			t.Errorf("%s: inspect action keys = %v, want %v", tc.name, mine.Keys, tc.keys)
 		}
+	}
+}
+
+func TestPairingAdmitValidation(t *testing.T) {
+	_, dial := serveOneSession(t)
+	unattached, attached := dial(), dial()
+	attach(t, attached)
+
+	const (
+		needBlock = "without a block, the request must say which client the device is, in forwarded_for. To reach the server that runs a block, set session_id and block_id"
+		localBlk  = "the block runs on this server, so there is no other server to admit the device. Open the block's data streams on this connection"
+		badDevice = `device_id is not a device ID. A device ID is "nodekey:" followed by 64 hex digits, as the pairing status shows it`
+	)
+	goodDevice := "nodekey:" + strings.Repeat("ab", 32)
+	cases := []struct {
+		name    string
+		conn    *client.Conn
+		ff      string
+		payload map[string]any
+		code    string
+		msg     string
+	}{
+		{"nothing", attached, "", map[string]any{}, rex.CodeBadRequest, needBlock},
+		{"no block missing device", attached, "", nil, rex.CodeBadRequest, needBlock},
+		{"bad forwarded_for", attached, "bogus", map[string]any{}, rex.CodeBadRequest, `forwarded_for: client ID must start with "client:": "bogus"`},
+		{"session unattached", unattached, "", map[string]any{"session_id": "s1"}, rex.CodeConflict, "stream is not attached to session s1"},
+		{"session only", attached, "", map[string]any{"session_id": "s1"}, rex.CodeBadRequest, "set session_id and block_id together, or neither"},
+		{"block only", attached, "", map[string]any{"block_id": "b1"}, rex.CodeBadRequest, "set session_id and block_id together, or neither"},
+		{"local block", attached, "", map[string]any{"session_id": "s1", "block_id": "b1"}, rex.CodeNotSupported, localBlk},
+		{"local block without device", attached, "", map[string]any{"session_id": "s1", "block_id": "b1", "device_id": "bad"}, rex.CodeNotSupported, localBlk},
+		{"unknown block", attached, "", map[string]any{"session_id": "s1", "block_id": "nope"}, rex.CodeNotFound, "block not found: nope"},
+		{"missing device", attached, "client:c1", map[string]any{}, rex.CodeBadRequest, "device_id is required"},
+		{"bad device", attached, "client:c1", map[string]any{"device_id": "nodekey:abc"}, rex.CodeBadRequest, badDevice},
+		{"valid device", attached, "client:c1", map[string]any{"device_id": goodDevice}, rex.CodeNotSupported, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var out map[string]any
+			err := tc.conn.CallForwarded(t.Context(), tc.ff, "server.pairing.admit", tc.payload, &out)
+			var re *rex.Error
+			if !errors.As(err, &re) {
+				t.Fatalf("err = %v; want %s", err, tc.code)
+			}
+			if re.Code != tc.code {
+				t.Fatalf("code = %s (%s); want %s", re.Code, re.Message, tc.code)
+			}
+			if tc.msg != "" && re.Message != tc.msg {
+				t.Fatalf("message = %q; want %q", re.Message, tc.msg)
+			}
+		})
 	}
 }

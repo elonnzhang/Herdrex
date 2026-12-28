@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net/http"
 	"time"
 
 	"github.com/elonnzhang/herdrex/internal/backend"
@@ -162,6 +163,7 @@ func (o *tmuxOptions) open(ctx context.Context, r *remote, undo *undoStack) (*op
 	}
 	op.handler = b.Srv
 	op.setListeners = func(l []backend.Listener) { b.Listeners = l }
+	op.setPrincipal = func(f func(*http.Request) map[string]any) { b.Srv.PrincipalFunc = f }
 	op.watch = func(ctx context.Context) {
 		go b.Watch(ctx)
 		go b.Poll(ctx, 5*time.Second)

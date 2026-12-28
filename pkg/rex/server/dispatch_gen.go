@@ -180,7 +180,7 @@ var handlers = map[string]func(b Backend) Handler{
 	"server.pairing.admit": func(b Backend) Handler {
 		return func(ctx context.Context, c *Client, raw json.RawMessage) (any, error) {
 			p := new(api.ServerPairingAdmitParams)
-			if err := decode(raw, p, "device_id"); err != nil {
+			if err := decode(raw, p); err != nil {
 				return nil, err
 			}
 			return result(b.ServerPairingAdmit(ctx, c, p))

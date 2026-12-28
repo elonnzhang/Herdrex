@@ -67,9 +67,9 @@
 
 | # | API | 实现层 | Rex | herdr | hc | tmux | 可行性 / 优先级 | 差异说明与核心难点 |
 |---:|---|---|---|---|---|---|---|---|
-| 1 | `server.status` | 各自后端 | ✅ | ✅ | ✅ | ✅ | 已完整 / — | 返回 PID、`instance_id`、`host_id`、`started_at`、`session_count`、API rev 69/min 7、监听地址；`tailscale.state` 固定 `"disabled"`（`--ts` 复用宿主机网卡，非内嵌 `tsnet`） |
+| 1 | `server.status` | 各自后端 | ✅ | ✅ | ✅ | ✅ | 已完整 / — | 返回 PID、`instance_id`、`host_id`、`started_at`、`session_count`、API rev 69/min 7、监听地址；`tailscale.state` 固定 `"disabled"`（`--ts` 复用宿主机网卡 + `tailscaled` LocalAPI，非内嵌 `tsnet`）；tailnet 监听器报 `transport: "tailscale"` 与 `admission: "tailscale_owner"`/`"tailscale_identified"` |
 | 2 | `server.version` | `common` | ✅ | ✅ | ✅ | ✅ | 已完整 / — | 返回 `herdrex*` 版本、VCS 构建信息、平台与 API rev 69/min 7 |
-| 3 | `server.whoami` | `pkg/rex/server` | ✅ | ✅ | ✅ | ✅ | 已完整 / — | 返回当前连接的 `{principal, account}`（符合 Rex schema；`client_id`/`label`/`connected_at` 属于 `client.list`）。无认证体系，`principal.kind` 恒为 `"anonymous"` |
+| 3 | `server.whoami` | `pkg/rex/server` | ✅ | ✅ | ✅ | ✅ | 已完整 / — | 返回当前连接的 `{principal, account}`（符合 Rex schema；`client_id`/`label`/`connected_at` 属于 `client.list`）。回环/LAN/Unix 为 `anonymous`；`--ts` 且 `tailscaled` 可用时 Tailscale 连接为 `kind`/`transport: "tailscale"`，带 `user_id`/`login_name`/`node`/`path`（tagged 设备带 `tags`），按 `tailscale_owner` 或 `tailscale_identified` 准入 |
 | 4 | `server.stop` | 各自后端 | ✅ | ❌ | ❌ | ❌ | 可完整实现 / P3-WontFix | 先校验 `if_idle`（有会话或 >1 客户端返 `409 conflict`）再返 `not_supported`。**难点/取舍**：无鉴权网络监听下暴露远端停服存在安全风险，且在 `--multi-host` 与宿主复用器间存在语义歧义，应在本机执行 `herdrex stop` |
 | 5 | `server.config_reload` | `common` | ✅ | ⚠️ | ⚠️ | ⚠️ | 架构不适用 / P3-WontFix | 无 `init.lua` 配置；仅递增 `config_generation` 并广播空 `keymap_changed`（`hash=""`）。透传重载宿主 `.tmux.conf`/`config.toml` 语义不匹配且有意外副作用 |
 | 6 | `help.all` | `pkg/rex/server` | ✅ | ✅ | ✅ | ✅ | 已完整 / — | 返回按已注册 handler 过滤的内嵌 `rex-help.json`（同步提供 HTTP `/api/help` 与 `/llms.txt`） |
@@ -89,7 +89,7 @@
 |---:|---|---:|---|---|---|---|---|---|---|
 | 7 | `server.apple.privacy_status` | — | `Unsupported` | ✅ | ❌ | ❌ | ❌ | 架构不适用 / P3-WontFix | macOS App TCC 权限探测；Herdrex 是跨平台 CLI 守护进程，调用私有框架会破坏纯 Go 构建 |
 | 8 | `server.apple.grant_file_access` | — | `Unsupported` | ✅ | ❌ | ❌ | ❌ | 架构不适用 / P3-WontFix | macOS 沙盒文件授权（Security-Scoped Bookmarks）；CLI 进程无 GUI 弹窗上下文 |
-| 9 | `server.pairing.open` | rev 30 | `Unsupported` | ✅ | ❌ | ❌ | ❌ | 可完整实现 / P3-WontFix | 需在 `pkg/rex/server` 整套引入设备密钥库、配对状态机、TLS 与 principal 鉴权；Herdrex 定位用网络边界（`127.0.0.1`/Unix `0600`/`--ts`/`--allow`）替代 |
+| 9 | `server.pairing.open` | rev 30 | `Unsupported` | ✅ | ❌ | ❌ | ❌ | 可完整实现 / P3-WontFix | 需在 `pkg/rex/server` 整套引入设备密钥库、配对状态机、TLS 与 principal 鉴权；Herdrex 定位用网络边界（`127.0.0.1`/Unix `0600`/`--ts`/`--allow`）替代。`server.pairing.admit` 已按原生顺序校验 `forwarded_for`/`session_id`+`block_id`/`device_id` 后返 `not_supported`（见 [rex-1.1-preview4.md](ref/rex-1.1-preview4.md)） |
 | 10 | `server.pairing.confirm` | rev 30 | `Unsupported` | ✅ | ❌ | ❌ | ❌ | 同 #9 / P3-WontFix | 返回 `not_supported`（低版本 client 返 `revision_too_low`） |
 | 11 | `server.pairing.reject` | rev 30 | `Unsupported` | ✅ | ❌ | ❌ | ❌ | 同 #9 / P3-WontFix | 同 #10 |
 | 12 | `server.pairing.remove` | rev 30 | `Unsupported` | ✅ | ❌ | ❌ | ❌ | 同 #9 / P3-WontFix | 同 #10 |
@@ -349,7 +349,7 @@
 | **客户端脚本（`client.set_script`）** | ✅ 支持 | ❌ 不支持 | ❌ 不支持 | ❌ 不支持 |
 | **数据流断流续传（`RESUME`）** | ✅ 支持 | ✅ 支持（`pkg/rex/server` 共享 2 MiB / 60s 环形缓冲） | ✅ 同 herdr | ✅ 同 herdr |
 | **首屏数据流快照** | ✅ Ghostty 原生终端状态快照 | 🟡 静态 `BlankSnapshot` + `pane.read` ≤1000 行回滚 + 全帧重绘 | 🟡 静态 `BlankSnapshot` + 独立 `hc` 观察流历史回放 | 🟡 静态 `BlankSnapshot` + `capture-pane` 历史/主备屏 + `%output` 保序衔接 |
-| **身份认证与访问控制** | ✅ 设备配对 + Tailscale 身份认证 | 🟡 无协议层认证；靠网络边界控制（默认 `127.0.0.1`、`--ts`、`--lan` + `--allow`/`--allow-for`、Unix `0600`、防 DNS rebinding） | 🟡 同 herdr | 🟡 同 herdr |
+| **身份认证与访问控制** | ✅ 设备配对 + Tailscale 身份认证 | 🟡 无设备配对；靠网络边界控制（默认 `127.0.0.1`、`--lan` + `--allow`/`--allow-for`、Unix `0600`、防 DNS rebinding）。`--ts` 通过宿主机 `tailscaled` LocalAPI 识别 Tailscale 连接，默认只认本机 Tailscale 用户（`tailscale_owner`），`--tailnet-allow-identified` 放开；不可用时回退匿名放行 | 🟡 同 herdr | 🟡 同 herdr |
 | **关闭撤销 / 端口发现 / 恢复记录** | ✅ 均支持 | ❌ / ⚠️ / ⚠️ | ❌ / ⚠️ / ⚠️ | ❌ / ⚠️ / ⚠️ |
 
 > **关于 Lua 插件的实际表现**：使用 macOS/Windows 上的 **Rex.app** 连接 Herdrex 时，Rex.app 仍加载**本机 Rex Server** 的 `init.lua`（含 `herdrex rex install` 安装的插件）并通过 API 控制远端 Herdrex；但在 iOS 直连 Herdrex 或 `rex -S <herdrex> do <action>` 等无本机 Rex Server 场景下，Herdrex 不会执行任何服务端 Lua 逻辑。
@@ -420,7 +420,7 @@
 
 ### 8.5 P3 / WontFix（与桥接定位冲突或无实际收益）
 
-- **Platform 12 个 API**（`server.apple.*`、`server.pairing.*`、`server.tailscale.*`）：Herdrex 是跨平台轻量无认证桥接，采用网络层白名单/Unix socket/`--ts` 控权，不复制 macOS App 沙盒、配对密钥体系或内嵌 `tsnet`。
+- **Platform 12 个 API**（`server.apple.*`、`server.pairing.*`、`server.tailscale.*`）：Herdrex 是跨平台轻量桥接，采用网络层白名单/Unix socket/`--ts` 控权，不复制 macOS App 沙盒、配对密钥体系或内嵌 `tsnet`；`--ts` 只用宿主机现成的 `tailscaled` 做身份识别，`server.pairing.admit` 校验对齐原生后返 `not_supported`。
 - **Hosts 管理 3 个 API**（`hosts.list`/`put`/`remove`）：Herdrex 是被连接的远端 host，不嵌套托管二级 hosts 表。
 - **服务端/客户端 Lua 脚本生态**（`server.config_reload` Lua 重载、`client.set_script`、`client.keymap` 服务端 bindings、`client.action` 跨服 Lua、`server.plugin_restart`）：不内嵌 Lua 运行时，桌面端复用本机 Rex Server 的 `init.lua`。
 - **viewer 以外的非终端 Block Creator**（`fs`/`tunnel`/`onboarding`）：偏离终端复用器桥接定位。viewer 和 `session.open_items` 已在三后端实现。

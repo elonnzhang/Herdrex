@@ -142,7 +142,7 @@ func TestLogListeningAndAdmission(t *testing.T) {
 		ap, _ := urlAddr(u)
 		addrs = append(addrs, ap)
 	}
-	logAdmission("hx", addrs, util.AllowList{})
+	logAdmission("hx", addrs, util.AllowList{}, "")
 	indent := strings.Repeat(" ", len("2006/01/02 15:04:05 "))
 	var got []string
 	for line := range strings.Lines(buf.String()) {

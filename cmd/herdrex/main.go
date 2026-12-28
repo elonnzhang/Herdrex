@@ -80,30 +80,33 @@ const example = `
 
 // options are the command's flags.
 type options struct {
-	sock     string
-	ip       string        // the address to serve on, beside the ones --lan and --ts add
-	port     int           // the port of every address
-	listen   string        // ip:port, the older spelling of --ip with --port
-	ts       bool          // also serve on this machine's Tailscale address
-	lan      []string      // LAN selectors; bare --lan selects en0
-	lanIPs   []netip.Addr  // resolved local addresses passed to run and --daemon child
-	allow    []string      // LAN networks that may connect, or "all"; loopback and Tailscale always may
-	allowFor time.Duration // how long allow admits callers; 0 for no limit
-	notify   bool
-	addHost  string // "" leaves the Rex hosts alone
-	start    bool   // start a Herdr server at sock
-	temp     bool   // --new: sock is a fresh one under /tmp, and goes with the server on exit
-	cleanup  bool   // on exit, undo the host change and remove the started server's files
-	daemon   bool   // run in the background
-	logFile  string // where the background process logs; "" for daemonLog
+	sock              string
+	ip                string        // the address to serve on, beside the ones --lan and --ts add
+	port              int           // the port of every address
+	listen            string        // ip:port, the older spelling of --ip with --port
+	ts                bool          // also serve on this machine's Tailscale address
+	lan               []string      // LAN selectors; bare --lan selects en0
+	lanIPs            []netip.Addr  // resolved local addresses passed to run and --daemon child
+	allow             []string      // LAN networks that may connect, or "all"; loopback and Tailscale always may
+	allowFor          time.Duration // how long allow admits callers; 0 for no limit
+	tsAllowIdentified bool          // --tailnet-allow-identified: admit any caller Tailscale can identify
+	tsSocket          string        // --tailscaled-socket: tailscaled LocalAPI socket path; "" discovers it
+	notify            bool
+	addHost           string // "" leaves the Rex hosts alone
+	start             bool   // start a Herdr server at sock
+	temp              bool   // --new: sock is a fresh one under /tmp, and goes with the server on exit
+	cleanup           bool   // on exit, undo the host change and remove the started server's files
+	daemon            bool   // run in the background
+	logFile           string // where the background process logs; "" for daemonLog
 
-	addr      netip.AddrPort   // resolved by resolveAddr before run
-	autoPort  bool             // --port was not given: serve on the first free port from addr's upward
-	socket    string           // --listen unix:///PATH: serve on this socket alone
-	listeners []net.Listener   // sockets already bound by a subcommand; nil binds addr and the --lan, --ts ones
-	files     backend.Files    // where the panes' files are, for uploads and downloads; nil for this machine
-	sshHost   string           // --remote: [USER@]HOST[:PORT], for the registry record
-	backend   registry.Backend // "" / "herdr" for legacy Herdr, "hc" for herdr-core
+	addr      netip.AddrPort    // resolved by resolveAddr before run
+	autoPort  bool              // --port was not given: serve on the first free port from addr's upward
+	socket    string            // --listen unix:///PATH: serve on this socket alone
+	listeners []net.Listener    // sockets already bound by a subcommand; nil binds addr and the --lan, --ts ones
+	files     backend.Files     // where the panes' files are, for uploads and downloads; nil for this machine
+	sshHost   string            // --remote: [USER@]HOST[:PORT], for the registry record
+	backend   registry.Backend  // "" / "herdr" for legacy Herdr, "hc" for herdr-core
+	tailnet   *util.TailnetGate // Tailscale identity for tailnet listeners; nil when tailscaled is not used
 }
 
 // Defaults of herdrex test.
@@ -201,7 +204,7 @@ func resolveNetworkOptions(cmd *cobra.Command, o *options) error {
 		return err
 	}
 	if ok { // the socket's mode is its access control; the TCP options have nothing to apply to
-		for _, name := range []string{"ip", "port", "ts", "lan", "allow", "allow-for"} {
+		for _, name := range []string{"ip", "port", "ts", "lan", "allow", "allow-for", "tailnet-allow-identified", "tailscaled-socket"} {
 			if cmd.Flags().Changed(name) {
 				return fmt.Errorf("--listen %s serves only that socket; --%s needs a TCP address", o.listen, name)
 			}
@@ -354,20 +357,24 @@ func primaryListenerURL(urls []string, publicURL string, allowFor time.Duration)
 }
 
 // listenerStatuses describes the bound listeners for server.status, primary first.
-func listenerStatuses(listeners []net.Listener, urls []string, primary string) []map[string]any {
+func listenerStatuses(listeners []net.Listener, urls []string, primary, tailnetAdmission string) []map[string]any {
 	out := make([]map[string]any, 0, len(urls))
 	makeEntry := func(i int, isPrimary bool) map[string]any {
 		u := urls[i]
 		transport := "tcp"
+		admission := "anonymous"
 		endpoint := strings.TrimPrefix(u, "http://")
 		if strings.HasPrefix(u, "unix:") {
 			transport = "unix"
 			endpoint = u
+		} else if ap, ok := urlAddr(u); ok && util.Tailscale(ap.Addr()) && tailnetAdmission != "" {
+			transport = "tailscale"
+			admission = tailnetAdmission
 		}
 		entry := map[string]any{
 			"endpoint":  endpoint,
 			"transport": transport,
-			"admission": "anonymous",
+			"admission": admission,
 		}
 		if i < len(listeners) && listeners[i] != nil {
 			entry["addresses"] = []string{listeners[i].Addr().String()}

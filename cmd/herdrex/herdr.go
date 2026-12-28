@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"path"
 	"strings"
 	"time"
@@ -131,6 +132,7 @@ func (h *herdrOptions) open(ctx context.Context, r *remote, undo *undoStack) (*o
 	}
 	op.handler = b.Handler()
 	op.setListeners = func(l []backend.Listener) { b.Listeners = l }
+	op.setPrincipal = func(f func(*http.Request) map[string]any) { b.Srv.PrincipalFunc = f }
 	op.watch = func(ctx context.Context) {
 		go b.Watch(ctx)
 		go b.WatchStatus(ctx)

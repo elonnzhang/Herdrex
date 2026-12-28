@@ -132,6 +132,16 @@ func (s *Server) HandleSince(method string, rev int, h Handler) {
 }
 
 // ServeHTTP serves /api/control, /api/data, /api/help and /llms.txt.
+// forwardedForKey is the context key of a request frame's forwarded_for.
+type forwardedForKey struct{}
+
+// ForwardedFor returns the request frame's forwarded_for as the caller sent
+// it: empty, or the client:c-NNN ID naming the client the request is for.
+func ForwardedFor(ctx context.Context) string {
+	v, _ := ctx.Value(forwardedForKey{}).(string)
+	return v
+}
+
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/api/control":
@@ -327,6 +337,7 @@ func (s *Server) dispatch(ctx context.Context, c *Client, req rex.Request) {
 	}
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	cctx = context.WithValue(cctx, forwardedForKey{}, req.ForwardedFor)
 	// The response seq is the last event queued before the request started,
 	// so events the handler itself emits are still applied by the client.
 	out["seq"] = c.out.lastSeq()

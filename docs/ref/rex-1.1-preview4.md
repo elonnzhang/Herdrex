@@ -38,7 +38,14 @@
   - 若省略 `session_id` / `block_id` 且请求帧没有 `forwarded_for`，返回 `bad_request`；
   - 调用失败时，客户端回退到现有连接打开数据流。
 - 实测在配对关闭的隔离 server 上直接调用 `{}` 返回 `bad_request`：`without a block, the request must say which client the device is, in forwarded_for. To reach the server that runs a block, set session_id and block_id`。
-- Herdrex 不实现配对功能（与 `server.pairing.open`/`confirm`/`reject`/`remove`/`close` 一致），在 `PlatformHandler` 下缺省由 `Unsupported` 回答 `not_supported`(501)；缺少 `device_id` 时由生成层 `dispatch_gen.go` 返回 `bad_request`(400)；revision < 66 返回 `revision_too_low`(400)。
+- 实测（隔离 preview.4，已 attach 的会话）原生校验顺序与错误文本如下，Herdrex 在 `internal/backend/common/pairing.go` 的 `Common.ServerPairingAdmit` 里逐条对齐：
+  1. `forwarded_for` 不是以 `client:` 开头：`bad_request: forwarded_for: client ID must start with "client:": "<value>"`（在其它校验之前；`forwarded_for` 是请求帧顶层字段，rev 46 起）。
+  2. 给了 `session_id` 但当前连接没有 attach：`conflict: stream is not attached to session <sid>`。
+  3. `session_id` 与 `block_id` 只给了一个：`bad_request: set session_id and block_id together, or neither`。
+  4. 两者都给：未知 session 为 `session_not_found: session <sid> not found`；未知 block 为 `not_found: block not found: <bid>`；block 在本 server 上（Herdrex 的全部 block）为 `not_supported: the block runs on this server, so there is no other server to admit the device. Open the block's data streams on this connection`（不再校验 `device_id`）。
+  5. 两者都不给且没有 `forwarded_for`：`bad_request: without a block, the request must say which client the device is, in forwarded_for. To reach the server that runs a block, set session_id and block_id`（即使 `device_id` 缺失或非法）。
+  6. 有 `forwarded_for`：缺或空 `device_id` 为 `bad_request: device_id is required`；格式不对为 `bad_request: device_id is not a device ID. A device ID is "nodekey:" followed by 64 hex digits, as the pairing status shows it`；格式正确时原生会真正 admit，Herdrex 照旧回答 `not_supported: server.pairing.admit is not supported by this backend`(501)。
+- Herdrex 不实现配对功能（与 `server.pairing.open`/`confirm`/`reject`/`remove`/`close` 一致）；`dispatch_gen.go` 不再由生成层强校验 `device_id`，改由 handler 按原生顺序报错；revision < 66 返回 `revision_too_low`(400)。`pkg/rex/rex.go` 的 `Request` 增加 `forwarded_for`，`server.ForwardedFor(ctx)` 可取到原值。
 
 ## schema 与元数据变化
 
@@ -54,6 +61,21 @@
 - **WebSocket 压缩（提交 `c979dcb`）：**
   - 实测原生 preview.4 server 在 `/api/control`（以及 `/api/data`）协商 `Sec-WebSocket-Extensions: permessage-deflate; client_no_context_takeover; server_no_context_takeover`。
   - Herdrex 在 `/api/control` 启用 `websocket.CompressionNoContextTakeover` 后，升级到 preview.4 更大的 `block_creator.list`（含 32 个 viewer 方法和 45 条 `keys`）压缩后仍远低于 `Rex.app`（CFNetwork）64 KiB 的入站 wire 限制。
+
+## `--ts` 的 tailnet 身份（宿主机 tailscaled LocalAPI，实测）
+
+Rex 的 tailnet 监听器（`--extra-listen tailnet://:7297`）不内嵌 Tailscale：它向宿主机 `tailscaled` 的 LocalAPI 询问每条连接是谁。实测（本机 `tailscaled` 的 socket `/var/run/tailscaled.socket`）：
+
+- `/localapi/v0/status?peers=false` 给出 `Self.UserID`（uint64，如 `4571500060138285`）与 `Self.Tags`（如 `["tag:office"]`）。
+- `/localapi/v0/whois?proto=tcp&addr=<ip:port>` 给出 `Node`（`Name`、`ComputedName`、`Tags`、`User`、`StableID`）与 `UserProfile`（`ID`、`LoginName`、`DisplayName`）。
+- 被 tag 标记的主机没有 owner。原生在只认 owner 的模式下拒绝启动并报 `this host is tagged (tag:office); owner-only admission admits nobody; pass --tailnet-allow-identified`；加上 `--tailnet-allow-identified` 后 `server.status.listeners` 为 `transport: "tailscale"`、`admission: "tailscale_identified"`。原生拒绝本机自己的 tailnet 地址连接（403 `connection was not classified by its listener`），所以无法直接观察原生 principal 的实际值；字段形状取自 `rex-help.json` schema（`kind`/`transport`: `tailscale`，`display`，`remote_addr`，`user_id` 为字符串，`login_name`，`node`，可选 `tags`，`path` 含 `tailnet`）。
+
+Herdrex 在 `pkg/util/tailnet.go` 用同一套 LocalAPI 实现：
+
+- `--ts` 监听出 Tailscale 地址时，按平台常用路径找 socket（`/var/run/tailscaled.socket`、`/var/run/tailscale/tailscaled.sock`、`/run/tailscale/tailscaled.sock`、`/tmp/tailscale/tailscaled.sock`、`/srv/tailscaled.sock`、`/perm/tailscaled/tailscaled.sock`、Synology 的两个路径），也可用 `--tailscaled-socket /PATH` 指定。
+- 每条到达 Tailscale 本机地址的连接调用 `whois`；默认只放行本机 Tailscale 用户的非 tagged 设备（`admission: "tailscale_owner"`），`--tailnet-allow-identified` 放开给任何能被识别的调用方（`"tailscale_identified"`）。被 tag 标记的主机在默认模式下同样拒绝启动并提示加 `--tailnet-allow-identified`。
+- 放行的连接写入 `server.whoami` 的 principal：`kind`/`transport: "tailscale"`、`display`（优先 `login_name`）、`remote_addr`、`user_id`（十进制字符串）、`login_name`、`node`（`ComputedName`，否则去掉末尾点的 `Name`）、`path: ["tailnet"]`，有 tag 时带 `tags`。
+- `tailscaled` 不可用且未显式给 `--tailscaled-socket`/`--tailnet-allow-identified` 时，打印警告并回退旧行为（匿名放行，监听器仍报 `tcp`/`anonymous`）；显式要求身份却连不上时报错。
 
 ## viewer 的 30 个按键方法
 

@@ -278,8 +278,36 @@ func (c *Conn) Call(ctx context.Context, method string, payload, out any) error 
 // results and events, apply the result, drop events with seq up to the
 // response's Seq, and apply later ones.
 func (c *Conn) Do(ctx context.Context, method string, payload any) (*rex.Response, error) {
+	return c.do(ctx, "", method, payload)
+}
+
+// CallForwarded is Call with the request frame's forwarded_for set, as a
+// client forwarding a request for another client does.
+func (c *Conn) CallForwarded(ctx context.Context, forwardedFor, method string, payload, out any) error {
+	r, err := c.DoForwarded(ctx, forwardedFor, method, payload)
+	if err != nil {
+		return err
+	}
+	if r.Error != nil {
+		return r.Error
+	}
+	if out != nil && len(r.Payload) > 0 {
+		return json.Unmarshal(r.Payload, out)
+	}
+	return nil
+}
+
+// DoForwarded is Do with the request frame's forwarded_for set.
+func (c *Conn) DoForwarded(ctx context.Context, forwardedFor, method string, payload any) (*rex.Response, error) {
+	return c.do(ctx, forwardedFor, method, payload)
+}
+
+func (c *Conn) do(ctx context.Context, forwardedFor, method string, payload any) (*rex.Response, error) {
 	id := strconv.FormatUint(c.n.Add(1), 10)
 	req := map[string]any{"type": "request", "id": id, "method": method}
+	if forwardedFor != "" {
+		req["forwarded_for"] = forwardedFor
+	}
 	if payload != nil {
 		req["payload"] = payload
 	}

@@ -111,10 +111,11 @@ type WelcomeClient struct {
 }
 
 type Request struct {
-	Type    string          `json:"type"`
-	ID      string          `json:"id"`
-	Method  string          `json:"method"`
-	Payload json.RawMessage `json:"payload,omitempty"`
+	Type         string          `json:"type"`
+	ID           string          `json:"id"`
+	Method       string          `json:"method"`
+	Payload      json.RawMessage `json:"payload,omitempty"`
+	ForwardedFor string          `json:"forwarded_for,omitempty"`
 }
 
 // Response answers a request. Seq is the last event the server had queued

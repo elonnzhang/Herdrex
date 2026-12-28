@@ -579,7 +579,7 @@ func TestListenerStatuses(t *testing.T) {
 			stubListener{addr: stubAddr{"tcp", "192.168.1.5:7388"}},
 		}
 		urls := []string{"http://127.0.0.1:7388", "http://192.168.1.5:7388"}
-		got := listenerStatuses(lns, urls, "http://192.168.1.5:7388")
+		got := listenerStatuses(lns, urls, "http://192.168.1.5:7388", "")
 		if len(got) != 2 {
 			t.Fatalf("len = %d, want 2", len(got))
 		}
@@ -603,7 +603,7 @@ func TestListenerStatuses(t *testing.T) {
 		lns := []net.Listener{
 			stubListener{addr: stubAddr{"unix", sockPath}},
 		}
-		got := listenerStatuses(lns, []string{u}, u)
+		got := listenerStatuses(lns, []string{u}, u, "")
 		if len(got) != 1 {
 			t.Fatalf("len = %d, want 1", len(got))
 		}
@@ -612,6 +612,21 @@ func TestListenerStatuses(t *testing.T) {
 		}
 		if !reflect.DeepEqual(got[0]["addresses"], []string{sockPath}) {
 			t.Errorf("got[0].addresses = %+v, want [%s]", got[0]["addresses"], sockPath)
+		}
+	})
+
+	t.Run("tailnet_listener_carries_admission", func(t *testing.T) {
+		lns := []net.Listener{
+			stubListener{addr: stubAddr{"tcp", "127.0.0.1:7388"}},
+			stubListener{addr: stubAddr{"tcp", "100.66.0.1:7388"}},
+		}
+		urls := []string{"http://127.0.0.1:7388", "http://100.66.0.1:7388"}
+		got := listenerStatuses(lns, urls, urls[0], "tailscale_owner")
+		if got[0]["transport"] != "tcp" || got[0]["admission"] != "anonymous" {
+			t.Errorf("loopback listener = %+v; want tcp anonymous", got[0])
+		}
+		if got[1]["transport"] != "tailscale" || got[1]["admission"] != "tailscale_owner" {
+			t.Errorf("tailnet listener = %+v; want tailscale tailscale_owner", got[1])
 		}
 	})
 
@@ -631,13 +646,13 @@ func TestListenerStatuses(t *testing.T) {
 		}
 
 		// Without --allow-for: LAN listener is primary.
-		noExpiry := listenerStatuses(lns, urls, primaryListenerURL(urls, pub, 0))
+		noExpiry := listenerStatuses(lns, urls, primaryListenerURL(urls, pub, 0), "")
 		if noExpiry[0]["endpoint"] != "192.168.1.5:7388" || noExpiry[0]["primary"] != true {
 			t.Errorf("allowFor=0: primary = %+v, want LAN listener", noExpiry[0])
 		}
 
 		// With --allow-for > 0: base listener (urls[0]) remains primary.
-		withExpiry := listenerStatuses(lns, urls, primaryListenerURL(urls, pub, time.Hour))
+		withExpiry := listenerStatuses(lns, urls, primaryListenerURL(urls, pub, time.Hour), "")
 		if withExpiry[0]["endpoint"] != "127.0.0.1:7388" || withExpiry[0]["primary"] != true {
 			t.Errorf("allowFor=1h: primary = %+v, want base loopback listener", withExpiry[0])
 		}

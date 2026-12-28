@@ -77,7 +77,8 @@ type hostInfo struct {
 // opened is a backend that serves Rex.
 type opened struct {
 	handler      http.Handler
-	setListeners func([]backend.Listener)  // what server.status reports
+	setListeners func([]backend.Listener) // what server.status reports
+	setPrincipal func(func(*http.Request) map[string]any)
 	watch        func(ctx context.Context) // follows the server while serving; returns at once
 	label        string                    // the server, for the log and herdrex ls
 	where        string                    // where the server runs, for the log
@@ -241,7 +242,9 @@ func netFlags(f *pflag.FlagSet, o *options, defaultHost, testHost string, port i
 	f.StringVar(&o.ip, "ip", "127.0.0.1", "address to serve Rex on: a loopback address, a Tailscale address, or a LAN\naddress with --lan")
 	f.IntVar(&o.port, "port", port, fmt.Sprintf("port to serve Rex on, for every address; if omitted, %d, or the first free one from %d through %d", port, fallbackFirst, fallbackLast))
 	f.StringVar(&o.listen, "listen", "", "ip:port to serve Rex on, instead of --ip and --port; or unix:///PATH to serve on that Unix socket\nalone (mode 0600), which another machine reaches as ssh://USER@HOST/PATH")
-	f.BoolVar(&o.ts, "ts", false, "also serve on this machine's Tailscale IPv4 addresses, on --port")
+	f.BoolVar(&o.ts, "ts", false, "also serve on this machine's Tailscale IPv4 addresses, on --port, admitting only this machine's Tailscale user")
+	f.BoolVar(&o.tsAllowIdentified, "tailnet-allow-identified", false, "with --ts, admit any caller Tailscale can identify, not only this machine's Tailscale user; a tagged host has no owner and needs this")
+	f.StringVar(&o.tsSocket, "tailscaled-socket", "", "tailscaled LocalAPI socket path for --ts identities; default: the platform's usual path")
 	f.StringArrayVar(&o.lan, "lan", nil, "also serve on LAN addresses; bare --lan uses en0, values select by prefix (192, 172, 10), ipv6, IP or CIDR; repeat to add addresses")
 	f.StringSliceVar(&o.allow, "allow", nil, "LAN addresses that may use the bridge, as networks in CIDR form, bare addresses or\n\"all\" for every address, comma-separated or repeated. Loopback and Tailscale callers always may; without\n--allow no LAN device may connect; \"all\" admits every address")
 	f.DurationVar(&o.allowFor, "allow-for", 0, "how long --allow admits LAN callers after start, such as 30m or 2h; after that only loopback and\nTailscale callers may connect. 0 means no limit")
@@ -300,6 +303,29 @@ func serveHost(parent context.Context, h host, t *sshTarget) (err error) {
 		}
 	}()
 
+	var gate *util.TailnetGate
+	for _, ap := range addrs {
+		if !util.Tailscale(ap.Addr()) {
+			continue
+		}
+		g, gerr := util.NewTailnetGate(sigCtx, o.tsSocket, o.tsAllowIdentified)
+		if gerr == nil {
+			gate = g
+			o.tailnet = gate
+			break
+		}
+		var tagged *util.TaggedHostError
+		if errors.As(gerr, &tagged) || o.tsSocket != "" || o.tsAllowIdentified {
+			return fmt.Errorf("%s: %w", prefix, gerr)
+		}
+		log.Printf("%s: %s", prefix, styleWarn("cannot identify Tailscale callers: "+gerr.Error()+"; every tailnet device that can reach this machine may connect"))
+		break
+	}
+	tailnetAdmission := ""
+	if gate != nil {
+		tailnetAdmission = gate.Admission()
+	}
+
 	var undo undoStack
 	defer func() { err = errors.Join(err, undo.run()) }()
 
@@ -328,7 +354,10 @@ func serveHost(parent context.Context, h host, t *sshTarget) (err error) {
 	}
 
 	url := firstPublic(urls, allowed)
-	op.setListeners(rexListeners(listenerStatuses(listeners, urls, primaryListenerURL(urls, url, o.allowFor))))
+	op.setListeners(rexListeners(listenerStatuses(listeners, urls, primaryListenerURL(urls, url, o.allowFor), tailnetAdmission)))
+	if gate != nil && op.setPrincipal != nil {
+		op.setPrincipal(gate.Principal)
+	}
 	if o.addHost != "" {
 		c, err := addHost(ctx, o.addHost, url)
 		if err != nil {
@@ -346,7 +375,11 @@ func serveHost(parent context.Context, h host, t *sshTarget) (err error) {
 		defer func() { cancel(); stopExtra() }()
 	}
 
-	srv := &http.Server{Handler: allowed.Middleware(op.handler), ConnContext: allowed.ConnContext}
+	handler := allowed.Middleware(op.handler)
+	if gate != nil {
+		handler = gate.Middleware(handler)
+	}
+	srv := &http.Server{Handler: handler, ConnContext: allowed.ConnContext}
 	go func() { <-ctx.Done(); _ = srv.Close() }()
 	names := tailscaleNames(ctx, urls)
 	logListening(prefix, urls, names, in.name+": "+op.label)
@@ -357,7 +390,7 @@ func serveHost(parent context.Context, h host, t *sshTarget) (err error) {
 	if op.attach != "" {
 		log.Printf("%s: to use it natively, run: %s", prefix, styleCmd(op.attach))
 	}
-	logAdmission(prefix, addrs, allowed)
+	logAdmission(prefix, addrs, allowed, tailnetAdmission)
 	if until := allowed.Until(); !until.IsZero() {
 		timer := time.AfterFunc(time.Until(until), func() {
 			n := allowed.CloseAllowed()
@@ -485,7 +518,7 @@ func logListening(prefix string, urls []string, names map[string]string, note st
 
 // logAdmission says, for the addresses that are not loopback, who may use
 // them, once for all the addresses it says the same of.
-func logAdmission(prefix string, addrs []netip.AddrPort, allowed util.AllowList) {
+func logAdmission(prefix string, addrs []netip.AddrPort, allowed util.AllowList, tailnetAdmission string) {
 	var tailnet, lan []string
 	for _, a := range addrs {
 		switch {
@@ -497,7 +530,15 @@ func logAdmission(prefix string, addrs []netip.AddrPort, allowed util.AllowList)
 		}
 	}
 	if len(tailnet) > 0 {
-		log.Printf("%s: %s on %s; every tailnet device that can reach %s can use every pane", prefix, styleWarn("no authentication"), strings.Join(tailnet, ", "), them(tailnet))
+		on := strings.Join(tailnet, ", ")
+		switch tailnetAdmission {
+		case "tailscale_owner":
+			log.Printf("%s: on %s only this machine's Tailscale user may connect; every other tailnet caller is refused", prefix, on)
+		case "tailscale_identified":
+			log.Printf("%s: on %s every tailnet caller Tailscale can identify may connect", prefix, on)
+		default:
+			log.Printf("%s: %s on %s; every tailnet device that can reach %s can use every pane", prefix, styleWarn("no authentication"), on, them(tailnet))
+		}
 	}
 	if len(lan) == 0 {
 		return

@@ -186,7 +186,7 @@ Rex 怎样连过来,按监听方式分:
 |---|---|---|---|
 | SSH 到 Unix socket(推荐) | `herdrex --listen unix:///PATH --daemon` | `ssh://USER@HOST/PATH` | 能以运行 herdrex 的用户 SSH 登录的人 |
 | SSH 端口转发 | `herdrex --daemon` | `ssh -N -L 7388:127.0.0.1:7388 HOST` 后连 `http://127.0.0.1:7388` | 能 SSH 登录的人,以及远端机器上的其他用户 |
-| Tailscale | `herdrex --ts --daemon` | `http://<远端 Tailscale 地址>:7388` | Tailscale 允许连到远端的 tailnet 设备 |
+| Tailscale | `herdrex --ts --daemon` | `http://<远端 Tailscale 地址>:7388` | 默认只有远端这台机器的 Tailscale 用户;加 `--tailnet-allow-identified` 放开给 Tailscale 能识别的设备 |
 | 局域网 | `herdrex --lan --allow 网段 --daemon` | `http://<远端局域网地址>:7388` | `--allow` 里的局域网设备 |
 
 SSH 到 Unix socket 不开 TCP 端口,鉴权交给 SSH 登录,能用 SSH 时优先用它。四种方式的细节见第 6 节。
@@ -252,6 +252,12 @@ herdrex --ts --add-host=studio
 ```
 
 在 `127.0.0.1` 之外,另外监听这台机器的 Tailscale IPv4 地址(100.64.0.0/10),端口同 `--port`;不监听 Tailscale 的 IPv6 地址。日志按 MagicDNS 域名显示这些地址,括号里附上 IP。Tailscale 允许连到这台机器的 tailnet 设备都能用,不需要 `--allow`:这些设备已经过 Tailscale 认证。免 `--allow` 只对连到 Tailscale 地址的连接成立:100.64.0.0/10 也是运营商和云上 VPC 的 CGNAT 网段,这个网段里的地址连到局域网地址时,和其他局域网设备一样要 `--allow`。`--ts` 按网段认 Tailscale 地址,本机某个不是 Tailscale 的网卡有 100.64.0.0/10 的地址时也会被监听,并对 tailnet 网段的来访免 `--allow`;这是已知的限制。其他设备连 herdrex 打印的 Tailscale 地址,例如 `http://100.64.0.9:7388`。
+
+能连上这些地址的 Tailscale 连接还要过身份检查。herdrex 通过宿主机 `tailscaled` 的 LocalAPI(`/localapi/v0/status` 与 `whois`,默认自动找平台常用 socket,可用 `--tailscaled-socket /PATH` 指定)识别每一条连接:
+
+- 默认只让这台机器自己的 Tailscale 用户连入(`server.status.listeners` 的 `admission` 为 `tailscale_owner`)。能通过时,`server.whoami` 的 principal 是 `kind`/`transport` 为 `tailscale`,带 `user_id`、`login_name`、`node`、`path: ["tailnet"]`,设备带 tag 时还有 `tags`。
+- `--tailnet-allow-identified` 放开给任何 Tailscale 能识别的调用方(`admission` 为 `tailscale_identified`)。被 tag 标记的主机没有 owner,默认的只认 owner 会拒绝启动并提示加这个参数(与 Rex 一致)。
+- `tailscaled` 不可用时(没装、没运行或 socket 读不到)打印警告并回退到旧行为:能连到 Tailscale 地址的 tailnet 设备都可用,principal 仍是 `anonymous`。显式给了 `--tailscaled-socket` 或 `--tailnet-allow-identified` 却连不上 `tailscaled` 时报错。
 
 ### 6.3 局域网 HTTP:`--lan` 和 `--allow`
 

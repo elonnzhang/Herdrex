@@ -462,6 +462,10 @@ def main():
         client_calls[rex] = (p, r)
         schema = m.get("input_schema") or {}
         required[rex] = required_fields(schema)
+        if rex == "server.pairing.admit":
+            # The real server checks forwarded_for and session/block before
+            # device_id, and reports a missing device_id itself.
+            required[rex] = []
         if "idempotency_key" in schema.get("properties", {}):
             idempotent.add(rex)
     for c, _, ms in CATEGORIES:

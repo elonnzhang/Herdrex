@@ -301,6 +301,7 @@ func (o *hcOptions) open(ctx context.Context, r *remote, undo *undoStack) (*open
 	op := &opened{
 		handler:      b.Srv,
 		setListeners: func(l []backend.Listener) { b.Listeners = l },
+		setPrincipal: func(f func(*http.Request) map[string]any) { b.Srv.PrincipalFunc = f },
 		watch: func(ctx context.Context) {
 			go b.Watch(ctx)
 			go b.Poll(ctx, 5*time.Second)
@@ -636,8 +637,17 @@ func (m *multiHostSupervisor) startOne(ctx context.Context, name string) error {
 	}
 
 	pubURL := firstPublic(urls, m.allowed)
-	b.Listeners = rexListeners(listenerStatuses(listeners, urls, primaryListenerURL(urls, pubURL, m.o.allowFor)))
-	srv := &http.Server{Handler: m.allowed.Middleware(b.Srv), ConnContext: m.allowed.ConnContext}
+	tailnetAdmission := ""
+	if m.o.tailnet != nil {
+		tailnetAdmission = m.o.tailnet.Admission()
+		b.Srv.PrincipalFunc = m.o.tailnet.Principal
+	}
+	b.Listeners = rexListeners(listenerStatuses(listeners, urls, primaryListenerURL(urls, pubURL, m.o.allowFor), tailnetAdmission))
+	handler := m.allowed.Middleware(b.Srv)
+	if m.o.tailnet != nil {
+		handler = m.o.tailnet.Middleware(handler)
+	}
+	srv := &http.Server{Handler: handler, ConnContext: m.allowed.ConnContext}
 	go b.Watch(mctx)
 	go b.Poll(mctx, 5*time.Second)
 	for _, ln := range listeners {
