@@ -246,9 +246,9 @@ func privateDir(dir string) error {
 
 // WithViewerCreator is res with the viewer added after the terminal, in
 // Rex's order, when the backend makes viewers.
-func (v *Viewers) WithViewerCreator(res *BlockCreatorListResult, hostID string) *BlockCreatorListResult {
+func (v *Viewers) WithViewerCreator(res *BlockCreatorListResult, hostID string, rev int) *BlockCreatorListResult {
 	if res != nil && v.ViewersEnabled() {
-		res.Creators = append(res.Creators, ViewerCreator(hostID))
+		res.Creators = append(res.Creators, CreatorForRevision(ViewerCreator(hostID), rev))
 	}
 	return res
 }

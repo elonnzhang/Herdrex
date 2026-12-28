@@ -12,6 +12,15 @@
 | `server.focus_history.reverse` | 68 | `revision_too_low`: `method "server.focus_history.reverse" needs API revision 68, but this connection uses revision N (the server supports 0 to 69)` |
 | `focus_history.reverse` | 19(保留旧名) | revision 64 与 69 均可正常调用 |
 
+新字段只在协商版本为 69 时出现(见下),低于 69 的连接拿到的仍是旧形状。
+
+## 新字段按协商版本下发(实测)
+
+原生 preview.4 按连接协商的 revision 决定是否下发 preview.4 新增的元数据:同一 server 上分别以 revision 64–69 握手对比,revision 64–68 的 `block_creator.list`、`session.describe_block` 里没有 `api.keys`,方法没有 `action`(终端的 `clear`/`reset` 仍保留旧的 `actions` 数组);`client.keymap` 的 actions 没有 `keys`;`client.inspect` 里客户端声明的 action 也没有 `keys`(由调用方的 revision 决定,不是目标客户端)。只有 revision 69 才带这些字段。`help.all` 不按版本区分。
+
+- 块方法(如 `terminal.input`、`terminal.drop`、viewer 的按键方法)不受 revision 限制:revision 31 的客户端调用也照常执行,和原生一致。
+- Herdrex 在 `internal/backend/common/revision.go` 的 `APIForRevision` / `CreatorForRevision` / `CreatorsForRevision` 里按连接 revision 去掉 `keys` 和 `action`;`ClientInspect` 按调用方 revision 去掉声明 action 的 `keys`;`BlockCreatorList`、`WithViewerCreator`、三个后端的 `SessionDescribeBlock` 都经过它。
+
 ## 控制方法变化
 
 ### `server.focus_history.reverse`(revision 68)

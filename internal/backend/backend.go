@@ -64,6 +64,16 @@ func ViewerBlockAPI() API {
 	return common.ViewerBlockAPI()
 }
 
+// APIForRevision returns a as a connection that agreed on rev sees it.
+func APIForRevision(a API, rev int) API {
+	return common.APIForRevision(a, rev)
+}
+
+// CreatorForRevision returns cr as a connection that agreed on rev sees it.
+func CreatorForRevision(cr Creator, rev int) Creator {
+	return common.CreatorForRevision(cr, rev)
+}
+
 func badRequest(msg string) error {
 	return rex.NewError(rex.CodeBadRequest, msg, 400)
 }

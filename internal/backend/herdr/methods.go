@@ -48,6 +48,9 @@ func (b *Backend) SessionDescribeBlock(ctx context.Context, c *rexsvr.Client, p 
 	if backend.Val(r.Block.CreatorName) == rex.ViewerCreator {
 		api = backend.ViewerBlockAPI()
 	}
+	if c != nil {
+		api = backend.APIForRevision(api, c.Revision())
+	}
 	r.API = &api
 	return r, nil
 }

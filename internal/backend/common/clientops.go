@@ -62,7 +62,7 @@ func (c *Common) failPerformFor(clientID string) {
 	}
 }
 
-func (c *Common) ClientInspect(_ context.Context, _ *server.Client, p *api.ClientInspectParams) (*api.ClientInspectResult, error) {
+func (c *Common) ClientInspect(_ context.Context, caller *server.Client, p *api.ClientInspectParams) (*api.ClientInspectResult, error) {
 	if p.ClientID == "" {
 		return nil, badRequest("client_id is required")
 	}
@@ -75,6 +75,11 @@ func (c *Common) ClientInspect(_ context.Context, _ *server.Client, p *api.Clien
 		return nil, err
 	}
 	if acts := target.Actions(); len(acts) > 0 {
+		if caller != nil && caller.Revision() < KeysRevision {
+			for _, a := range acts {
+				delete(a, "keys")
+			}
+		}
 		if err := convert(acts, &res.Actions); err != nil {
 			return nil, err
 		}
@@ -296,7 +301,11 @@ func (c *Common) ClientKeymap(ctx context.Context, caller *server.Client, p *api
 				creators = cl.Creators
 			}
 		}
-		res.Actions = blockActions(creators, declared)
+		rev := rex.APIRevision
+		if caller != nil {
+			rev = caller.Revision()
+		}
+		res.Actions = blockActions(CreatorsForRevision(creators, rev), declared)
 	}
 	return res, nil
 }
@@ -381,8 +390,12 @@ func ViewerBlockAPI() api.API {
 }
 
 // BlockCreatorList lists the terminal creator, the only one Herdrex has.
-func (c *Common) BlockCreatorList(context.Context, *server.Client) (*api.BlockCreatorListResult, error) {
-	return &api.BlockCreatorListResult{Creators: []api.Creator{TerminalCreator(c.HostID)}}, nil
+func (c *Common) BlockCreatorList(_ context.Context, cl *server.Client) (*api.BlockCreatorListResult, error) {
+	rev := rex.APIRevision
+	if cl != nil {
+		rev = cl.Revision()
+	}
+	return &api.BlockCreatorListResult{Creators: CreatorsForRevision([]api.Creator{TerminalCreator(c.HostID)}, rev)}, nil
 }
 
 // blockActions lists the block methods of creators as server actions with

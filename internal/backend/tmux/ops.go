@@ -956,7 +956,7 @@ func (b *Backend) SessionListBlocks(ctx context.Context, _ *server.Client, p *ba
 	return out, nil
 }
 
-func (b *Backend) SessionDescribeBlock(ctx context.Context, _ *server.Client, p *backend.SessionDescribeBlockParams) (*backend.SessionDescribeBlockResult, error) {
+func (b *Backend) SessionDescribeBlock(ctx context.Context, c *server.Client, p *backend.SessionDescribeBlockParams) (*backend.SessionDescribeBlockResult, error) {
 	addr, w, err := b.checkBlockInSession(ctx, p.SessionID, backend.Val(p.BlockID))
 	if err != nil {
 		return nil, err
@@ -964,6 +964,9 @@ func (b *Backend) SessionDescribeBlock(ctx context.Context, _ *server.Client, p 
 	api := b.creator.API
 	if w.ByAddr[addr].Kind.Creator == rex.ViewerCreator {
 		api = backend.ViewerBlockAPI()
+	}
+	if c != nil {
+		api = backend.APIForRevision(api, c.Revision())
 	}
 	return &backend.SessionDescribeBlockResult{Block: b.placement(w, *w.ByAddr[addr]), API: &api}, nil
 }

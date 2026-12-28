@@ -618,7 +618,7 @@ func (w *withViewerCreator) BlockCreatorList(ctx context.Context, c *server.Clie
 	if err != nil {
 		return nil, err
 	}
-	res.Creators = append(res.Creators, ViewerCreator(w.HostID))
+	res.Creators = append(res.Creators, CreatorForRevision(ViewerCreator(w.HostID), c.Revision()))
 	return res, nil
 }
 
@@ -656,5 +656,115 @@ func TestClientKeymapBlockKeys(t *testing.T) {
 	cl, ok := byName[rex.TerminalCreator+".clear"]
 	if !ok || api.Val(cl.Title) != "Clear Terminal" {
 		t.Fatalf("terminal.clear action = %+v", cl)
+	}
+}
+
+// Rex 1.1.0-preview.4 added keys and action metadata at API revision 69: a
+// connection that agreed on an older revision gets block creators, their
+// methods, client.keymap actions and client.inspect actions without them.
+func TestPreview4MetadataFollowsRevision(t *testing.T) {
+	o := &withViewerCreator{oneSession: oneSession{focused: "b1", sizes: map[string]Size{}, written: map[string]string{}}}
+	o.Srv = server.New()
+	o.Self = o
+	if err := Register(o.Srv, o); err != nil {
+		t.Fatal(err)
+	}
+	s := httptest.NewServer(o.Srv)
+	t.Cleanup(s.Close)
+	dial := func(rev int) *client.Conn {
+		c, err := client.Dial(t.Context(), s.URL, &client.Options{APIRevision: rev, DisableEvents: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		return c
+	}
+	old, cur := dial(64), dial(69)
+
+	for _, tc := range []struct {
+		name  string
+		conn  *client.Conn
+		eller bool
+		keys  int
+	}{
+		{"64", old, false, 0},
+		{"69", cur, true, 45},
+	} {
+		var list api.BlockCreatorListResult
+		call(t, tc.conn, "block_creator.list", nil, &list)
+		byName := map[string]api.Creator{}
+		for _, c := range list.Creators {
+			byName[c.Name] = c
+		}
+		v, ok := byName[rex.ViewerCreator]
+		if !ok {
+			t.Fatalf("rev %s: block_creator.list missing the viewer", tc.name)
+		}
+		if len(v.API.Keys) != tc.keys {
+			t.Errorf("rev %s: viewer api.keys = %d, want %d", tc.name, len(v.API.Keys), tc.keys)
+		}
+		if got := v.API.Methods["scroll_down"].Action != nil; got != tc.eller {
+			t.Errorf("rev %s: viewer scroll_down action = %v, want %v", tc.name, got, tc.eller)
+		}
+		term := byName[rex.TerminalCreator]
+		if got := term.API.Methods["clear"].Action != nil; got != tc.eller {
+			t.Errorf("rev %s: terminal clear action = %v, want %v", tc.name, got, tc.eller)
+		}
+		if len(term.API.Methods["clear"].Actions) == 0 {
+			t.Errorf("rev %s: terminal clear lost its actions list", tc.name)
+		}
+
+		var km api.ClientKeymapResult
+		call(t, tc.conn, "client.keymap", map[string]any{"actions": []map[string]any{
+			{"name": "mine", "title": "Mine", "keys": []map[string]any{{"key": "z", "title": "Mine"}}},
+		}}, &km)
+		var scroll *api.ClientInspectResultAction
+		for i := range km.Actions {
+			if km.Actions[i].Name == rex.ViewerCreator+".scroll_down" {
+				scroll = &km.Actions[i]
+			}
+		}
+		if scroll == nil {
+			t.Fatalf("rev %s: client.keymap missing viewer.scroll_down", tc.name)
+		}
+		if tc.eller {
+			var got []string
+			for _, k := range scroll.Keys {
+				got = append(got, k.Key)
+			}
+			if !slices.Equal(got, []string{"j", "down"}) {
+				t.Errorf("rev %s: scroll_down keys = %q, want [j down]", tc.name, got)
+			}
+		} else if len(scroll.Keys) != 0 || api.Val(scroll.Title) != "" {
+			t.Errorf("rev %s: scroll_down = %+v, want no keys and no title", tc.name, scroll)
+		}
+	}
+
+	// The caller's revision decides what client.inspect shows of another
+	// client's declared actions, not the target's.
+	for _, tc := range []struct {
+		name     string
+		from, to *client.Conn
+		keys     bool
+	}{
+		{"64 sees 64", old, old, false},
+		{"64 sees 69", old, cur, false},
+		{"69 sees 64", cur, old, true},
+		{"69 sees 69", cur, cur, true},
+	} {
+		var insp api.ClientInspectResult
+		call(t, tc.from, "client.inspect", map[string]any{"client_id": tc.to.Welcome.Client.ID}, &insp)
+		var mine *api.ClientInspectResultAction
+		for i := range insp.Actions {
+			if insp.Actions[i].Name == "mine" {
+				mine = &insp.Actions[i]
+			}
+		}
+		if mine == nil {
+			t.Fatalf("%s: inspect has no declared action", tc.name)
+		}
+		if got := len(mine.Keys) > 0; got != tc.keys {
+			t.Errorf("%s: inspect action keys = %v, want %v", tc.name, mine.Keys, tc.keys)
+		}
 	}
 }

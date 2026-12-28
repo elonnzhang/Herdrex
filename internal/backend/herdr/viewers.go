@@ -177,7 +177,7 @@ func (b *Backend) BlockCreatorList(ctx context.Context, c *rexsvr.Client) (*back
 	if err != nil {
 		return nil, err
 	}
-	return b.WithViewerCreator(res, b.IDs.HostID), nil
+	return b.WithViewerCreator(res, b.IDs.HostID, c.Revision()), nil
 }
 
 // ViewerSocket is the control socket of viewer block t.
