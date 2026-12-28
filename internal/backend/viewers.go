@@ -40,6 +40,16 @@ type ViewerHost interface {
 	BlockSize(ctx context.Context, t BlockTarget) (Size, error)
 }
 
+// A ViewerOpenerChecker is a ViewerHost whose blocks may run on other
+// machines than Herdrex's, as hc's unified host does. session.open_items
+// asks it, before it reads the items' paths on this machine, to refuse an
+// opener beside which no viewer can be made (one on another machine, whose
+// files are not here). An opener it cannot resolve returns nil, for
+// ViewerOpener to report as before.
+type ViewerOpenerChecker interface {
+	CheckViewerOpener(ctx context.Context, sessionID string, opener *string) error
+}
+
 // Viewers serves the viewer methods of a backend that embeds it, through
 // the control sockets its ViewerHost names. Call InitViewers before use.
 type Viewers struct {
@@ -653,6 +663,11 @@ func (v *Viewers) OpenItems(ctx context.Context, c *server.Client, p *SessionOpe
 		return nil, rex.NewError(rex.CodeNotFound, fmt.Sprintf("block flavor not found: %q", with), 404)
 	case !v.ViewersEnabled():
 		return nil, viewerNotSupported("no block flavor opens items here")
+	}
+	if chk, ok := v.host.(ViewerOpenerChecker); ok {
+		if err := chk.CheckViewerOpener(ctx, p.SessionID, p.Opener); err != nil {
+			return nil, err
+		}
 	}
 	it := p.Items[index]
 	path, name := Val(it.Path), cmp.Or(Val(it.Name), filepath.Base(Val(it.Path)))

@@ -216,15 +216,24 @@ func spawnParams(spec spawnSpec) tmuxctl.SpawnParams {
 
 // fillLayout populates a Rex layout from the pane addr, which takes the first
 // block, splitting off the others. It returns the Rex ids of the blocks in
-// layout order and the pairs of panes each split separates; on an error,
-// those it made so far, so that the caller can undo them: the second pane of
-// each pair is one it split off.
-func (b *Backend) fillLayout(ctx context.Context, c *server.Client, addr string, n backend.P, fallbackCWD string) ([]string, [][2]string, error) {
+// layout order, the pairs of panes each split separates, and the spawn specs
+// it made for the panes it split off; on an error, those it made so far, so
+// that the caller can undo them: the second pane of each pair is one it split
+// off. Every spec a failed fill made has its viewer items manifest removed
+// before it returns.
+func (b *Backend) fillLayout(ctx context.Context, c *server.Client, addr string, n backend.P, fallbackCWD string) (blocks []string, pairs [][2]string, specs []spawnSpec, err error) {
+	defer func() {
+		if err != nil {
+			for _, spec := range specs {
+				b.removeOpenItems(spec)
+			}
+		}
+	}()
 	if blk := n.Obj("block"); blk != nil {
 		blockID := b.IDs.Rex("block", addr)
 		if l := cleanOptionVal(blk.Str("label")); l != "" {
 			if err := b.D.SetOption(ctx, "pane", addr, "@rex_label", l); err != nil {
-				return nil, nil, tmuxError(err)
+				return nil, nil, nil, tmuxError(err)
 			}
 		}
 		// A viewer block already got its command from the spawn spec that
@@ -244,31 +253,35 @@ func (b *Backend) fillLayout(ctx context.Context, c *server.Client, addr string,
 		}
 		if spec.initialInput != "" {
 			if err := b.writeTerminalInput(ctx, addr, []byte(spec.initialInput)); err != nil {
-				return []string{blockID}, nil, err
+				return []string{blockID}, nil, nil, err
 			}
 		}
-		return []string{blockID}, nil, nil
+		return []string{blockID}, nil, nil, nil
 	}
 	sp := n.Obj("split")
 	ratio := 0.5
 	if r, ok := sp["ratio"].(float64); ok && r > 0 && r < 1 {
 		ratio = r
 	}
-	p := spawnParams(b.leafSpawnSpec(ctx, sp.Obj("after"), fallbackCWD))
+	spec := b.leafSpawnSpec(ctx, sp.Obj("after"), fallbackCWD)
+	p := spawnParams(spec)
 	p.TargetPane = addr
 	p.Horizontal = sp.Str("direction") == "horizontal"
 	p.Percent = splitPercent(ratio, "after")
 	res, err := b.D.SplitWindow(ctx, p)
 	if err != nil {
-		return nil, nil, tmuxError(err)
+		return nil, nil, []spawnSpec{spec}, tmuxError(err)
 	}
-	pairs := [][2]string{{addr, res.PaneID}}
-	first, p1, err := b.fillLayout(ctx, c, addr, sp.Obj("before"), fallbackCWD)
-	if err != nil {
-		return first, append(pairs, p1...), err
+	pairs = [][2]string{{addr, res.PaneID}}
+	specs = []spawnSpec{spec}
+	first, p1, s1, ferr := b.fillLayout(ctx, c, addr, sp.Obj("before"), fallbackCWD)
+	if ferr != nil {
+		return first, append(pairs, p1...), append(specs, s1...), ferr
 	}
-	second, p2, err := b.fillLayout(ctx, c, res.PaneID, sp.Obj("after"), fallbackCWD)
+	second, p2, s2, serr := b.fillLayout(ctx, c, res.PaneID, sp.Obj("after"), fallbackCWD)
 	pairs = append(pairs, p1...)
 	pairs = append(pairs, p2...)
-	return append(first, second...), pairs, err
+	specs = append(specs, s1...)
+	specs = append(specs, s2...)
+	return append(first, second...), pairs, specs, serr
 }

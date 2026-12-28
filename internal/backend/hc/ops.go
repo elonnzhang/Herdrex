@@ -480,6 +480,21 @@ func (b *Backend) blockOrFocused(ctx context.Context, sid string, bid, wid *stri
 	return w.ByAddr[addr], w, nil
 }
 
+// CheckViewerOpener refuses session.open_items before it reads an item's
+// path on this machine when the opener runs on a remote hc machine, where
+// no viewer can run and the files are not this machine's. Openers it cannot
+// resolve return nil, for ViewerOpener to report as before.
+func (b *Backend) CheckViewerOpener(ctx context.Context, sessionID string, opener *string) error {
+	blk, _, err := b.blockOrFocused(ctx, sessionID, opener, nil)
+	if err != nil {
+		return nil
+	}
+	if blk.Machine != "" {
+		return viewerOnMachineErr(blk.Machine)
+	}
+	return nil
+}
+
 func (b *Backend) resolveWindowInSession(w *World, sk, wid string) (*ResolvedWindow, error) {
 	s := w.BySess[sk]
 	if s == nil {

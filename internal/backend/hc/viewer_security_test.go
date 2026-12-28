@@ -212,6 +212,61 @@ func TestRemoteScopeHasNoViewers(t *testing.T) {
 	}
 }
 
+// In unified mode a backend serves local and remote hc machines together.
+// session.open_items beside an opener on a remote machine is refused before
+// it stats the item's path here, where the opener's files are not: a path
+// missing on this machine is refused, not not_found, and no viewer starts.
+func TestOpenItemsRemoteOpenerRefusedBeforeLocalStat(t *testing.T) {
+	r := newViewerRig(t)
+	r.fs.AddMachine(hcctl.Machine{Name: "gpu", Connected: true})
+	remote := r.fs.AddTerminal(hcctl.Terminal{Address: "gpu/t8", Host: "gpu", Name: "trainer", CWD: "/srv/train"})
+	if err := r.b.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	w := r.b.snapshot()
+	rsid := r.b.IDs.Rex("session", w.SessOf[remote])
+	rblock := r.b.IDs.Rex("block", remote)
+	if err := r.rc.Call(t.Context(), "session.attach", map[string]any{"session_id": rsid}, nil); err != nil {
+		t.Fatal(err)
+	}
+	before := liveTerminalAddrs(t, r.b)
+	missing := filepath.Join(t.TempDir(), "missing.txt")
+	want := "refused: a viewer runs only on the machine Herdrex runs on, not on gpu"
+	for _, tc := range []struct {
+		name string
+		p    map[string]any
+	}{
+		{"named remote opener", map[string]any{"session_id": rsid, "opener": rblock}},
+		{"focused remote opener", map[string]any{"session_id": rsid}},
+	} {
+		tc.p["items"] = []any{map[string]any{"kind": "file", "path": missing}}
+		err := r.rc.Call(t.Context(), "session.open_items", tc.p, nil)
+		if err == nil || err.Error() != want {
+			t.Errorf("%s with a missing local path: %v, want %s", tc.name, err, want)
+		}
+	}
+	// An existing local path beside a remote opener is refused too, not
+	// opened into a viewer on this machine.
+	err := r.rc.Call(t.Context(), "session.open_items", map[string]any{
+		"session_id": rsid, "opener": rblock,
+		"items": []any{map[string]any{"kind": "file", "path": r.dir + "/a.txt"}},
+	}, nil)
+	if err == nil || err.Error() != want {
+		t.Errorf("remote opener with a local path: %v, want %s", err, want)
+	}
+	if after := liveTerminalAddrs(t, r.b); !slices.Equal(after, before) {
+		t.Errorf("terminals after refused open_items = %v, want %v (no viewer spawned)", after, before)
+	}
+	// A local opener still reports a missing local path as not_found.
+	err = r.rc.Call(t.Context(), "session.open_items", map[string]any{
+		"session_id": r.sid, "opener": r.shell,
+		"items": []any{map[string]any{"kind": "file", "path": missing}},
+	}, nil)
+	if want := "not_found: cannot open missing.txt: no such file or directory"; err == nil || err.Error() != want {
+		t.Errorf("local opener with a missing path: %v, want %s", err, want)
+	}
+}
+
 // A viewer layout targeting a remote hc machine is refused before any
 // terminal is spawned, including a mixed layout whose first leaf is a shell.
 func TestRemoteViewerCreationRefusedBeforeSpawn(t *testing.T) {

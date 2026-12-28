@@ -356,7 +356,8 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 	}
 	var wins []createdWin
 	var allBlocks []string
-	blocks, _, err := b.fillLayout(ctx, c, res0.PaneID, specs[0].layout, sp0.cwd)
+	blocks, _, fillSpecs, err := b.fillLayout(ctx, c, res0.PaneID, specs[0].layout, sp0.cwd)
+	started = append(started, fillSpecs...)
 	created = append(created, blocks...)
 	if err != nil {
 		rollback()
@@ -374,7 +375,8 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 			rollback()
 			return nil, tmuxError(err)
 		}
-		blocks, _, err := b.fillLayout(ctx, c, wres.PaneID, spec.layout, sp.cwd)
+		blocks, _, fillSpecs, err := b.fillLayout(ctx, c, wres.PaneID, spec.layout, sp.cwd)
+		started = append(started, fillSpecs...)
 		created = append(created, blocks...)
 		if err != nil {
 			rollback()
@@ -513,11 +515,14 @@ func (b *Backend) SessionNewWindow(ctx context.Context, c *server.Client, p *bac
 		b.removeOpenItems(sp0)
 		return nil, tmuxError(err)
 	}
-	blocks, _, err := b.fillLayout(ctx, c, res.PaneID, layout, sp0.cwd)
+	blocks, _, fillSpecs, err := b.fillLayout(ctx, c, res.PaneID, layout, sp0.cwd)
 	if err != nil {
 		_ = b.D.KillWindow(ctx, res.WindowID)
 		b.forgetThemes(blocks)
 		b.removeOpenItems(sp0)
+		for _, sp := range fillSpecs {
+			b.removeOpenItems(sp)
+		}
 		return nil, err
 	}
 	if focus {
@@ -806,7 +811,7 @@ func (b *Backend) SessionNewSplit(ctx context.Context, c *server.Client, p *back
 		b.removeOpenItems(sp0)
 		return nil, tmuxError(err)
 	}
-	blocks, nested, err := b.fillLayout(ctx, c, res.PaneID, layout, sp0.cwd)
+	blocks, nested, fillSpecs, err := b.fillLayout(ctx, c, res.PaneID, layout, sp0.cwd)
 	if err != nil {
 		for _, pair := range slices.Backward(nested) {
 			_ = b.D.KillPane(ctx, pair[1])
@@ -814,6 +819,9 @@ func (b *Backend) SessionNewSplit(ctx context.Context, c *server.Client, p *back
 		_ = b.D.KillPane(ctx, res.PaneID)
 		b.forgetThemes(blocks)
 		b.removeOpenItems(sp0)
+		for _, sp := range fillSpecs {
+			b.removeOpenItems(sp)
+		}
 		return nil, err
 	}
 	if p.Focus != nil && *p.Focus {
@@ -1479,11 +1487,14 @@ func (b *Backend) SessionNewLayer(ctx context.Context, c *server.Client, p *back
 		b.removeOpenItems(sp0)
 		return nil, err
 	}
-	blocks, _, err := b.fillLayout(ctx, c, res.PaneID, layout, sp0.cwd)
+	blocks, _, fillSpecs, err := b.fillLayout(ctx, c, res.PaneID, layout, sp0.cwd)
 	if err != nil {
 		_ = b.D.KillWindow(ctx, res.WindowID)
 		b.forgetThemes(blocks)
 		b.removeOpenItems(sp0)
+		for _, sp := range fillSpecs {
+			b.removeOpenItems(sp)
+		}
 		return nil, err
 	}
 	if p.Focus != nil && *p.Focus {

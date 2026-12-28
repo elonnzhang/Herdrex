@@ -377,6 +377,45 @@ func (h *openItemsHost) SessionNewSplit(context.Context, *server.Client, *Sessio
 
 func (h *openItemsHost) BlockSize(context.Context, BlockTarget) (Size, error) { return Size{}, nil }
 
+// remoteOpenerHost is a ViewerHost whose blocks may run on another machine
+// and that refuses the opener as being there, as hc's unified host does for
+// an opener on a remote hc machine.
+type remoteOpenerHost struct {
+	openItemsHost
+	checked int
+}
+
+func (h *remoteOpenerHost) CheckViewerOpener(context.Context, string, *string) error {
+	h.checked++
+	return rex.NewError(rex.CodeRefused, "a viewer runs only on the machine Herdrex runs on, not on gpu", 403)
+}
+
+// session.open_items asks a host that serves other machines whether the
+// opener is here before it stats the item's local path: a path missing on
+// this machine is refused, not not_found, and no split is made.
+func TestOpenItemsRefusesRemoteOpenerBeforeStat(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing.txt")
+	host := &remoteOpenerHost{}
+	v := &Viewers{}
+	v.InitViewers(host)
+	v.ViewerProgram = []string{"/usr/local/bin/herdrex", "view"}
+	v.ViewerDir = shortTempDir(t)
+	_, err := v.OpenItems(t.Context(), nil, &SessionOpenItemsParams{
+		SessionID: "s1",
+		Items:     []Item{{Kind: "file", Path: &missing}},
+	}, "host1")
+	want := "refused: a viewer runs only on the machine Herdrex runs on, not on gpu"
+	if err == nil || err.Error() != want {
+		t.Errorf("OpenItems = %v, want %s", err, want)
+	}
+	if host.checked != 1 {
+		t.Errorf("CheckViewerOpener called %d times, want 1", host.checked)
+	}
+	if host.splits != 0 {
+		t.Errorf("SessionNewSplit called %d times, want 0", host.splits)
+	}
+}
+
 // session.open_items fails before spawning when the items cannot go on the
 // viewer's command line and the manifest beside its socket cannot be
 // written: a viewer would otherwise start with nothing to show.
