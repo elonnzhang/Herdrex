@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -135,6 +137,22 @@ func revision(r int64) *backend.SessionCloseLayerResult {
 	return &backend.SessionCloseLayerResult{Revision: r}
 }
 
+// removeOpenItems removes the items manifest ViewerArgv wrote beside the
+// control socket of the viewer spec starts, for a viewer that never read it.
+func (b *Backend) removeOpenItems(spec spawnSpec) {
+	for i := 0; i+1 < len(spec.argv); i++ {
+		if spec.argv[i] == "--" {
+			return
+		}
+		if spec.argv[i] == "--control" {
+			if sock := spec.argv[i+1]; b.ViewerDir != "" && filepath.Dir(sock) == filepath.Clean(b.ViewerDir) && strings.HasSuffix(sock, ".sock") {
+				os.Remove(backend.OpenItemsFile(sock))
+			}
+			return
+		}
+	}
+}
+
 // Attaching.
 
 func (b *Backend) SessionAttachAll(ctx context.Context, c *server.Client, p *backend.SessionAttachAllParams) (*backend.SessionAttachAllResult, error) {
@@ -226,6 +244,7 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 	sp0 := b.leafSpawnSpec(ctx, specs[0].layout, b.defaultCWD())
 
 	if _, err := b.current(ctx); err != nil {
+		b.removeOpenItems(sp0)
 		return nil, tmuxError(err)
 	}
 	rawLabel := cleanOptionVal(backend.Val(p.Label))
@@ -302,19 +321,25 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 	np.SessionName, np.WindowName = tmuxName, specs[0].label
 	res0, err := b.D.NewSession(ctx, np)
 	if err != nil {
+		b.removeOpenItems(sp0)
 		return nil, tmuxError(err)
 	}
 	sk := res0.SessionID
 	sid := b.IDs.Rex("session", sk)
 	var created []string
+	var started []spawnSpec
 	rollback := func() {
 		_ = b.D.KillSession(ctx, sk)
+		for _, sp := range started {
+			b.removeOpenItems(sp)
+		}
 		b.mu.Lock()
 		for _, id := range created {
 			delete(b.themes, id)
 		}
 		b.mu.Unlock()
 	}
+	started = append(started, sp0)
 	if displayLabel != tmuxName {
 		if err := b.D.SetOption(ctx, "session", sk, "@rex_session_label", displayLabel); err != nil {
 			rollback()
@@ -341,6 +366,7 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 	allBlocks = append(allBlocks, blocks...)
 	for _, spec := range specs[1:] {
 		sp := b.leafSpawnSpec(ctx, spec.layout, b.defaultCWD())
+		started = append(started, sp)
 		wp := spawnParams(sp)
 		wp.SessionID, wp.WindowName, wp.Detached = sk, spec.label, true
 		wres, err := b.D.NewWindow(ctx, wp)
@@ -484,12 +510,14 @@ func (b *Backend) SessionNewWindow(ctx context.Context, c *server.Client, p *bac
 	np.SessionID, np.WindowName, np.Detached = sk, cleanOptionVal(backend.Val(p.WindowLabel)), !focus
 	res, err := b.D.NewWindow(ctx, np)
 	if err != nil {
+		b.removeOpenItems(sp0)
 		return nil, tmuxError(err)
 	}
 	blocks, _, err := b.fillLayout(ctx, c, res.PaneID, layout, sp0.cwd)
 	if err != nil {
 		_ = b.D.KillWindow(ctx, res.WindowID)
 		b.forgetThemes(blocks)
+		b.removeOpenItems(sp0)
 		return nil, err
 	}
 	if focus {
@@ -775,6 +803,7 @@ func (b *Backend) SessionNewSplit(ctx context.Context, c *server.Client, p *back
 	np.TargetPane, np.Horizontal, np.Before, np.Percent = anchor.Addr, p.Direction == "horizontal", p.Side == "before", splitPercent(ratio, p.Side)
 	res, err := b.D.SplitWindow(ctx, np)
 	if err != nil {
+		b.removeOpenItems(sp0)
 		return nil, tmuxError(err)
 	}
 	blocks, nested, err := b.fillLayout(ctx, c, res.PaneID, layout, sp0.cwd)
@@ -784,6 +813,7 @@ func (b *Backend) SessionNewSplit(ctx context.Context, c *server.Client, p *back
 		}
 		_ = b.D.KillPane(ctx, res.PaneID)
 		b.forgetThemes(blocks)
+		b.removeOpenItems(sp0)
 		return nil, err
 	}
 	if p.Focus != nil && *p.Focus {
@@ -813,15 +843,19 @@ func (b *Backend) SessionNewSplit(ctx context.Context, c *server.Client, p *back
 }
 
 // SessionNewBlock knows the one flavor tmux has, a shell; a tmux pane always
-// lies in a window, so a block that no window holds cannot be made.
+// lies in a window, so a block that no window holds cannot be made. Known
+// creators' flavors answer not_supported, as herdr and hc answer.
 func (b *Backend) SessionNewBlock(ctx context.Context, _ *server.Client, p *backend.SessionNewBlockParams) (*backend.SessionNewBlockResult, error) {
-	if p.Flavor != rex.ShellFlavor {
-		return nil, rex.NewError(rex.CodeNotFound, "no creator provides flavor "+p.Flavor, 404)
-	}
 	if _, _, _, err := b.session(ctx, p.SessionID); err != nil {
 		return nil, err
 	}
-	return nil, notSupported("tmux cannot make a block that no window holds")
+	if p.Flavor == "" {
+		return nil, badRequest("flavor is required")
+	}
+	if p.Flavor == rex.ShellFlavor || strings.HasPrefix(p.Flavor, "com.superlogical.") {
+		return nil, notSupported("tmux cannot make a block that no window holds")
+	}
+	return nil, rex.NewError(rex.CodeNotFound, "no creator provides flavor "+p.Flavor, 404)
 }
 
 var floatKeys = []string{"@rex_float_parent", "@rex_float_layer", "@rex_float_bounds", "@rex_float_min", "@rex_float_z"}
@@ -1436,17 +1470,20 @@ func (b *Backend) SessionNewLayer(ctx context.Context, c *server.Client, p *back
 	np.SessionID, np.Detached = sk, true
 	res, err := b.D.NewWindow(ctx, np)
 	if err != nil {
+		b.removeOpenItems(sp0)
 		return nil, tmuxError(err)
 	}
 	lid := "layer:" + uuid.NewString()
 	if err := b.setFloat(ctx, res.PaneID, win.Key, lid, bounds, nextFloatZ(win)); err != nil {
 		_ = b.D.KillWindow(ctx, res.WindowID)
+		b.removeOpenItems(sp0)
 		return nil, err
 	}
 	blocks, _, err := b.fillLayout(ctx, c, res.PaneID, layout, sp0.cwd)
 	if err != nil {
 		_ = b.D.KillWindow(ctx, res.WindowID)
 		b.forgetThemes(blocks)
+		b.removeOpenItems(sp0)
 		return nil, err
 	}
 	if p.Focus != nil && *p.Focus {

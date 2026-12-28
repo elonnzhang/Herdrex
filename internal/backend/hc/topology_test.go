@@ -34,7 +34,7 @@ func TestResolveTopologyFourLevels(t *testing.T) {
 	}
 
 	gc := backend.NewGitCache()
-	w := Resolve(terms, machines, "", tmp, gc)
+	w := Resolve(terms, machines, "", tmp, gc, nil)
 
 	if len(w.Sessions) != 2 {
 		t.Fatalf("sessions = %d (%+v), want 2 (myrepo and @gpu-node/train)", len(w.Sessions), w.Sessions)
@@ -68,13 +68,13 @@ func TestResolveTopologyFourLevels(t *testing.T) {
 	// Changing Foreground.CWD (cd) must NOT drift the session key.
 	beforeKey := w.SessOf["t1"]
 	terms[0].Foreground.CWD = "/etc"
-	w2 := Resolve(terms, machines, "", tmp, gc)
+	w2 := Resolve(terms, machines, "", tmp, gc, nil)
 	if w2.SessOf["t1"] != beforeKey {
 		t.Fatalf("session key drifted after foreground cd: %q -> %q", beforeKey, w2.SessOf["t1"])
 	}
 
 	// Scoped multi-host mode drops the @gpu-node/ prefix.
-	wg := Resolve(terms, machines, "gpu-node", tmp, gc)
+	wg := Resolve(terms, machines, "gpu-node", tmp, gc, nil)
 	if len(wg.Sessions) != 1 || wg.Sessions[0].Label != "train" {
 		t.Fatalf("gpu-node scoped sessions = %+v, want single 'train'", wg.Sessions)
 	}

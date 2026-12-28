@@ -104,6 +104,34 @@ func TestViewerOpenItemsOnTmux(t *testing.T) {
 	if !strings.Contains(cmd, "view --control ") || !strings.Contains(cmd, a) || !strings.Contains(cmd, "t.csv") {
 		t.Errorf("viewer pane runs %q, want the view command with both files", cmd)
 	}
+	// The items manifest is left only beside the spawned viewer's control
+	// socket, not beside a second socket made for the same block.
+	sock := ""
+	args := splitStartCommand(cmd)
+	for i, arg := range args {
+		if arg == "--control" && i+1 < len(args) {
+			sock = args[i+1]
+			break
+		}
+	}
+	if sock == "" {
+		t.Fatalf("viewer pane runs %q, want --control", cmd)
+	}
+	want := filepath.Base(backend.OpenItemsFile(sock))
+	ents, err := os.ReadDir(f.b.ViewerDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range ents {
+		got = append(got, e.Name())
+	}
+	if len(got) != 1 || got[0] != want {
+		t.Errorf("viewer folder holds %v after open_items, want only the manifest %s", got, want)
+	}
+	if data, err := os.ReadFile(backend.OpenItemsFile(sock)); err != nil || !strings.Contains(string(data), "t.csv") {
+		t.Errorf("manifest beside the viewer socket = %q, %v", data, err)
+	}
 
 	var desc api.SessionDescribeBlockResult
 	f.must(t, "session.describe_block", map[string]any{"session_id": f.sid, "block_id": vb}, &desc)

@@ -45,6 +45,7 @@
   4. 两者都给：未知 session 为 `session_not_found: session <sid> not found`；未知 block 为 `not_found: block not found: <bid>`；block 在本 server 上（Herdrex 的全部 block）为 `not_supported: the block runs on this server, so there is no other server to admit the device. Open the block's data streams on this connection`（不再校验 `device_id`）。
   5. 两者都不给且没有 `forwarded_for`：`bad_request: without a block, the request must say which client the device is, in forwarded_for. To reach the server that runs a block, set session_id and block_id`（即使 `device_id` 缺失或非法）。
   6. 有 `forwarded_for`：缺或空 `device_id` 为 `bad_request: device_id is required`；格式不对为 `bad_request: device_id is not a device ID. A device ID is "nodekey:" followed by 64 hex digits, as the pairing status shows it`；格式正确时原生会真正 admit，Herdrex 照旧回答 `not_supported: server.pairing.admit is not supported by this backend`(501)。
+- 补充：生成层会先把整个入参按 schema 解码，所以字段类型错误（例如 `device_id` 传数字）在这份顺序之前就返回 `bad_request`，文本是 Go 的 JSON 解码错误，如 `json: cannot unmarshal number into Go struct field ServerPairingAdmitParams.device_id of type string`；上面的顺序只适用于能正常解码的输入。
 - Herdrex 不实现配对功能（与 `server.pairing.open`/`confirm`/`reject`/`remove`/`close` 一致）；`dispatch_gen.go` 不再由生成层强校验 `device_id`，改由 handler 按原生顺序报错；revision < 66 返回 `revision_too_low`(400)。`pkg/rex/rex.go` 的 `Request` 增加 `forwarded_for`，`server.ForwardedFor(ctx)` 可取到原值。
 
 ## schema 与元数据变化
@@ -73,9 +74,9 @@ Rex 的 tailnet 监听器（`--extra-listen tailnet://:7297`）不内嵌 Tailsca
 Herdrex 在 `pkg/util/tailnet.go` 用同一套 LocalAPI 实现：
 
 - `--ts` 监听出 Tailscale 地址时，按平台常用路径找 socket（`/var/run/tailscaled.socket`、`/var/run/tailscale/tailscaled.sock`、`/run/tailscale/tailscaled.sock`、`/tmp/tailscale/tailscaled.sock`、`/srv/tailscaled.sock`、`/perm/tailscaled/tailscaled.sock`、Synology 的两个路径），也可用 `--tailscaled-socket /PATH` 指定。
-- 每条到达 Tailscale 本机地址的连接调用 `whois`；默认只放行本机 Tailscale 用户的非 tagged 设备（`admission: "tailscale_owner"`），`--tailnet-allow-identified` 放开给任何能被识别的调用方（`"tailscale_identified"`）。被 tag 标记的主机在默认模式下同样拒绝启动并提示加 `--tailnet-allow-identified`。
-- 放行的连接写入 `server.whoami` 的 principal：`kind`/`transport: "tailscale"`、`display`（优先 `login_name`）、`remote_addr`、`user_id`（十进制字符串）、`login_name`、`node`（`ComputedName`，否则去掉末尾点的 `Name`）、`path: ["tailnet"]`，有 tag 时带 `tags`。
-- `tailscaled` 不可用且未显式给 `--tailscaled-socket`/`--tailnet-allow-identified` 时，打印警告并回退旧行为（匿名放行，监听器仍报 `tcp`/`anonymous`）；显式要求身份却连不上时报错。
+- 每条到达 Tailscale 本机地址的连接调用 `whois`；默认只放行本机 Tailscale 用户的非 tagged 设备（`admission: "tailscale_owner"`），`--tailnet-allow-identified` 放开给任何能被识别的调用方（`"tailscale_identified"`）。被 tag 标记的主机、以及 tailscaled 未登录的主机，在默认模式下同样拒绝启动并提示加 `--tailnet-allow-identified`。
+- 放行的连接写入 `server.whoami` 的 principal：`kind`/`transport: "tailscale"`、`display`（`login_name`，没有时用 `node`，再没有用 `tailscale`）、`remote_addr`、`user_id`（十进制字符串；带 tag 的设备省略该字段）、`login_name`（`tagged-devices` 占位名留空）、`node`（`ComputedName`，否则去掉末尾点的 `Name`）、`node_id`（有稳定节点标识时带：`Node.StableID`，没有时用旧 `Node.ID` 的十进制字符串）、`path: ["tailnet"]`，有 tag 时带 `tags`。`--tailnet-allow-identified` 只认有非零 Tailscale 用户 ID（`UserProfile.ID` 或 `Node.User`），或有稳定节点标识（`StableID`/非零 `ID`）的连接；只有 `LoginName` 或只有节点名不算被识别（403）。principal 身份比较优先用稳定标识：带 tag 的设备按 `node_id`（没有稳定标识时才用节点名，改名后会变），无 tag 的用户按 `user_id`；有稳定 `node_id` 的设备改名不会改变身份。
+- `tailscaled` 没装、找不到任何常用 socket，且未显式给 `--tailscaled-socket`/`--tailnet-allow-identified` 时，打印警告并回退旧行为（匿名放行，监听器仍报 `tcp`/`anonymous`）；找到了 socket 却答不上来、主机未登录 Tailscale 或被 tag 时拒绝启动（未登录与被 tag 的主机可加 `--tailnet-allow-identified`）。两个参数本身需要 Tailscale 地址，没有 `--ts` 时给出会报错。
 
 ## viewer 的 30 个按键方法
 
@@ -90,6 +91,7 @@ Herdrex 在 `pkg/util/tailnet.go` 用同一套 LocalAPI 实现：
 - 路径用反斜杠转义后粘贴，ASCII 字母数字和 `._-/=,@+%:^` 以及非 ASCII 字符不转义，每个路径后跟一个空格。
 - 不在本机的文件：回答里给 `drop:` ref,客户端经 `/api/data` 送来单文件 tar,桥接收下后粘贴副本的路径。数据流结束码：不是 tar 为 4006,文本不是合法 UTF-8 为 1011,ref 用过或不认识为 1008。
 - 不在本机的文件夹：原生发 ref 拷过去，Herdrex 拒绝(`refused`)。
+- Herdrex 的额外边界：终端 drop 的全服务同时等待内容的 `drop:` ref 最多 64 个（满了 `terminal.drop` 返回 `too_large` 413；viewer 的 drop ref 另有独立的 64 个上限，见 [rex-viewer.md](rex-viewer.md)），等待的内容合计最多 256 MiB（流上超过按 1011 结束）；发出 drop 的客户端断开或从该会话 detach、block 关闭时，未完成的 drop 作废并删掉已收的副本；多 item 的 drop 在所有 ref 都到齐后按 item 顺序一次粘贴，任一 ref 失败会撤掉整个 drop 及已收副本。
 
 拒绝文本照抄原生：
 
@@ -105,7 +107,7 @@ Herdrex 在 `pkg/util/tailnet.go` 用同一套 LocalAPI 实现：
 
 ## viewer 在三个后端
 
-hc、tmux、herdr 都能建 viewer,机制见 [rex-viewer.md](rex-viewer.md) 的“Herdrex 的实现”。
+hc、tmux、herdr 都能建 viewer,机制见 [rex-viewer.md](rex-viewer.md) 的“Herdrex 的实现”。viewer 只在本机且系统为 darwin/linux 时提供（需要 OpenTTY）；`--remote`、hc 的远端机器 host（含 `--multi-host` 派生的实例）以及 Windows、BSD 等其他系统都不宣告 viewer creator。
 
 ## 未纳入本次范围的项目
 

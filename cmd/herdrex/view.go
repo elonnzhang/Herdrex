@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/signal"
@@ -10,8 +11,51 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/internal/viewer"
 )
+
+// viewItems resolves what a viewer shows and which item it shows first from
+// its command line: the items session.open_items left beside its control
+// socket, or else the paths given. A person running view directly names
+// relative paths, which are made absolute; the bridge sends Rex's paths as
+// they came, and the viewer shows why one that is not absolute cannot be
+// opened.
+func viewItems(args []string, control string, index int, indexSet bool) ([]viewer.Item, int, error) {
+	if control != "" {
+		manifest := backend.OpenItemsFile(control)
+		switch data, err := os.ReadFile(manifest); {
+		case err == nil:
+			os.Remove(manifest)
+			var m backend.ViewerManifest
+			if err := json.Unmarshal(data, &m); err != nil {
+				return nil, 0, err
+			}
+			if !indexSet {
+				index = m.Index
+			}
+			return m.Items, index, nil
+		case !os.IsNotExist(err):
+			return nil, 0, err
+		}
+	}
+	var items []viewer.Item
+	for _, a := range args {
+		p := a
+		if control == "" {
+			var err error
+			if p, err = filepath.Abs(a); err != nil {
+				return nil, 0, err
+			}
+		}
+		kind := "file"
+		if st, err := os.Stat(p); err == nil && st.IsDir() {
+			kind = "directory"
+		}
+		items = append(items, viewer.Item{Kind: kind, Path: p})
+	}
+	return items, index, nil
+}
 
 // viewCommand is the program a viewer block runs: it shows files in the
 // terminal it runs in, as Rex's com.superlogical.viewer.file block does.
@@ -31,22 +75,9 @@ the bridge to send one on --control.`,
 		Args:   cobra.ArbitraryArgs,
 		Hidden: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			var items []viewer.Item
-			for _, a := range args {
-				// The bridge sends Rex's paths as they came, and the viewer
-				// shows why one that is not absolute cannot be opened.
-				p := a
-				if control == "" {
-					var err error
-					if p, err = filepath.Abs(a); err != nil {
-						return err
-					}
-				}
-				kind := "file"
-				if st, err := os.Stat(p); err == nil && st.IsDir() {
-					kind = "directory"
-				}
-				items = append(items, viewer.Item{Kind: kind, Path: p})
+			items, index, err := viewItems(args, control, index, cmd.Flags().Changed("index"))
+			if err != nil {
+				return err
 			}
 			if index < 0 || len(items) > 0 && index >= len(items) {
 				return fmt.Errorf("--index %d is outside the %d files", index, len(items))

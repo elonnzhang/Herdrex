@@ -55,7 +55,7 @@ func decodeKeys(b []byte) (keys []string, rest []byte) {
 			keys = append(keys, "space")
 			b = b[1:]
 		case c == 0x03:
-			keys = append(keys, "q")
+			keys = append(keys, "ctrl+c")
 			b = b[1:]
 		case c == 0x02:
 			keys = append(keys, "ctrl+b")

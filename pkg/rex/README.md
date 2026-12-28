@@ -7,15 +7,15 @@ It provides two halves backed by one schema-generated type contract:
 - **Client SDK (`pkg/rex/client`)** — connect to any Rex server (native Rex or custom bridges/hosts) with categorized, strongly-typed API sub-objects, typed event decoding, terminal streaming/resume, and byte-stream upload/download.
 - **Server SDK (`pkg/rex/server`)** — implement a custom Rex-compatible server to plug your own terminal multiplexer, container runtime, or agent host directly into Rex.app and the `rex` CLI.
 
-> Follows **Rex 1.1.0-preview.2** (API revisions `7..64`, schema in `pkg/rex/api/rex-help.json`). All packages under `pkg/rex` have zero internal Herdrex dependencies and only require `github.com/coder/websocket` (plus `github.com/google/uuid` for `pkg/rex/server`).
+> Follows **Rex 1.1.0-preview.4** (API revisions `7..69`, schema in `pkg/rex/api/rex-help.json`). All packages under `pkg/rex` have zero internal Herdrex dependencies and only require `github.com/coder/websocket` (plus `github.com/google/uuid` for `pkg/rex/server`).
 
 ## Packages
 
 | Package | Role |
 | --- | --- |
 | `pkg/rex` | Wire protocol constants, `*rex.Error`, `rex.IsErrorCode`, message envelopes, and simple `rex.View` helpers. |
-| `pkg/rex/api` | Schema-generated request/response structs, session & terminal block event payloads, `ParseEvent` / `ParseSessionEvent` / `ParseBlockEvent`, `Methods` table, and embedded `HelpJSON` / `TerminalCreatorJSON`. |
-| `pkg/rex/client` | Rex control & data client (`Dial`, `DialEnv`, reconnect, bounded/optional events, 12 categorized typed sub-objects, terminal streams & resume, bytes upload/download). |
+| `pkg/rex/api` | Schema-generated request/response structs, session & terminal block event payloads, `ParseEvent` / `ParseSessionEvent` / `ParseBlockEvent`, `Methods` table, and embedded `HelpJSON` / `TerminalCreatorJSON` / `ViewerCreatorJSON` / `ViewerBlockAPIJSON`. |
+| `pkg/rex/client` | Rex control & data client (`Dial`, `DialEnv`, reconnect, bounded/optional events, 13 categorized typed sub-objects, terminal streams & resume, bytes upload/download). |
 | `pkg/rex/server` | Rex HTTP/WebSocket server (`/api/control`, `/api/data`, `/api/help`, `/llms.txt`), `Backend` interface, `Unsupported` default embedding, `NewWithBackend` / `Register`, middleware, typed event emitters, `slog.Logger`, and `PrincipalFunc`. |
 | `pkg/rex/termstream` | `rex.data.terminal.v1` binary handshake frames, nonce-authenticated APC control messages (`resize`, `theme`, `child_exited`), streaming `Decoder`, and embedded `BlankSnapshot`. |
 | `pkg/rex/termcodec` | Rex terminal input/output codec: encodes Rex key/chord/mouse/wheel/paste events into VT/xterm PTY bytes, tracks DECSET mouse/paste modes, parses streaming OSC 52 clipboard writes, and formats ANSI output to plain text or HTML. |
@@ -24,7 +24,7 @@ It provides two halves backed by one schema-generated type contract:
 
 ### Connect & Call Typed APIs
 
-`client.Conn` exposes 12 categorized sub-objects covering the full Rex control API and terminal block methods:
+`client.Conn` exposes 13 categorized sub-objects covering the full Rex control API and terminal and viewer block methods:
 
 | Sub-object | Scope |
 | --- | --- |
@@ -39,7 +39,8 @@ It provides two halves backed by one schema-generated type contract:
 | `c.Client` | `List`, `SetLabel`, `Key`, `Keymap`, `Action`, `Perform`, `Reply`, `Inspect`, `SetScript`, `UndoClose` |
 | `c.Hosts` | `List`, `Put`, `Remove` |
 | `c.Target` | `Resolve`, `Complete` |
-| `c.Terminals` | All 20 `com.superlogical.terminal.*` block methods (`Write`, `Resize`, `Format`, `Pwd`, `Title`, `Process`, `UploadBegin`, `DownloadBegin`, …) plus `Stream` and `Resume` |
+| `c.Terminals` | All 22 `com.superlogical.terminal.*` block methods (`Write`, `Input`, `Drop`, `Resize`, `Format`, `Pwd`, `Title`, `Process`, `UploadBegin`, `DownloadBegin`, …) plus `Stream` and `Resume` |
+| `c.Viewers` | All 32 `com.superlogical.viewer.*` block methods (`Open`, `Drop`, `Shortcuts`, `ShowView`, `Filter`, the 10 scroll methods, `ToggleWrap`, …) |
 
 ```go
 package main
@@ -222,7 +223,7 @@ func main() {
 - **HTTP endpoints**: `/api/control` (`rex.control.v1`), `/api/data` (`rex.data.terminal.v1` and `rex.data.bytes.v1`), `/api/help`, and `/llms.txt`.
 - **Browser protection**: rejects browser handshakes (requests with an `Origin` header) whose `Host` is not an IP address or `localhost` / `*.localhost` (Unix socket connections are exempt).
 - **Protocol lifecycle**: `hello`/`welcome` revision negotiation, per-connection serialized requests, per-connection `outbox` with monotonic event `seq`, oversize `event_dropped` replacement, slow-client 8 MiB backpressure disconnect, 60s client reconnect recovery, and 5-minute idempotency caching (`idempotency_key`).
-- **Built-in methods**: `server.whoami`, `client.list`, `client.set_label`, `session.detach`, `data.connect`, `help.all`, plus `block.method` and top-level `com.superlogical.terminal.*` dispatch.
+- **Built-in methods**: `server.whoami`, `client.list`, `client.set_label`, `session.detach`, `data.connect`, `help.all`, plus `block.method` and the top-level `com.superlogical.terminal.*` and `com.superlogical.viewer.*` dispatch.
 - **Extensibility**: `server.WithMiddleware(...)` wraps control handlers, `server.WithHelp(...)` overrides the `/api/help` schema document, `srv.Handle(...)` adds custom methods, and `srv.UploadTicket` / `srv.DownloadTicket` mint one-time data tickets.
 
 See [example_test.go](example_test.go) for a runnable end-to-end server + client example.
@@ -327,4 +328,4 @@ Schema types, client sub-objects, and server interfaces/dispatch tables are gene
 tools/apidoc/update-rex.sh /path/to/rex
 ```
 
-This starts an isolated throwaway Rex server (leaving any running Rex server untouched), exports its schema, and regenerates `pkg/rex/{api,client,server}`.
+This starts an isolated throwaway Rex server (leaving any running Rex server untouched), exports its schema, and regenerates `pkg/rex/{api,client,server}` plus `internal/backend/aliases_gen.go`.

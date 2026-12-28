@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/elonnzhang/herdrex/pkg/herdr"
 	"github.com/elonnzhang/herdrex/pkg/herdr/internal/wire"
@@ -48,6 +49,39 @@ func sent(t *testing.T, send func(*Conn) error) []byte {
 		t.Fatalf("%d bytes after the frame", r.buf.Len())
 	}
 	return p
+}
+
+// sentAll calls send on a recording Conn and returns the payload of every
+// frame it wrote, in order.
+func sentAll(t *testing.T, send func(*Conn) error) [][]byte {
+	t.Helper()
+	var r recorder
+	if err := send(&Conn{c: &r}); err != nil {
+		t.Fatal(err)
+	}
+	var out [][]byte
+	for r.buf.Len() > 0 {
+		p, err := wire.ReadFrame(&r.buf, MaxFrame)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// inputData decodes one Input frame and returns its data.
+func inputData(t *testing.T, p []byte) []byte {
+	t.Helper()
+	d := wire.NewDec(p)
+	if tag := d.U32(); tag != cInput {
+		t.Fatalf("frame is message %d, want input", tag)
+	}
+	b := d.Bytes()
+	if err := d.Done(); err != nil {
+		t.Fatalf("input frame: %v", err)
+	}
+	return b
 }
 
 func TestHelloEncoding(t *testing.T) {
@@ -159,7 +193,6 @@ func TestSendRejects(t *testing.T) {
 		send func(*Conn) error
 		too  bool // ErrTooLarge
 	}{
-		{"Input", func(c *Conn) error { return c.Input(big[:MaxInput+1]) }, true},
 		{"ClipboardImage", func(c *Conn) error { return c.ClipboardImage("png", big) }, true},
 		{"Scroll frame", func(c *Conn) error {
 			return c.Scroll(Scroll{Source: PageKey, Input: make([]byte, wire.MaxGraphicsFrame)})
@@ -188,6 +221,66 @@ func TestSendRejects(t *testing.T) {
 	}
 	if p := sent(t, func(c *Conn) error { return c.ClipboardImage("png", big[:MaxClipboardImage]) }); len(p) != 2+4+5+MaxClipboardImage {
 		t.Errorf("ClipboardImage of MaxClipboardImage bytes sent %d", len(p))
+	}
+}
+
+// TestInputSplitsLongPaste checks that a bracketed paste over Herdr's limit
+// arrives as several complete pastes that together hold the pasted text
+// unchanged. 2 MiB is the most text a terminal.drop pastes.
+func TestInputSplitsLongPaste(t *testing.T) {
+	text := strings.Repeat("é", 1<<19) // 2 MiB of two-byte runes
+	frames := sentAll(t, func(c *Conn) error { return c.Input([]byte(pasteStart + text + pasteEnd)) })
+	if len(frames) < 2 {
+		t.Fatalf("a 2 MiB paste came in %d frames, want more than one", len(frames))
+	}
+	var got strings.Builder
+	for i, p := range frames {
+		b := inputData(t, p)
+		if len(b) > MaxInput {
+			t.Errorf("frame %d holds %d bytes, over Herdr's %d", i, len(b), MaxInput)
+		}
+		// Each frame is exactly one bracketed paste: Herdr passes it as a
+		// paste, not as typed bytes with the markers in them.
+		inner, ok := strings.CutPrefix(string(b), pasteStart)
+		if !ok || !strings.HasSuffix(inner, pasteEnd) {
+			t.Fatalf("frame %d is not one bracketed paste", i)
+		}
+		inner = strings.TrimSuffix(inner, pasteEnd)
+		if strings.Contains(inner, pasteEnd) {
+			t.Errorf("frame %d holds an end marker inside the paste", i)
+		}
+		got.WriteString(inner)
+	}
+	if got.String() != text {
+		t.Errorf("the frames hold %d bytes of text, want %d", got.Len(), len(text))
+	}
+}
+
+// TestInputSplitsLongInput checks that input over the limit that is not a
+// paste is sent in pieces within the limit, at rune boundaries.
+func TestInputSplitsLongInput(t *testing.T) {
+	data := []byte(strings.Repeat("é", 3<<18)) // 1.5 MiB
+	var r recorder
+	if err := (&Conn{c: &r}).Input(data); err != nil {
+		t.Fatal(err)
+	}
+	var got []byte
+	for r.buf.Len() > 0 {
+		p, err := wire.ReadFrame(&r.buf, MaxFrame)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := inputData(t, p)
+		if len(b) > MaxInput {
+			t.Errorf("a frame holds %d bytes, over Herdr's %d", len(b), MaxInput)
+		}
+		if !utf8.Valid(b) {
+			t.Errorf("a frame of %d bytes splits a rune", len(b))
+		}
+		got = append(got, b...)
+	}
+	if !bytes.Equal(got, data) {
+		t.Errorf("the frames hold %d bytes, want %d", len(got), len(data))
 	}
 }
 

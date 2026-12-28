@@ -128,9 +128,12 @@ func Run(ctx context.Context, term Term, items []Item, index int, control string
 			}
 			req.done <- callResult{result: res, closeViewer: closeViewer, err: err}
 		case <-escWait.C:
-			if string(pending) == "\x1b" {
+			if len(pending) > 0 {
+				// A lone escape is the escape key; a cut-off escape sequence
+				// or rune is dropped so it cannot swallow the next key.
+				lone := string(pending) == "\x1b"
 				pending = nil
-				if v.Key("escape") {
+				if lone && v.Key("escape") {
 					return nil
 				}
 				draw()
@@ -148,8 +151,20 @@ func Run(ctx context.Context, term Term, items []Item, index int, control string
 			}
 			if len(pending) > 0 {
 				escWait.Reset(30 * time.Millisecond)
+			} else {
+				stopTimer(escWait)
 			}
 			draw()
+		}
+	}
+}
+
+// stopTimer stops t and drains its channel if it has already fired.
+func stopTimer(t *time.Timer) {
+	if !t.Stop() {
+		select {
+		case <-t.C:
+		default:
 		}
 	}
 }
@@ -175,16 +190,6 @@ type callResult struct {
 	result      any
 	closeViewer bool
 	err         error
-}
-
-// sanitize is s without control characters, for a terminal title.
-func sanitize(s string) string {
-	return strings.Map(func(r rune) rune {
-		if r < 0x20 || r == 0x7f {
-			return -1
-		}
-		return r
-	}, s)
 }
 
 // signalResized is a channel that delivers sig.

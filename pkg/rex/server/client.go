@@ -391,6 +391,21 @@ func (s *Server) sessionDetach(ctx context.Context, c *Client, payload json.RawM
 // in ? to say the schema allows null. An absent or null payload is an empty
 // object.
 func decode(raw json.RawMessage, v any, required ...string) error {
+	return decodeWith(raw, v, func(name string) error {
+		return badRequest(name + " is required")
+	}, required...)
+}
+
+// decodeSchema reads raw into v like decode, but reports a missing required
+// field the way Rex 1.1.0-preview.4 validates a viewer action's input:
+// validating input: validating root: required: missing properties: ["name"].
+func decodeSchema(raw json.RawMessage, v any, required ...string) error {
+	return decodeWith(raw, v, func(name string) error {
+		return badRequest(fmt.Sprintf(`validating input: validating root: required: missing properties: [%q]`, name))
+	}, required...)
+}
+
+func decodeWith(raw json.RawMessage, v any, missing func(string) error, required ...string) error {
 	if isNull(raw) {
 		raw = json.RawMessage("{}")
 	}
@@ -403,7 +418,7 @@ func decode(raw json.RawMessage, v any, required ...string) error {
 			name, mayBeNull := strings.CutSuffix(k, "?")
 			val, ok := fields[name]
 			if !ok {
-				return badRequest(name + " is required")
+				return missing(name)
 			}
 			if !mayBeNull && isNull(val) {
 				return badRequest(name + " must not be null")

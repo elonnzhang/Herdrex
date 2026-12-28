@@ -23,7 +23,7 @@ func TestDecodeKeys(t *testing.T) {
 		{"\x1b[", nil, "\x1b["},
 		{"é", []string{"é"}, ""},
 		{"\xc3", nil, "\xc3"},
-		{"\x03", []string{"q"}, ""},
+		{"\x03", []string{"ctrl+c"}, ""},
 	} {
 		keys, rest := decodeKeys([]byte(test.in))
 		if !slices.Equal(keys, test.keys) || string(rest) != test.rest {

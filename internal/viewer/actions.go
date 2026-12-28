@@ -121,16 +121,12 @@ func (v *Viewer) applicableLocked(method string) bool {
 		if !inList {
 			return false
 		}
-		es := v.entries(b)
-		if len(es) == 0 {
-			return false
+		if e, ok := v.selected(b); ok {
+			return e.dir && b.mime == "inode/directory"
 		}
-		if v.sel < 0 {
-			return true
-		}
-		return v.sel < len(es) && es[v.sel].dir && b.mime == "inode/directory"
+		return len(v.entries(b)) > 0
 	case "go_parent":
-		return inList && (v.sel >= 0 || len(v.stack) > 0)
+		return inList && (v.sel >= 0 || v.pinPath != "" || len(v.stack) > 0)
 	case "toggle_hex":
 		return indexOf(d.views, viewHex) >= 0
 	case "toggle_wrap", "toggle_line_numbers":
@@ -239,77 +235,84 @@ func (v *Viewer) Do(method string, args json.RawMessage) (result any, closeViewe
 				return nil, false, &ErrConflict{Reason: "This is the last item."}
 			}
 			v.sel++
+			v.pinPath = ""
 			v.view, v.forcedInfo, v.top, v.left = 0, false, 0, 0
 			return nil, false, nil
 		}
-		if v.index >= len(v.items)-1 {
+		ids := v.itemIndices()
+		i := nextIn(ids, v.index)
+		if i < 0 {
 			return nil, false, &ErrConflict{Reason: "This is the last item."}
 		}
-		v.index++
-		v.reset()
+		v.index = i
+		v.resetView()
 	case "select_previous":
 		if inList {
 			if v.sel <= 0 {
 				return nil, false, &ErrConflict{Reason: "This is the first item."}
 			}
 			v.sel--
+			v.pinPath = ""
 			v.view, v.forcedInfo, v.top, v.left = 0, false, 0, 0
 			return nil, false, nil
 		}
-		if v.index <= 0 {
+		ids := v.itemIndices()
+		i := prevIn(ids, v.index)
+		if i < 0 {
 			return nil, false, &ErrConflict{Reason: "This is the first item."}
 		}
-		v.index--
-		v.reset()
+		v.index = i
+		v.resetView()
 	case "select_first":
 		if inList {
 			if len(v.entries(b)) > 0 {
-				v.sel = 0
+				v.sel, v.pinPath = 0, ""
 				v.view, v.forcedInfo, v.top, v.left = 0, false, 0, 0
 			}
 			return nil, false, nil
 		}
-		if v.index != 0 {
-			v.index = 0
-			v.reset()
+		if ids := v.itemIndices(); len(ids) > 0 && v.index != ids[0] {
+			v.index = ids[0]
+			v.resetView()
 		}
 	case "select_last":
 		if inList {
 			if es := v.entries(b); len(es) > 0 {
-				v.sel = len(es) - 1
+				v.sel, v.pinPath = len(es)-1, ""
 				v.view, v.forcedInfo, v.top, v.left = 0, false, 0, 0
 			}
 			return nil, false, nil
 		}
-		if len(v.items) > 0 && v.index != len(v.items)-1 {
-			v.index = len(v.items) - 1
-			v.reset()
+		if ids := v.itemIndices(); len(ids) > 0 && v.index != ids[len(ids)-1] {
+			v.index = ids[len(ids)-1]
+			v.resetView()
 		}
 	case "toggle_navigator":
 		v.list = !v.list
 	case "filter":
-		v.filter = filterText
+		v.setFilter(b, filterText)
 		v.typing = false
 		v.list = true
 	case "clear_filter":
-		v.filter = ""
+		v.setFilter(b, "")
 		v.typing = false
 	case "open_entry":
-		es := v.entries(b)
-		if v.sel < 0 {
-			v.sel = 0
-			v.view, v.forcedInfo, v.top, v.left = 0, false, 0, 0
-		} else if v.sel < len(es) && es[v.sel].dir && b.mime == "inode/directory" {
-			v.stack = append(v.stack, load(Item{Kind: "directory", Path: es[v.sel].path}))
-			v.sel, v.view, v.forcedInfo, v.top, v.left = -1, 0, false, 0, 0
+		if e, ok := v.selected(b); ok {
+			if e.dir && b.mime == "inode/directory" {
+				v.stack = append(v.stack, v.entryDoc(b, e))
+				v.filter = ""
+				v.sel, v.pinPath, v.view, v.forcedInfo, v.top, v.left = -1, "", 0, false, 0, 0
+			}
+		} else if es := v.entries(b); len(es) > 0 {
+			v.sel, v.pinPath, v.view, v.forcedInfo, v.top, v.left = 0, "", 0, false, 0, 0
 		}
 	case "go_parent":
 		switch {
-		case v.sel >= 0:
-			v.sel, v.view, v.forcedInfo, v.top, v.left = -1, 0, false, 0, 0
+		case v.sel >= 0 || v.pinPath != "":
+			v.sel, v.pinPath, v.view, v.forcedInfo, v.top, v.left = -1, "", 0, false, 0, 0
 		case len(v.stack) > 0:
 			v.stack = v.stack[:len(v.stack)-1]
-			v.view, v.forcedInfo, v.top, v.left = 0, false, 0, 0
+			v.filter, v.sel, v.pinPath, v.view, v.forcedInfo, v.top, v.left = "", -1, "", 0, false, 0, 0
 		}
 	case "next_view":
 		v.forcedInfo = false
@@ -349,6 +352,7 @@ func (v *Viewer) Do(method string, args json.RawMessage) (result any, closeViewe
 		v.details = !v.details
 	case "toggle_wrap":
 		v.wrap = !v.wrap
+		v.top = 0
 		if v.wrap {
 			v.left = 0
 		}
@@ -378,7 +382,7 @@ func (v *Viewer) Do(method string, args json.RawMessage) (result any, closeViewe
 		v.left += halfWidth
 	case "reload":
 		delete(v.docs, v.index)
-		v.stack, v.sel, v.forcedInfo, v.top, v.left = nil, -1, false, 0, 0
+		v.stack, v.sel, v.pinPath, v.forcedInfo, v.top, v.left = nil, -1, "", false, 0, 0
 	}
 	return nil, false, nil
 }

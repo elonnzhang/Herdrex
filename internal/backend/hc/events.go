@@ -144,7 +144,13 @@ func (b *Backend) sendStatusChanges(prev, cur *World) {
 	for _, s := range cur.Sessions {
 		for _, win := range s.Windows {
 			for _, cb := range win.Blocks {
+				if b.isViewer(cb.Terminal) {
+					continue // a viewer has no process or status of its own
+				}
 				ob := prev.ByAddr[cb.Addr]
+				if ob != nil && b.isViewer(ob.Terminal) {
+					continue
+				}
 				if ob == nil || ob.Terminal.Status == cb.Terminal.Status {
 					continue
 				}

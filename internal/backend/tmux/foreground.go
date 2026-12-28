@@ -173,6 +173,10 @@ func (b *Backend) WatchForegrounds(ctx context.Context) {
 			if !attached[p.SessionID] || p.Dead {
 				continue
 			}
+			// A viewer has no process for Rex to follow.
+			if b.viewerAddr(p.ID) {
+				continue
+			}
 			s := seen{p.PID, p.CurrentCommand}
 			now[p.ID] = s
 			if old, ok := last[p.ID]; all || !ok || old != s {

@@ -82,6 +82,10 @@ func (b *Backend) WatchForegrounds(ctx context.Context) {
 			if !attached[p.WorkspaceID] {
 				continue
 			}
+			// A viewer has no process for Rex to follow.
+			if b.viewerSocket(p) != "" {
+				continue
+			}
 			s := last[p.ID]
 			g := 0
 			if b.Files == nil && s.shell > 0 {

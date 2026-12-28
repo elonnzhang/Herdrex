@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -58,6 +59,47 @@ func TestDecodeRequiredAndNullable(t *testing.T) {
 	}
 	if err := decode(json.RawMessage(`{}`), &p, "block_id"); !rex.IsErrorCode(err, rex.CodeBadRequest) {
 		t.Fatalf("missing required field accepted: %v", err)
+	}
+}
+
+// decodeSchema reports a missing required field as Rex 1.1.0-preview.4's
+// viewer input validation does, while keeping decode's other errors.
+func TestDecodeSchemaRequired(t *testing.T) {
+	var p struct {
+		Text string `json:"text"`
+	}
+	var re *rex.Error
+	err := decodeSchema(json.RawMessage(`{}`), &p, "text")
+	if want := `validating input: validating root: required: missing properties: ["text"]`; !errors.As(err, &re) || re.Code != rex.CodeBadRequest || re.Message != want {
+		t.Fatalf("decodeSchema {} = %v, want %q", err, want)
+	}
+	err = decodeSchema(json.RawMessage(`{"text":null}`), &p, "text")
+	if !errors.As(err, &re) || re.Message != "text must not be null" {
+		t.Fatalf("decodeSchema null = %v, want text must not be null", err)
+	}
+	if err := decodeSchema(json.RawMessage(`{"text":"alp"}`), &p, "text"); err != nil || p.Text != "alp" {
+		t.Fatalf("decodeSchema valid = %q, %v", p.Text, err)
+	}
+}
+
+// Required fields outside the viewer action methods still report decode's
+// own wording.
+func TestRequiredFieldKeepsDecodeWording(t *testing.T) {
+	srv, err := NewWithBackend(&miniHost{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs := httptest.NewServer(srv)
+	t.Cleanup(hs.Close)
+	conn, err := client.Dial(t.Context(), hs.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	var re *rex.Error
+	err = conn.Call(t.Context(), "session.attach", map[string]any{}, nil)
+	if !errors.As(err, &re) || re.Code != rex.CodeBadRequest || re.Message != "session_id is required" {
+		t.Fatalf("session.attach {} = %v, want bad_request: session_id is required", err)
 	}
 }
 

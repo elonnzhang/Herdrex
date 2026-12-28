@@ -32,6 +32,7 @@ type Viewer struct {
 	// In a folder or archive: the entry stepped into, or -1, and the
 	// folders stepped into below it.
 	sel           int
+	pinPath       string // path of a stepped-into entry the filter excludes
 	stack         []*doc
 	filter        string
 	typing        bool // the filter is being typed
@@ -62,7 +63,14 @@ func (v *Viewer) open(items []Item, index int) {
 
 // reset goes back to the top of the item shown, in its first view.
 func (v *Viewer) reset() {
-	v.view, v.prevView, v.forcedInfo, v.top, v.left, v.sel, v.stack, v.filter, v.typing, v.showShortcuts = 0, 0, false, 0, 0, -1, nil, "", false, false
+	v.resetView()
+	v.filter = ""
+}
+
+// resetView goes back to the top of the item shown, in its first view, and
+// keeps the filter.
+func (v *Viewer) resetView() {
+	v.view, v.prevView, v.forcedInfo, v.top, v.left, v.sel, v.pinPath, v.stack, v.typing, v.showShortcuts = 0, 0, false, 0, 0, -1, "", nil, false, false
 }
 
 // cur is the doc of the item shown, read on first use.
@@ -87,26 +95,134 @@ func (v *Viewer) base() *doc {
 	return v.cur()
 }
 
+// selected is the entry stepped into below b, if any.
+func (v *Viewer) selected(b *doc) (entry, bool) {
+	es := v.entries(b)
+	if v.sel >= 0 && v.sel < len(es) {
+		return es[v.sel], true
+	}
+	if v.pinPath != "" {
+		for _, e := range b.entries {
+			if e.path == v.pinPath {
+				return e, true
+			}
+		}
+	}
+	return entry{}, false
+}
+
+// stepped reports whether an entry of b is stepped into.
+func (v *Viewer) stepped(b *doc) bool {
+	_, ok := v.selected(b)
+	return ok
+}
+
 // shown is the doc whose content fills the view: the entry stepped into,
 // or the base.
 func (v *Viewer) shown() *doc {
 	b := v.base()
-	es := v.entries(b)
-	if v.sel < 0 || v.sel >= len(es) {
-		return b
+	if e, ok := v.selected(b); ok {
+		return v.entryDoc(b, e)
 	}
-	return v.entryDoc(b, es[v.sel])
+	return b
 }
 
 func (v *Viewer) entryDoc(b *doc, e entry) *doc {
+	if d := b.entryDocs[e.path]; d != nil {
+		return d
+	}
+	var d *doc
 	if b.mime == "inode/directory" {
 		kind := "file"
 		if e.dir {
 			kind = "directory"
 		}
-		return load(Item{Kind: kind, Path: e.path})
+		d = load(Item{Kind: kind, Path: e.path})
+	} else {
+		d = b.entryDoc(e)
 	}
-	return b.entryDoc(e)
+	if b.entryDocs == nil {
+		b.entryDocs = map[string]*doc{}
+	}
+	b.entryDocs[e.path] = d
+	return d
+}
+
+// setFilter changes the filter while keeping the currently shown entry
+// stepped into or pinned when the filter excludes it.
+func (v *Viewer) setFilter(b *doc, filter string) {
+	var path string
+	if e, ok := v.selected(b); ok {
+		path = e.path
+	}
+	v.filter = filter
+	v.sel, v.pinPath = -1, ""
+	if path == "" {
+		return
+	}
+	for i, e := range v.entries(b) {
+		if e.path == path {
+			v.sel = i
+			return
+		}
+	}
+	for _, e := range b.entries {
+		if e.path == path {
+			v.pinPath = path
+			return
+		}
+	}
+}
+
+// itemIndices are the indices of the items whose names match the filter.
+func (v *Viewer) itemIndices() []int {
+	if len(v.items) == 0 {
+		return nil
+	}
+	if v.filter == "" {
+		out := make([]int, len(v.items))
+		for i := range out {
+			out[i] = i
+		}
+		return out
+	}
+	lower := strings.ToLower(v.filter)
+	var out []int
+	for i, it := range v.items {
+		if strings.Contains(strings.ToLower(it.Title()), lower) {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+func indexIn(ids []int, x int) int {
+	for i, id := range ids {
+		if id == x {
+			return i
+		}
+	}
+	return -1
+}
+
+// nextIn is the first id in ascending ids after x, or -1.
+func nextIn(ids []int, x int) int {
+	for _, id := range ids {
+		if id > x {
+			return id
+		}
+	}
+	return -1
+}
+
+// prevIn is the last id in ascending ids before x, or -1.
+func prevIn(ids []int, x int) int {
+	for i := len(ids) - 1; i >= 0; i-- {
+		if ids[i] < x {
+			return ids[i]
+		}
+	}
+	return -1
 }
 
 // entries are b's entries that match the filter.
@@ -141,24 +257,29 @@ func (v *Viewer) Key(k string) bool {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if v.typing {
+		b := v.base()
 		switch k {
 		case "enter", "escape":
 			v.typing = false
+		case "ctrl+c":
+			v.typing = false
+			v.setFilter(b, "")
 		case "backspace":
 			if r := []rune(v.filter); len(r) > 0 {
-				v.filter = string(r[:len(r)-1])
+				v.setFilter(b, string(r[:len(r)-1]))
 			}
+		case "space":
+			v.setFilter(b, v.filter+" ")
 		default:
 			if utf8.RuneCountInString(k) == 1 {
-				v.filter += k
+				v.setFilter(b, v.filter+k)
 			}
 		}
-		v.sel = -1
 		return false
 	}
 	if v.showShortcuts {
 		switch k {
-		case "?", "escape", "q":
+		case "?", "escape", "q", "ctrl+c":
 			v.showShortcuts = false
 		}
 		return false
@@ -170,11 +291,11 @@ func (v *Viewer) Key(k string) bool {
 	halfPage := max(v.height/2, 1)
 	halfWidth := max(v.width/2, 1)
 	switch k {
-	case "q":
+	case "q", "ctrl+c":
 		return true
 	case "escape":
 		if v.filter != "" {
-			v.filter = ""
+			v.setFilter(b, "")
 			return false
 		}
 		return true
@@ -208,6 +329,7 @@ func (v *Viewer) Key(k string) bool {
 		v.details = !v.details
 	case "w":
 		v.wrap = !v.wrap
+		v.top = 0
 		if v.wrap {
 			v.left = 0
 		}
@@ -219,31 +341,33 @@ func (v *Viewer) Key(k string) bool {
 		v.list = !v.list
 	case "R":
 		delete(v.docs, v.index)
-		v.stack, v.sel, v.forcedInfo, v.top, v.left = nil, -1, false, 0, 0
+		v.stack, v.sel, v.pinPath, v.forcedInfo, v.top, v.left = nil, -1, "", false, 0, 0
 	case "/":
 		if inList || len(v.items) > 1 {
-			v.typing, v.filter, v.list = true, "", true
+			v.setFilter(b, "")
+			v.typing, v.list = true, true
 		}
 	case "]", "[", "}", "{":
 		v.step(k, inList)
 	case "enter":
-		if inList && v.sel >= 0 {
-			if es := v.entries(b); v.sel < len(es) && es[v.sel].dir && b.mime == "inode/directory" {
-				v.stack = append(v.stack, load(Item{Kind: "directory", Path: es[v.sel].path}))
-				v.sel, v.view, v.forcedInfo, v.top, v.left = -1, 0, false, 0, 0
+		if e, ok := v.selected(b); ok {
+			if e.dir && inList && b.mime == "inode/directory" {
+				v.stack = append(v.stack, v.entryDoc(b, e))
+				v.filter = ""
+				v.sel, v.pinPath, v.view, v.forcedInfo, v.top, v.left = -1, "", 0, false, 0, 0
 			}
-		} else if inList && v.sel < 0 {
+		} else if inList {
 			if es := v.entries(b); len(es) > 0 {
-				v.sel, v.view, v.forcedInfo, v.top, v.left = 0, 0, false, 0, 0
+				v.sel, v.pinPath, v.view, v.forcedInfo, v.top, v.left = 0, "", 0, false, 0, 0
 			}
 		}
 	case "backspace":
 		switch {
-		case v.sel >= 0:
-			v.sel, v.view, v.forcedInfo, v.top, v.left = -1, 0, false, 0, 0
+		case v.sel >= 0 || v.pinPath != "":
+			v.sel, v.pinPath, v.view, v.forcedInfo, v.top, v.left = -1, "", 0, false, 0, 0
 		case len(v.stack) > 0:
 			v.stack = v.stack[:len(v.stack)-1]
-			v.view, v.forcedInfo, v.top, v.left = 0, false, 0, 0
+			v.filter, v.sel, v.pinPath, v.view, v.forcedInfo, v.top, v.left = "", -1, "", 0, false, 0, 0
 		}
 	case "down", "j":
 		v.top++
@@ -277,6 +401,7 @@ func (v *Viewer) step(k string, inList bool) {
 		if n == 0 {
 			return
 		}
+		v.pinPath = ""
 		switch k {
 		case "]":
 			v.sel = min(v.sel+1, n-1)
@@ -290,24 +415,31 @@ func (v *Viewer) step(k string, inList bool) {
 		v.view, v.forcedInfo, v.top, v.left = 0, false, 0, 0
 		return
 	}
-	n := len(v.items)
-	if n < 2 {
+	if len(v.items) < 2 {
 		return
 	}
-	i := v.index
+	ids := v.itemIndices()
+	if len(ids) == 0 {
+		return
+	}
+	next := v.index
 	switch k {
 	case "]":
-		i = min(i+1, n-1)
+		if i := nextIn(ids, v.index); i >= 0 {
+			next = i
+		}
 	case "[":
-		i = max(i-1, 0)
+		if i := prevIn(ids, v.index); i >= 0 {
+			next = i
+		}
 	case "}":
-		i = n - 1
+		next = ids[len(ids)-1]
 	case "{":
-		i = 0
+		next = ids[0]
 	}
-	if i != v.index {
-		v.index = i
-		v.reset()
+	if next != v.index {
+		v.index = next
+		v.resetView()
 	}
 }
 
@@ -325,6 +457,7 @@ func indexOf(xs []string, x string) int {
 func (v *Viewer) Screen(w, h int) []string {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	w, h = max(w, 0), max(h, 0)
 	if w < 10 || h < 3 {
 		return fit([]string{"…"}, w, h)
 	}
@@ -335,6 +468,7 @@ func (v *Viewer) Screen(w, h int) []string {
 	if v.view >= len(d.views) {
 		v.view = 0
 	}
+	stepped := v.stepped(b)
 
 	// The list column: a folder's or archive's entries, or several items.
 	var listLines []string
@@ -366,13 +500,13 @@ func (v *Viewer) Screen(w, h int) []string {
 			rows = append(rows, pad(cut(l, w), w))
 		}
 		rows = append(rows, pad("? or esc close shortcuts", w))
-		return rows
+		return sanitizeRows(rows)
 	}
 
 	var content []string
 	var right string
 	switch {
-	case listing(b) && v.sel < 0 && !v.forcedInfo && v.view == 0:
+	case listing(b) && !stepped && !v.forcedInfo && v.view == 0:
 		content = indent(cardLines(b), 1)
 		right = v.listRight(b)
 	default:
@@ -381,7 +515,7 @@ func (v *Viewer) Screen(w, h int) []string {
 			content = indent(content, 1)
 		}
 	}
-	if v.details && !(listing(b) && v.sel < 0 && !v.forcedInfo && v.view == 0) {
+	if v.details && !(listing(b) && !stepped && !v.forcedInfo && v.view == 0) {
 		content = withPanel(content, cardRows(d), contentW, bodyH)
 	}
 
@@ -403,6 +537,15 @@ func (v *Viewer) Screen(w, h int) []string {
 		}
 	}
 	rows = append(rows, pad(v.footer(b, d), w))
+	return sanitizeRows(rows)
+}
+
+// sanitizeRows removes terminal control characters from every row, keeping
+// its cell width because controls take no cells.
+func sanitizeRows(rows []string) []string {
+	for i, row := range rows {
+		rows[i] = sanitize(row)
+	}
 	return rows
 }
 
@@ -410,10 +553,17 @@ func (v *Viewer) headerLeft(b, d *doc) string {
 	switch {
 	case v.typing:
 		return "/" + v.filter
-	case listing(b) && v.sel >= 0:
-		return fmt.Sprintf("%s · %s · %d of %d", b.name, d.name, v.sel+1, len(v.entries(b)))
+	case listing(b) && v.stepped(b):
+		if v.sel >= 0 {
+			return fmt.Sprintf("%s · %s · %d of %d", b.name, d.name, v.sel+1, len(v.entries(b)))
+		}
+		return fmt.Sprintf("%s · %s", b.name, d.name)
 	case len(v.items) > 1:
-		return fmt.Sprintf("%s · %d of %d", d.name, v.index+1, len(v.items))
+		ids := v.itemIndices()
+		if pos := indexIn(ids, v.index); pos >= 0 {
+			return fmt.Sprintf("%s · %d of %d", d.name, pos+1, len(ids))
+		}
+		return d.name
 	}
 	return d.name
 }
@@ -433,12 +583,15 @@ func (v *Viewer) listLines(b *doc, width, height int) []string {
 		for _, e := range v.entries(b) {
 			names = append(names, e.name)
 		}
-		cur = v.sel
-	} else {
-		for _, it := range v.items {
-			names = append(names, it.Title())
+		if v.sel >= 0 && v.sel < len(names) {
+			cur = v.sel
 		}
-		cur = v.index
+	} else {
+		ids := v.itemIndices()
+		for _, i := range ids {
+			names = append(names, v.items[i].Title())
+		}
+		cur = indexIn(ids, v.index)
 	}
 	first := 0
 	if cur >= height {
@@ -491,17 +644,15 @@ func (v *Viewer) numbered(lines []string, w, h int, name string) ([]string, stri
 	if v.numbers {
 		textW = w - numW - 1
 	}
+	if v.wrap {
+		return v.numberedWrap(lines, max(textW, 1), max(h, 1), numW, name)
+	}
 	v.top = clamp(v.top, 0, max(len(lines)-h, 0))
 	var out []string
 	last := v.top
 	for i := v.top; i < len(lines) && len(out) < h; i++ {
 		text := expandTabs(lines[i])
-		var parts []string
-		if v.wrap {
-			parts = wrapCells(text, textW)
-		} else {
-			parts = []string{skipCells(text, v.left)}
-		}
+		parts := []string{skipCells(text, v.left)}
 		for j, p := range parts {
 			if len(out) >= h {
 				break
@@ -518,6 +669,68 @@ func (v *Viewer) numbered(lines []string, w, h int, name string) ([]string, stri
 		last = i
 	}
 	return out, fmt.Sprintf("%s  %s/%d", name, span(v.top+1, last+1), len(lines))
+}
+
+// numberedWrap is numbered in wrap mode, where top counts wrapped rows.
+func (v *Viewer) numberedWrap(lines []string, textW, h, numW int, name string) ([]string, string) {
+	total := 0
+	for _, l := range lines {
+		total += wrapCount(expandTabs(l), textW)
+	}
+	v.top = clamp(v.top, 0, max(total-h, 0))
+	var out []string
+	row := 0
+	firstLine, lastLine := -1, -1
+	for i, l := range lines {
+		parts := wrapCells(expandTabs(l), textW)
+		start := 0
+		if row+len(parts) <= v.top {
+			row += len(parts)
+			continue
+		}
+		if row < v.top {
+			start = v.top - row
+		}
+		row += len(parts)
+		for j := start; j < len(parts) && len(out) < h; j++ {
+			prefix := ""
+			if v.numbers {
+				prefix = strings.Repeat(" ", numW+1)
+				if j == start {
+					prefix = fmt.Sprintf("%*d ", numW, i+1)
+				}
+			}
+			out = append(out, prefix+cut(parts[j], textW))
+			if firstLine < 0 {
+				firstLine = i
+			}
+			lastLine = i
+		}
+		if len(out) >= h {
+			break
+		}
+	}
+	if firstLine < 0 {
+		firstLine, lastLine = len(lines)-1, len(lines)-1
+	}
+	return out, fmt.Sprintf("%s  %s/%d", name, span(firstLine+1, lastLine+1), len(lines))
+}
+
+// wrapCount is how many rows wrapCells(s, w) makes.
+func wrapCount(s string, w int) int {
+	if w <= 0 || cells(s) <= w {
+		return 1
+	}
+	rows, n := 1, 0
+	for _, r := range s {
+		rw := runeCells(r)
+		if n+rw > w {
+			rows++
+			n = 0
+		}
+		n += rw
+	}
+	return rows
 }
 
 func span(a, b int) string {
@@ -734,14 +947,17 @@ func (v *Viewer) footer(b, d *doc) string {
 	if listing(b) || len(v.items) > 1 {
 		keys = append(keys, "] next", "[ previous", "n list")
 	}
-	stepped := listing(b) && v.sel >= 0
+	stepped := listing(b) && v.stepped(b)
 	if stepped {
 		keys = append(keys, "backspace out")
-	} else if listing(b) {
+	} else if listing(b) || len(v.items) > 1 {
 		keys = append(keys, "/ filter")
 	}
 	views := d.views
-	cur := views[min(v.view, len(views)-1)]
+	cur := viewInfo
+	if !v.forcedInfo && len(views) > 0 {
+		cur = views[min(v.view, len(views)-1)]
+	}
 	if len(views) > 1 {
 		next := views[(v.view+1)%len(views)]
 		keys = append(keys, "tab "+next)
@@ -850,11 +1066,19 @@ func modeText(m fs.FileMode) string {
 var _ = time.Time{}
 
 func headerLine(left, right string, w int) string {
-	gap := w - cells(left) - cells(right)
-	if gap < 1 {
-		return cut(left, max(w-cells(right)-1, 0)) + " " + right
+	left, right = sanitize(left), sanitize(right)
+	if w <= 0 {
+		return ""
 	}
-	return left + strings.Repeat(" ", gap) + right
+	gap := w - cells(left) - cells(right)
+	if gap >= 1 {
+		return left + strings.Repeat(" ", gap) + right
+	}
+	if rc := cells(right); rc >= w {
+		return cut(right, w)
+	}
+	lw := w - cells(right) - 1
+	return pad(cut(left, lw), lw) + " " + right
 }
 
 func indent(lines []string, n int) []string {
@@ -869,6 +1093,7 @@ func indent(lines []string, n int) []string {
 }
 
 func fit(lines []string, w, h int) []string {
+	w, h = max(w, 0), max(h, 0)
 	out := make([]string, h)
 	for i := range h {
 		if i < len(lines) {
@@ -903,6 +1128,7 @@ func expandTabs(s string) string {
 
 // wrapCells cuts s into pieces of at most w cells.
 func wrapCells(s string, w int) []string {
+	s = sanitize(s)
 	if w <= 0 || cells(s) <= w {
 		return []string{s}
 	}

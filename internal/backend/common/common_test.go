@@ -797,6 +797,8 @@ func TestPairingAdmitValidation(t *testing.T) {
 		{"nothing", attached, "", map[string]any{}, rex.CodeBadRequest, needBlock},
 		{"no block missing device", attached, "", nil, rex.CodeBadRequest, needBlock},
 		{"bad forwarded_for", attached, "bogus", map[string]any{}, rex.CodeBadRequest, `forwarded_for: client ID must start with "client:": "bogus"`},
+		{"bad type device before forwarded_for", attached, "bogus", map[string]any{"device_id": 5}, rex.CodeBadRequest,
+			"json: cannot unmarshal number into Go struct field ServerPairingAdmitParams.device_id of type string"},
 		{"session unattached", unattached, "", map[string]any{"session_id": "s1"}, rex.CodeConflict, "stream is not attached to session s1"},
 		{"session only", attached, "", map[string]any{"session_id": "s1"}, rex.CodeBadRequest, "set session_id and block_id together, or neither"},
 		{"block only", attached, "", map[string]any{"block_id": "b1"}, rex.CodeBadRequest, "set session_id and block_id together, or neither"},

@@ -3,6 +3,9 @@ package hc
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/elonnzhang/herdrex/internal/backend"
 	hcctl "github.com/elonnzhang/herdrex/pkg/hc"
@@ -22,14 +25,52 @@ var (
 	_ backend.ViewerHost   = (*Backend)(nil)
 )
 
-// kindOf is what the block of hc terminal t is.
-func kindOf(t hcctl.Terminal) backend.Kind { return backend.KindOf(t.Labels[labelFlavor]) }
+// viewerSocket is the control socket of hc terminal t when t is a viewer this
+// backend makes, or "". A viewer is local, labeled as one, and answers on a
+// .sock directly in this backend's private ViewerDir; any other terminal is a
+// shell, whatever labels it carries.
+func (b *Backend) viewerSocket(t hcctl.Terminal) string {
+	if !b.ViewersEnabled() || t.MachineName() != "" || t.Labels[labelFlavor] != rex.ViewerFlavor {
+		return ""
+	}
+	sock := t.Labels[labelControl]
+	if !filepath.IsAbs(sock) || filepath.Dir(sock) != filepath.Clean(b.ViewerDir) || !strings.HasSuffix(sock, ".sock") {
+		return ""
+	}
+	if !privateViewerDir(b.ViewerDir) {
+		return ""
+	}
+	return sock
+}
 
-func isViewer(t hcctl.Terminal) bool { return t.Labels[labelFlavor] == rex.ViewerFlavor }
+// privateViewerDir reports whether dir is this user's alone, as PrepareViewer
+// requires it: a folder, not a link, that no one else may enter.
+func privateViewerDir(dir string) bool {
+	if dir == "" {
+		return false
+	}
+	fi, err := os.Lstat(dir)
+	if err != nil || !fi.IsDir() || fi.Mode().Perm()&0o077 != 0 {
+		return false
+	}
+	return ownedViewerDir(fi)
+}
+
+// kindOf is what the block of hc terminal t is.
+func (b *Backend) kindOf(t hcctl.Terminal) backend.Kind {
+	if b.viewerSocket(t) != "" {
+		return backend.ViewerKind
+	}
+	return backend.KindOf("")
+}
+
+func (b *Backend) isViewer(t hcctl.Terminal) bool { return b.viewerSocket(t) != "" }
 
 // ViewersHere reports whether hc's terminals run where Herdrex does: not
-// under --remote.
-func (b *Backend) ViewersHere() bool { return b.Files == nil }
+// under --remote, and not a host serving only a remote hc machine.
+func (b *Backend) ViewersHere() bool {
+	return b.Files == nil && (b.ScopeMachine == "" || b.ScopeMachine == "local")
+}
 
 // layoutOf reads a create request's layout, with viewer blocks too when
 // this backend makes them.
@@ -49,6 +90,26 @@ func (b *Backend) viewerSpawnSpec(ctx context.Context, blk backend.P, cwd string
 	}
 }
 
+func viewerOnMachineErr(machine string) error {
+	return rex.NewError(rex.CodeRefused, "a viewer runs only on the machine Herdrex runs on, not on "+machine, 403)
+}
+
+// checkViewerTarget refuses a layout with a viewer before any terminal
+// spawns when the layout's terminals would run on another machine, or when
+// this backend makes no viewers.
+func (b *Backend) checkViewerTarget(n backend.P, machine string) error {
+	if n == nil || !backend.HasViewerBlock(n) {
+		return nil
+	}
+	if machine != "" {
+		return viewerOnMachineErr(machine)
+	}
+	if !b.ViewersEnabled() {
+		return rex.NewError(rex.CodeNotFound, "no creator provides flavor "+rex.ViewerFlavor, 404)
+	}
+	return nil
+}
+
 // checkViewerMachine refuses a viewer on another machine than Herdrex's,
 // where neither its program nor its socket is.
 func (b *Backend) checkViewerMachine(spec spawnSpec, machine string) error {
@@ -56,7 +117,10 @@ func (b *Backend) checkViewerMachine(spec spawnSpec, machine string) error {
 		return nil
 	}
 	if machine != "" {
-		return rex.NewError(rex.CodeRefused, "a viewer runs only on the machine Herdrex runs on, not on "+machine, 403)
+		return viewerOnMachineErr(machine)
+	}
+	if !b.ViewersEnabled() {
+		return rex.NewError(rex.CodeNotFound, "no creator provides flavor "+rex.ViewerFlavor, 404)
 	}
 	return b.PrepareViewer()
 }
@@ -68,7 +132,7 @@ func (b *Backend) BlockCreator(ctx context.Context, _ *server.Client, t backend.
 	if err != nil {
 		return "", err
 	}
-	return w.ByAddr[addr].Kind.Creator, nil
+	return b.kindOf(w.ByAddr[addr].Terminal).Creator, nil
 }
 
 // BlockCreatorList lists the terminal and, where this backend makes them,
@@ -78,7 +142,11 @@ func (b *Backend) BlockCreatorList(ctx context.Context, c *server.Client) (*back
 	if err != nil {
 		return nil, err
 	}
-	return b.WithViewerCreator(res, b.IDs.HostID, c.Revision()), nil
+	rev := rex.APIRevision
+	if c != nil {
+		rev = c.Revision()
+	}
+	return b.WithViewerCreator(res, b.IDs.HostID, rev), nil
 }
 
 // ViewerSocket is the control socket of viewer block t.
@@ -87,7 +155,7 @@ func (b *Backend) ViewerSocket(ctx context.Context, t backend.BlockTarget) (stri
 	if err != nil {
 		return "", err
 	}
-	sock := w.ByAddr[addr].Terminal.Labels[labelControl]
+	sock := b.viewerSocket(w.ByAddr[addr].Terminal)
 	if sock == "" {
 		return "", rex.NewError(rex.CodeNotSupported, "the block is not a viewer", 400)
 	}

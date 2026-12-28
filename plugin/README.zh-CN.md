@@ -153,7 +153,7 @@ require("plugins.herdrex").setup({
 
 ## 适用客户端与限制
 
-- 已在 **Rex 1.0.1** 与 **1.1.0-preview.2** 的 **macOS**（`Rex.app` 与 `rex` CLI）与 **Linux**（`rex` CLI / Server）环境验证。
+- 适用于 **Rex 1.0.1** 与 **1.1.0 各 preview**（含 preview.4），已在 **macOS**（`Rex.app` 与 `rex` CLI）与 **Linux**（`rex` CLI / Server）环境验证。
 - 所有动作均在加载 `init.lua` 的本地 Rex Server 所在机器上执行，无论当前焦点在哪个远端 Session，启动、列出与停止的都是本机桥接。
 - `herdrex_herdr_tui` 只能在本地 Rex Server 所属的 Session 中调用（`ctx.server == nil`）。在远端 Host Session 或 `herdrex` 桥接出来的 Session 中调用会被拒绝，因为前者的 pane 运行在远端主机，后者本身就是 Herdr/`hc` pane，不支持嵌套启动。
 

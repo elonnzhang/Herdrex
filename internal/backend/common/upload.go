@@ -354,10 +354,12 @@ func (c *Common) dropUploads(clientID, sid string) {
 	})
 }
 
-// CloseUploads drops every upload in progress and removes the files they
-// stored. An implementation calls it when it shuts down.
+// CloseUploads drops every upload in progress and every drop waiting for
+// content, and removes the files they stored. An implementation calls it when
+// it shuts down.
 func (c *Common) CloseUploads() {
 	c.dropUploadsWhere(func(*uploadBatch) bool { return true })
+	c.closeDrops()
 }
 
 func (c *Common) abortUpload(u *uploadBatch, f *uploadFile, format string, args ...any) {

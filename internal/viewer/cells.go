@@ -5,11 +5,30 @@ import (
 	"unicode"
 )
 
+// isControl reports whether r is a terminal control character that must
+// never reach the terminal: C0, DEL or a C1 control.
+func isControl(r rune) bool {
+	return r < 0x20 || r == 0x7f || r >= 0x80 && r <= 0x9f
+}
+
+// sanitize is s without terminal control characters.
+func sanitize(s string) string {
+	if strings.IndexFunc(s, isControl) < 0 {
+		return s
+	}
+	return strings.Map(func(r rune) rune {
+		if isControl(r) {
+			return -1
+		}
+		return r
+	}, s)
+}
+
 // runeCells is how many terminal cells r takes: 0 for a combining or
 // control rune, 2 for a wide one, and 1 otherwise.
 func runeCells(r rune) int {
 	switch {
-	case r < 0x20 || r == 0x7f:
+	case isControl(r):
 		return 0
 	case unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Me, r) || r == 0x200b:
 		return 0
@@ -37,8 +56,9 @@ func cells(s string) int {
 	return n
 }
 
-// cut is s cut to at most w cells.
+// cut is s cut to at most w cells, without control characters.
 func cut(s string, w int) string {
+	s = sanitize(s)
 	if cells(s) <= w {
 		return s
 	}
@@ -66,6 +86,7 @@ func pad(s string, w int) string {
 
 // skipCells drops the first skip terminal cells of s.
 func skipCells(s string, skip int) string {
+	s = sanitize(s)
 	if skip <= 0 {
 		return s
 	}

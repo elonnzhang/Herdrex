@@ -65,7 +65,7 @@ func (b *Backend) TerminalWrite(ctx context.Context, _ *rexsvr.Client, t backend
 	if text, ok := pasted(p.Data); ok {
 		return res, b.pasteInput(ctx, pane, p.Data, text)
 	}
-	return res, b.call(ctx, "pane.send_text", map[string]any{"pane_id": pane, "text": p.Data}, nil)
+	return res, b.sendText(ctx, pane, p.Data)
 }
 
 func (b *Backend) TerminalTitle(ctx context.Context, _ *rexsvr.Client, t backend.BlockTarget) (*backend.TerminalTitleResult, error) {

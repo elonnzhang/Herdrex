@@ -45,6 +45,11 @@ func (b *Backend) readForegrounds(ctx context.Context, old, cur *jsonapi.Snapsho
 		before[p.ID] = p
 	}
 	for _, p := range cur.Panes {
+		// A viewer shows its file as its title; it has no foreground process
+		// for Rex to follow.
+		if b.viewerSocket(p) != "" {
+			continue
+		}
 		if o, ok := before[p.ID]; ok && (o.TerminalTitle != p.TerminalTitle || pwdOf(o) != pwdOf(p)) {
 			b.readForeground(ctx, p.ID)
 		}
@@ -62,6 +67,11 @@ func (b *Backend) sendStatusChanges(old, cur *jsonapi.Snapshot) {
 		before[p.ID] = p
 	}
 	for _, p := range cur.Panes {
+		// A viewer reports no agent: its program is not one, and it has no
+		// status or notification for Rex to pass on.
+		if b.viewerSocket(p) != "" {
+			continue
+		}
 		o, ok := before[p.ID]
 		if !ok || o.AgentStatus == p.AgentStatus {
 			continue

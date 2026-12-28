@@ -70,9 +70,53 @@ func (m *idempotency) put(k idemKey, result any) {
 }
 
 // principalKey names who made a call: the principal without the port of a
-// TCP peer, which changes with each connection.
+// TCP peer, which changes with each connection. A Tailscale principal is
+// named by its stable IDs, not its display: display repeats for tagged
+// devices and changes when a login is renamed. A tagged device is a machine,
+// so it is named by its node, with the stable node ID preferred over the
+// node's name, which changes on a rename.
 func principalKey(p map[string]any) string {
-	return fmt.Sprint(p["kind"], "|", p["transport"], "|", p["display"])
+	kind, transport, display := p["kind"], p["transport"], p["display"]
+	if kind != "tailscale" {
+		return fmt.Sprint(kind, "|", transport, "|", display)
+	}
+	// A numeric field reads as its decimal string, as the principal's values
+	// are strings.
+	uid := principalField(p, "user_id")
+	if !principalTagged(p) && uid != "" && uid != "0" {
+		return "tailscale|user:" + uid
+	}
+	if nodeID := principalField(p, "node_id"); nodeID != "" {
+		return "tailscale|node:" + nodeID
+	}
+	if node := principalField(p, "node"); node != "" {
+		return "tailscale|node:" + node
+	}
+	if uid != "" && uid != "0" {
+		return "tailscale|user:" + uid
+	}
+	// Not a principal this server builds; compare what it has.
+	return fmt.Sprint(kind, "|", transport, "|", display)
+}
+
+// principalTagged reports whether the principal is a tagged Tailscale device.
+// Any tag means a machine, not a person, even when an owning user is named.
+func principalTagged(p map[string]any) bool {
+	switch tags := p["tags"].(type) {
+	case []string:
+		return len(tags) > 0
+	case []any:
+		return len(tags) > 0
+	}
+	return false
+}
+
+// principalField reads one principal field as a string, "" when absent.
+func principalField(p map[string]any, name string) string {
+	if v := p[name]; v != nil {
+		return fmt.Sprint(v)
+	}
+	return ""
 }
 
 // HandleIdempotent registers a method that API revision rev added and that

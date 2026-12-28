@@ -20,6 +20,7 @@ var focusMoving = map[string]bool{
 	"session.focus_next_window":     true,
 	"session.focus_previous_window": true,
 	"session.new_split":             true,
+	"session.open_items":            true,
 	"session.new_window":            true,
 	"session.new_layer":             true,
 	"session.set_layer_state":       true,

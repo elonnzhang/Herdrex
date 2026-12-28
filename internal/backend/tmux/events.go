@@ -114,6 +114,11 @@ func (b *Backend) paneStatus(addr, payload string) {
 	if !ok {
 		return
 	}
+	// A viewer reports no agent: its program is not one, so it has no status
+	// or notification for Rex to pass on.
+	if b.viewerAddr(addr) {
+		return
+	}
 	b.mu.Lock()
 	w := b.world
 	_, had := b.statuses[addr]

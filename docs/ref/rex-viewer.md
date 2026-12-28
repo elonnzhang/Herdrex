@@ -216,20 +216,21 @@ viewer 上共用的终端方法：`pwd` 是 `{}`,`process` 是 `{"last_exit":nul
 
 三个后端共用 `internal/backend/viewers.go` 的 `backend.Viewers`,各自实现 `ViewerHost`(找出 viewer 的 socket、opener、建分屏、block 大小)。
 
-- viewer 是一个跑 `herdrex view --control SOCK -- PATH...` 的 pane。socket 在 `$TMPDIR/herdrex-UID/` 下，名字 12 个十六进制字符，避开 macOS 104 字节的限制。这个文件夹必须属于当前用户、权限 0700、不是符号链接，否则不建 viewer。
-- `viewer.open` 和 `viewer.drop` 经 socket 交给程序。drop 的内容存在 `SOCK.d`,程序关闭时删掉 socket 和 `SOCK.d`。被 SIGKILL 的 viewer 留下的，下一个 viewer 启动时清掉(socket 连不上且超过一分钟)。
-- `send` 的数据流由 `Common.DataUpload` 接收:终端 drop 的 ref 由 `common` 自己处理，其他 ref 交给 `ViewerDropUpload`。一次 viewer drop 最多收 256 MiB,超过算 1011。没人打开的 ref 一分钟后作废。
-- 只在本机做 viewer:`--remote` 下 `block_creator.list` 只有终端，远程机器上的 hc 终端做 opener 时拒绝为 `refused`。Windows 也不做。
+- viewer 是一个跑 `herdrex view --control SOCK` 的 pane。socket 在 `$TMPDIR/herdrex-UID/` 下，名字 12 个十六进制字符，避开 macOS 104 字节的限制。这个文件夹必须属于当前用户、权限 0700、不是符号链接，否则不建 viewer。
+- `session.open_items` 把完整 item（`kind`/`name`/`path` 和按 `name` 探测的 `mime`）以及先显示的 `index` 写在控制 socket 旁的清单文件 `SOCK.items`（权限 0600）；`herdrex view` 启动时读取后删掉它，`--index` 显式给出时覆盖清单里的 `index`。所有 item 都有 path 且路径总长（每项另计 1 字节）不超过 32 KiB 时，路径列表仍附在 `--` 之后以保持兼容；超过 32 KiB 或有 item 没有 path 时，argv 里不再有 `--` 和路径。清单写不进时：短路径列表已附在 argv 时 viewer 仍会启动并按这些路径显示（没有清单里的 `name` 和探测的 `mime`）；items 放不进 argv 时 `session.open_items` 在启动前返回 500 错误（`cannot write the viewer's items` 或 ViewerDir 不安全的错误），不会启动空 viewer。清单不存在时回退到 argv 路径（bridge 传入的路径保持原样，不含 `name`/`mime`）；清单读不出（不是不存在）或 JSON 损坏时 `herdrex view` 报错不启动。直接运行 `herdrex view FILE...` 时仍按原来的方式把相对路径转成绝对路径。
+- `viewer.open` 和 `viewer.drop` 经 socket 交给程序。drop 的内容存在 `SOCK.d`,程序关闭时删掉 socket 和 `SOCK.d`。被 SIGKILL 的 viewer 留下的，建下一个 viewer 前清掉：连不上且超过一分钟的 `.sock` 连同它的 `SOCK.d` 和 `SOCK.items` 一起删除；socket 已经不存在、自身超过一分钟的孤儿 `*.sock.d` 和 `*.sock.items` 也会删除（存在且一分钟内的不动）。
+- `send` 的数据流由 `Common.DataUpload` 接收:终端 drop 的 ref 由 `common` 自己处理，其他 ref 交给 `ViewerDropUpload`。一次 viewer drop 最多收 256 MiB,超过算 1011。全服务同时最多 64 个等待内容的 viewer drop ref（与终端的 64 个分开计），满了返回 `too_large`(413)。没人打开的 ref 一分钟后作废。显示成功的新 drop 会删除该 viewer 上一个 drop 的副本；失败、被取代或取消的 drop 立即删掉自己的副本；同一 viewer 的 drop 串行显示，不同 viewer 互不阻塞。因此每个 viewer 的 `SOCK.d` 稳态只保留当前显示的一个副本，`SOCK.d` 本身由 viewer 退出或启动时 sweep 删除。
+- 只在本机做 viewer:`--remote` 下 `block_creator.list` 只有终端，远程机器上的 hc 终端做 opener 时拒绝为 `refused`。viewer 只在 darwin/linux 上提供（需要 OpenTTY），其他系统（Windows、BSD 等）不宣告 viewer creator。
 - describe_block 的 api 用原生的方法，事件只列 Herdrex 会发的(去掉 progress_report、url_clicked)。
 - 原生的 `open_items` 在调用方本身是 block 时以它为 opener。Herdrex 的调用方都是外部 client,没有这种情况。
 
 ### hc
 
-viewer 是带 label `rex.flavor=com.superlogical.viewer.file` 和 `rex.viewer_control=SOCK` 的 hc 终端。
+viewer 是带 label `rex.flavor=com.superlogical.viewer.file` 和 `rex.viewer_control=SOCK` 的 hc 终端。桥接只在下面条件都满足时才把它当 viewer（否则一律是 shell）：本后端启用了 viewer（`ViewersEnabled`，即 `--remote` 之外、且不是只服务远端机器的 host）；终端在本机（没有 machine 名）；带 `rex.flavor=com.superlogical.viewer.file` label；`rex.viewer_control` 是绝对路径，直接位于本后端私有的 `ViewerDir` 下（`filepath.Dir(SOCK)` 等于 `ViewerDir`）并以 `.sock` 结尾；`ViewerDir` 属于当前用户、权限 0700、不是符号链接。`ViewerSocket` 走同一套校验。远端机器上的 hc 终端不是 viewer；`--remote` 下以及只服务远端机器的 host（包括 `--multi-host` 派生的远端机器实例）也不宣告 viewer creator。
 
 ### tmux
 
-- 新 pane 直接以 `herdrex view --control SOCK -- PATH...` 为命令启动，桥接从 `pane_start_command` 认出它：按 tmux 的引号规则(双引号、含 `"` 时用单引号、反斜杠、空串为 `''`)拆开，第一个参数是 `herdrex view`、`--control` 的 socket 在上面那个文件夹里且以 `.sock` 结尾才算。没用 pane option 标记，因为 option 要在 pane 建好后再设，中间有窗口能看到未标记的 pane。
+- 新 pane 直接以 `herdrex view --control SOCK` 为命令启动（`session.open_items` 时可能另带 `--index N` 和 `-- PATH...`，路径太多或有空路径时不再带 `--` 和路径；直接开 `path` 时带 `-- PATH`），桥接从 `pane_start_command` 认出它：按 tmux 的引号规则(双引号、含 `"` 时用单引号、反斜杠、空串为 `''`)拆开，`--` 之前有 `--control`、它后面的 socket 在上面那个文件夹里且以 `.sock` 结尾就算。没用 pane option 标记，因为 option 要在 pane 建好后再设，中间有窗口能看到未标记的 pane。
 - 桥接重启后照样认得出：`pane_start_command` 跟着 pane 走。
 - viewer 程序退出时 tmux 关掉 pane。
 
@@ -288,6 +289,7 @@ viewer 是带 label `rex.flavor=com.superlogical.viewer.file` 和 `rex.viewer_co
 
 ### Herdrex 的控制通道扩展
 
-- `internal/viewer/control.go` 保持 `open` 请求格式兼容，在单行 JSON 协议上增加 `method`/`args` 与带 `error_code`(`bad_request`/`conflict`/`refused`)及 `result` 的应答，由 `Viewer.Do` 和 `Viewer.Shortcuts` 在 `Run` 的主事件循环里串行执行。
+- `internal/viewer/control.go` 保持 `open` 请求格式兼容，在单行 JSON 协议上增加 `method`/`args` 与带 `error_code`(`bad_request`/`conflict`/`refused`)及 `result` 的应答；控制 socket 最多同时处理 16 个连接（`maxControlConns`，多的在监听队列等待），`Viewer.Do` 和 `Viewer.Shortcuts` 仍在 `Run` 的主事件循环里串行执行。
 - `close` 先把 `{}` 写回控制 socket，再通过回调信号通知主循环退出，避免进程提前退出导致调用方收不到应答。
-- `hc.Backend` 的 30 个 `ViewerHandler` 方法通过 `callViewer` 转发到控制 socket，`ViewerShowView` 和 `ViewerFilter` 在拨号前先做参数校验，与原生顺序一致。
+- `internal/backend/viewers.go` 的 `Viewers`(三后端共用)把 32 个 viewer 方法通过 `callViewer` 转发到控制 socket，`ViewerShowView` 和 `ViewerFilter` 在拨号前先做参数校验，与原生顺序一致。
+- `client.action` 支持 `com.superlogical.viewer.*` 块动作（如 `viewer.scroll_down`），按目标 block 的 creator 路由到 block 方法表；动作的 creator 与目标 block 不符（viewer 动作打到终端、终端动作打到 viewer）返回 `not_found`，服务端 Lua 动作仍返回 `not_supported`。

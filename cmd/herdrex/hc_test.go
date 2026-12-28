@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/elonnzhang/herdrex/internal/registry"
 	"github.com/elonnzhang/herdrex/pkg/hc"
+	rexproto "github.com/elonnzhang/herdrex/pkg/rex"
 	rexcli "github.com/elonnzhang/herdrex/pkg/rex/client"
 	"github.com/elonnzhang/herdrex/pkg/util"
 )
@@ -273,6 +275,29 @@ func TestRunHCAndMultiHostOffline(t *testing.T) {
 	}
 	if len(lsGPU.Sessions) != 1 || lsGPU.Sessions[0].Label != "train" {
 		t.Fatalf("gpu host sessions = %+v, want [train]", lsGPU.Sessions)
+	}
+
+	// A remote machine's host makes no viewers; the local host still does.
+	var creatorsGPU, creatorsLocal struct {
+		Creators []struct {
+			Name string `json:"name"`
+		} `json:"creators"`
+	}
+	if err := cGPU.Call(ctx, "block_creator.list", nil, &creatorsGPU); err != nil {
+		t.Fatal(err)
+	}
+	if len(creatorsGPU.Creators) != 1 || creatorsGPU.Creators[0].Name != rexproto.TerminalCreator {
+		t.Fatalf("gpu creators = %+v, want only %s", creatorsGPU.Creators, rexproto.TerminalCreator)
+	}
+	if err := cLocal.Call(ctx, "block_creator.list", nil, &creatorsLocal); err != nil {
+		t.Fatal(err)
+	}
+	var localNames []string
+	for _, c := range creatorsLocal.Creators {
+		localNames = append(localNames, c.Name)
+	}
+	if !slices.Contains(localNames, rexproto.ViewerCreator) {
+		t.Fatalf("local creators = %v, want %s", localNames, rexproto.ViewerCreator)
 	}
 
 	// Verify multiHostSupervisor TCP listener lifecycle via sup.sync + session.list.

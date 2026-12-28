@@ -186,6 +186,7 @@ func (c *Conn) SendData(ctx context.Context, ticket string, r io.Reader) error {
 		n, rerr := r.Read(buf)
 		if n > 0 {
 			if err := ws.Write(ctx, websocket.MessageBinary, buf[:n]); err != nil {
+				ws.CloseNow()
 				return streamEnd(<-ended)
 			}
 		}
@@ -197,6 +198,7 @@ func (c *Conn) SendData(ctx context.Context, ticket string, r io.Reader) error {
 		}
 	}
 	if err := ws.Write(ctx, websocket.MessageBinary, nil); err != nil {
+		ws.CloseNow()
 		return streamEnd(<-ended)
 	}
 	return streamEnd(<-ended)

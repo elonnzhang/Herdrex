@@ -53,8 +53,9 @@ type Common struct {
 
 	inputMu sync.Mutex // held while TerminalInput writes its parts
 
-	dropMu sync.Mutex
-	drops  map[string]dropRef // drops on terminals waiting for content, by ref
+	dropMu    sync.Mutex
+	drops     map[string]dropRef // drops on terminals waiting for content, by ref
+	dropBytes int                // bytes the drops hold, guarded by dropMu
 }
 
 type binder interface {
@@ -80,11 +81,13 @@ func (c *Common) bind(srv *server.Server, self server.Backend) {
 }
 
 // ClientGone releases what a disconnected client held: its blocks, which go
-// to the next waiting client, its pending client.perform calls, uploads and
-// sizes. An implementation that overrides it calls it too.
+// to the next waiting client, its pending client.perform calls, uploads,
+// drops waiting for content and sizes. An implementation that overrides it
+// calls it too.
 func (c *Common) ClientGone(cl *server.Client) {
 	c.failPerformFor(cl.ID)
 	c.dropUploads(cl.ID, "")
+	c.dropTermDrops(cl.ID, "")
 	c.release(cl, "", "disconnect")
 	c.mu.Lock()
 	delete(c.clientSession, cl.ID)
@@ -99,10 +102,12 @@ func (c *Common) ClientGone(cl *server.Client) {
 	c.mu.Unlock()
 }
 
-// ClientDetached releases the client's blocks and uploads in the session it
-// detached from. An implementation that overrides it calls it too.
+// ClientDetached releases the client's blocks, uploads and drops waiting for
+// content in the session it detached from. An implementation that overrides
+// it calls it too.
 func (c *Common) ClientDetached(cl *server.Client, sessionID string) {
 	c.dropUploads(cl.ID, sessionID)
+	c.dropTermDrops(cl.ID, sessionID)
 	c.release(cl, sessionID, "disown")
 	c.mu.Lock()
 	if c.clientSession[cl.ID] == sessionID {

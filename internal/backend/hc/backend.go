@@ -447,14 +447,14 @@ func (b *Backend) refreshAfter(ctx context.Context, t time.Duration) error {
 	if b.Files != nil {
 		localGit = nil
 	}
-	world := Resolve(list.Terminals, machines, b.ScopeMachine, b.homeDir(), localGit)
+	world := Resolve(list.Terminals, machines, b.ScopeMachine, b.homeDir(), localGit, b.viewerSocket)
 	b.asked = asked
 
 	exits := b.exits(ctx, prev, world)
 	// Read each new local process's paths and ancestors before the lock, so
 	// that the model finds them read.
 	for _, blk := range world.ByAddr {
-		if fg := blk.Terminal.Foreground; fg != nil && b.local(blk.Terminal) {
+		if fg := blk.Terminal.Foreground; fg != nil && b.local(blk.Terminal) && blk.Kind.Creator != rex.ViewerCreator {
 			b.Procs.Fill(&backend.Child{PID: int64(fg.PID), Name: fg.Name}, int64(blk.Terminal.PID))
 		}
 	}

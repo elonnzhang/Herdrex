@@ -10,9 +10,11 @@ import (
 	"math"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -222,8 +224,44 @@ func (b *Backend) spawnTerminal(ctx context.Context, machine string, spec spawnS
 	return addr, err
 }
 
+// removeViewerItems removes the items manifest ViewerArgv wrote beside the
+// control socket of the viewer spec starts, for a viewer that never read it.
+func removeViewerItems(spec spawnSpec) {
+	if spec.labels[labelFlavor] != rex.ViewerFlavor {
+		return
+	}
+	if sock := spec.labels[labelControl]; sock != "" {
+		os.Remove(backend.OpenItemsFile(sock))
+	}
+}
+
+// viewerControlSocket is the control socket of the viewer at hc terminal
+// addr, or "" when addr is not a viewer of this backend.
+func (b *Backend) viewerControlSocket(ctx context.Context, addr string) string {
+	term, err := b.HC.Get(ctx, addr)
+	if err != nil || term.MachineName() != "" || term.Labels[labelFlavor] != rex.ViewerFlavor {
+		return ""
+	}
+	sock := term.Labels[labelControl]
+	if sock == "" || filepath.Dir(sock) != filepath.Clean(b.ViewerDir) || !strings.HasSuffix(sock, ".sock") {
+		return ""
+	}
+	return sock
+}
+
+// killSpawned kills hc terminal addr and removes the items manifest beside
+// its socket, for a viewer killed before it read it.
+func (b *Backend) killSpawned(ctx context.Context, addr string) {
+	sock := b.viewerControlSocket(ctx, addr)
+	_ = b.HC.Kill(ctx, addr)
+	if sock != "" {
+		os.Remove(backend.OpenItemsFile(sock))
+	}
+}
+
 func (b *Backend) spawnTerminalFull(ctx context.Context, machine string, spec spawnSpec, labels map[string]string) (addr, cwd string, err error) {
 	if err := b.checkViewerMachine(spec, machine); err != nil {
+		removeViewerItems(spec)
 		return "", "", err
 	}
 	if len(spec.labels) > 0 {
@@ -262,12 +300,13 @@ func (b *Backend) spawnTerminalFull(ctx context.Context, machine string, spec sp
 		res, err = b.HC.Run(ctx, p)
 	}
 	if err != nil {
+		removeViewerItems(spec)
 		return "", "", hcError(err)
 	}
 	return cmp.Or(res.Address, res.ID), res.CWD, nil
 }
 
-func (b *Backend) fillLayout(ctx context.Context, c *server.Client, machine, winKey string, baseLabels map[string]string, addr string, n backend.P, fallbackCWD string) ([]string, [][2]string, error) {
+func (b *Backend) fillLayout(ctx context.Context, c *server.Client, machine, winKey string, baseLabels map[string]string, addr string, n backend.P, fallbackCWD string, spawned *[]string) ([]string, [][2]string, error) {
 	if blk := n.Obj("block"); blk != nil {
 		if l := strings.TrimSpace(blk.Str("label")); l != "" {
 			if err := b.HC.SetLabels(ctx, addr, "rex.label="+l); err != nil {
@@ -275,7 +314,13 @@ func (b *Backend) fillLayout(ctx context.Context, c *server.Client, machine, win
 			}
 		}
 		blockID := b.IDs.Rex("block", addr)
-		spec := b.leafSpawnSpec(ctx, n, fallbackCWD, machine)
+		// A viewer block already got its command from the spawn spec that
+		// started the terminal; asking for a spec again would pick a new
+		// control socket and write an orphan items manifest beside it.
+		var spec spawnSpec
+		if blk.Str("flavor") != rex.ViewerFlavor {
+			spec = b.leafSpawnSpec(ctx, n, fallbackCWD, machine)
+		}
 		if len(spec.theme) > 0 {
 			b.mu.Lock()
 			b.themes[blockID] = spec.theme
@@ -301,6 +346,7 @@ func (b *Backend) fillLayout(ctx context.Context, c *server.Client, machine, win
 	if err != nil {
 		return nil, nil, err
 	}
+	*spawned = append(*spawned, other)
 	b.mu.Lock()
 	ws := b.ensureWindowStateLocked(winKey)
 	ws.Tree, _ = insertSplit(ws.Tree, addr, other, sp.Str("direction"), "after", ratio)
@@ -308,14 +354,102 @@ func (b *Backend) fillLayout(ctx context.Context, c *server.Client, machine, win
 	b.mu.Unlock()
 
 	pairs := [][2]string{{addr, other}}
-	first, p1, err := b.fillLayout(ctx, c, machine, winKey, baseLabels, addr, sp.Obj("before"), fallbackCWD)
+	first, p1, err := b.fillLayout(ctx, c, machine, winKey, baseLabels, addr, sp.Obj("before"), fallbackCWD, spawned)
 	if err != nil {
 		return nil, nil, err
 	}
-	second, p2, err := b.fillLayout(ctx, c, machine, winKey, baseLabels, other, sp.Obj("after"), fallbackCWD)
+	second, p2, err := b.fillLayout(ctx, c, machine, winKey, baseLabels, other, sp.Obj("after"), fallbackCWD, spawned)
 	pairs = append(pairs, p1...)
 	pairs = append(pairs, p2...)
 	return append(first, second...), pairs, err
+}
+
+// splitUndo is the window, focus and born state a create mutated, to put
+// back when the create fails.
+type splitUndo struct {
+	sk, wk            string
+	win               *windowState
+	winBorn, sessBorn time.Duration
+	hadWin            bool
+	hadWinBorn        bool
+	hadSessBorn       bool
+	active            string
+	hadActive         bool
+}
+
+func (b *Backend) captureSplitUndoLocked(sk, wk string) splitUndo {
+	u := splitUndo{sk: sk, wk: wk, hadWin: b.wins[wk] != nil}
+	if u.hadWin {
+		u.win = b.wins[wk].clone()
+	}
+	if d, ok := b.winBorn[wk]; ok {
+		u.winBorn, u.hadWinBorn = d, true
+	}
+	if d, ok := b.sessBorn[sk]; ok {
+		u.sessBorn, u.hadSessBorn = d, true
+	}
+	if a, ok := b.active[sk]; ok {
+		u.active, u.hadActive = a, true
+	}
+	return u
+}
+
+func (b *Backend) undoSplitLocked(u splitUndo) {
+	if u.hadWin {
+		b.wins[u.wk] = u.win
+	} else {
+		delete(b.wins, u.wk)
+	}
+	if u.hadWinBorn {
+		b.winBorn[u.wk] = u.winBorn
+	} else {
+		delete(b.winBorn, u.wk)
+	}
+	if u.hadSessBorn {
+		b.sessBorn[u.sk] = u.sessBorn
+	} else {
+		delete(b.sessBorn, u.sk)
+	}
+	if u.hadActive {
+		b.active[u.sk] = u.active
+	} else {
+		delete(b.active, u.sk)
+	}
+}
+
+// spawnRollback collects what a create spawned and mutated, to undo when
+// the create fails partway: the state snapshots of each window it touched,
+// and every terminal it started, with the window each belongs to.
+type spawnedAddr struct{ wk, addr string }
+
+type spawnRollback struct {
+	undos []splitUndo
+	addrs []spawnedAddr
+}
+
+// rollbackTimeout bounds the cleanup of a failed create: it runs after the
+// request that spawned the terminals may already be cancelled or expired.
+const rollbackTimeout = 10 * time.Second
+
+func (b *Backend) rollbackSpawns(ctx context.Context, rb spawnRollback) {
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackTimeout)
+	defer cancel()
+	b.mu.Lock()
+	for i := len(rb.undos) - 1; i >= 0; i-- {
+		b.undoSplitLocked(rb.undos[i])
+	}
+	for _, a := range rb.addrs {
+		block := b.IDs.Rex("block", a.addr)
+		delete(b.themes, block)
+		delete(b.sizes, block)
+		delete(b.addrBorn, a.wk+"\x00"+a.addr)
+	}
+	b.mu.Unlock()
+	for _, a := range rb.addrs {
+		b.killSpawned(cctx, a.addr)
+		b.ForgetBlock(b.IDs.Rex("block", a.addr))
+	}
+	_ = b.Refresh(cctx)
 }
 
 func (b *Backend) ensureWindowStateLocked(winKey string) *windowState {
@@ -572,6 +706,11 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 	if rawLabel != "" {
 		var sessName string
 		machine, sessName, customLabel = b.resolveCreateTarget(w, rawLabel)
+		for _, spec := range specs {
+			if err := b.checkViewerTarget(spec.layout, machine); err != nil {
+				return nil, err
+			}
+		}
 		origName := sessName
 		b.mu.Lock()
 		if b.world != nil {
@@ -596,6 +735,11 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 	} else {
 		if b.ScopeMachine != "" && b.ScopeMachine != "local" {
 			machine = b.ScopeMachine
+		}
+		for _, spec := range specs {
+			if err := b.checkViewerTarget(spec.layout, machine); err != nil {
+				return nil, err
+			}
 		}
 		sp0 := b.leafSpawnSpec(ctx, specs[0].layout, b.defaultCWD(machine), machine)
 		preSpawnWinToken = "w-" + shortToken()
@@ -629,7 +773,7 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 		reservedKey = sessKey
 		b.mu.Unlock()
 		if err := b.HC.SetLabels(ctx, addr0, "rex.session="+rexSessionVal, "rex.creating="); err != nil {
-			_ = b.HC.Kill(ctx, addr0)
+			b.killSpawned(ctx, addr0)
 			return nil, hcError(err)
 		}
 		preSpawnAddr = addr0
@@ -644,6 +788,7 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 	}
 	sid := b.IDs.Rex("session", sessKey)
 
+	var rb spawnRollback
 	initWins := make([]backend.SessionCreateResultInitialWindow, 0, len(specs))
 	for i, spec := range specs {
 		var winToken, winKey, addr, cwd string
@@ -668,11 +813,14 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 			var err error
 			addr, retCWD, err = b.spawnTerminalFull(ctx, machine, sp0, labels)
 			if err != nil {
+				b.rollbackSpawns(ctx, rb)
 				return nil, err
 			}
 			cwd = cmp.Or(retCWD, sp0.cwd)
 		}
+		rb.addrs = append(rb.addrs, spawnedAddr{winKey, addr})
 		b.mu.Lock()
+		rb.undos = append(rb.undos, b.captureSplitUndoLocked(sessKey, winKey))
 		ws := b.ensureWindowStateLocked(winKey)
 		ws.Tree = &layoutNode{Addr: addr}
 		ws.Focused = addr
@@ -682,8 +830,13 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 		b.markBornLocked(sessKey, winKey, addr)
 		b.mu.Unlock()
 
-		blocks, _, err := b.fillLayout(ctx, c, machine, winKey, labels, addr, spec.layout, cwd)
+		var spawned []string
+		blocks, _, err := b.fillLayout(ctx, c, machine, winKey, labels, addr, spec.layout, cwd, &spawned)
+		for _, a := range spawned {
+			rb.addrs = append(rb.addrs, spawnedAddr{winKey, a})
+		}
 		if err != nil {
+			b.rollbackSpawns(ctx, rb)
 			return nil, err
 		}
 		b.settle(ctx, sessKey)
@@ -825,6 +978,9 @@ func (b *Backend) SessionNewWindow(ctx context.Context, c *server.Client, p *bac
 	if err != nil {
 		return nil, err
 	}
+	if err := b.checkViewerTarget(layout, s.Machine); err != nil {
+		return nil, err
+	}
 	focus := true
 	if p.Focus != nil {
 		focus = *p.Focus
@@ -845,7 +1001,9 @@ func (b *Backend) SessionNewWindow(ctx context.Context, c *server.Client, p *bac
 	if err != nil {
 		return nil, err
 	}
+	rb := spawnRollback{addrs: []spawnedAddr{{winKey, addr}}}
 	b.mu.Lock()
+	rb.undos = append(rb.undos, b.captureSplitUndoLocked(sk, winKey))
 	ws := b.ensureWindowStateLocked(winKey)
 	ws.Tree = &layoutNode{Addr: addr}
 	ws.Focused = addr
@@ -855,8 +1013,13 @@ func (b *Backend) SessionNewWindow(ctx context.Context, c *server.Client, p *bac
 	b.markBornLocked(sk, winKey, addr)
 	b.mu.Unlock()
 
-	blocks, _, err := b.fillLayout(ctx, c, s.Machine, winKey, labels, addr, layout, cmp.Or(retCWD, sp0.cwd))
+	var spawned []string
+	blocks, _, err := b.fillLayout(ctx, c, s.Machine, winKey, labels, addr, layout, cmp.Or(retCWD, sp0.cwd), &spawned)
+	for _, a := range spawned {
+		rb.addrs = append(rb.addrs, spawnedAddr{winKey, a})
+	}
 	if err != nil {
+		b.rollbackSpawns(ctx, rb)
 		return nil, err
 	}
 	b.settle(ctx, sk)
@@ -1176,6 +1339,9 @@ func (b *Backend) SessionNewSplit(ctx context.Context, c *server.Client, p *back
 		return nil, badRequest("cannot split a floating block")
 	}
 	b.mu.Unlock()
+	if err := b.checkViewerTarget(layout, anchor.Machine); err != nil {
+		return nil, err
+	}
 
 	winLabels := windowLabelsForExisting(win)
 	fallbackCWD := pwdOf(anchor.Terminal)
@@ -1188,18 +1354,36 @@ func (b *Backend) SessionNewSplit(ctx context.Context, c *server.Client, p *back
 	if err != nil {
 		return nil, err
 	}
+	rb := spawnRollback{addrs: []spawnedAddr{{wk, newAddr}}}
+	var winChanged bool
 	b.mu.Lock()
+	rb.undos = append(rb.undos, b.captureSplitUndoLocked(sk, wk))
 	ws := b.ensureWindowStateLocked(wk)
 	ws.Tree, _ = insertSplit(ws.Tree, anchor.Addr, newAddr, p.Direction, p.Side, ratio)
 	if backend.Val(p.Focus) {
 		ws.focusAddrLocked(newAddr)
+		if b.active[sk] != wk {
+			b.active[sk] = wk
+			winChanged = true
+		}
 	}
 	b.markBornLocked(sk, wk, newAddr)
 	b.mu.Unlock()
 
-	blocks, nestedPairs, err := b.fillLayout(ctx, c, anchor.Machine, wk, labels, newAddr, layout, cmp.Or(retCWD, sp0.cwd))
+	var spawned []string
+	blocks, nestedPairs, err := b.fillLayout(ctx, c, anchor.Machine, wk, labels, newAddr, layout, cmp.Or(retCWD, sp0.cwd), &spawned)
+	for _, a := range spawned {
+		rb.addrs = append(rb.addrs, spawnedAddr{wk, a})
+	}
 	if err != nil {
+		b.rollbackSpawns(ctx, rb)
 		return nil, err
+	}
+	if winChanged {
+		b.track.NoteActive(b.IDs.Rex("session", sk), b.IDs.Rex("window", wk))
+		if b.Srv != nil {
+			backend.SendSessionEvent(b.Srv, b.IDs.Rex("session", sk), backend.ActiveWindowChanged{WindowID: b.IDs.Rex("window", wk)})
+		}
 	}
 	sid := b.IDs.Rex("session", sk)
 	b.settle(ctx, sk)
@@ -1932,6 +2116,9 @@ func (b *Backend) SessionNewLayer(ctx context.Context, c *server.Client, p *back
 	if layout.Obj("split") != nil {
 		return nil, badRequest("floating layer layout must be a single block, not a split")
 	}
+	if err := b.checkViewerTarget(layout, s.Machine); err != nil {
+		return nil, err
+	}
 	fallbackCWD := ""
 	if len(win.Blocks) > 0 {
 		fallbackCWD = pwdOf(win.Blocks[0].Terminal)
@@ -1946,7 +2133,9 @@ func (b *Backend) SessionNewLayer(ctx context.Context, c *server.Client, p *back
 		return nil, err
 	}
 	lid := "layer:" + uuid.NewString()
+	rb := spawnRollback{addrs: []spawnedAddr{{wk, addr}}}
 	b.mu.Lock()
+	rb.undos = append(rb.undos, b.captureSplitUndoLocked(sk, wk))
 	ws := b.ensureWindowStateLocked(wk)
 	ws.Floats = append(ws.Floats, backend.Float{LayerID: lid, PaneID: addr, Bounds: bounds})
 	winChanged := false
@@ -1954,18 +2143,25 @@ func (b *Backend) SessionNewLayer(ctx context.Context, c *server.Client, p *back
 		ws.focusAddrLocked(addr)
 		if b.active[sk] != wk {
 			b.active[sk] = wk
-			b.track.NoteActive(b.IDs.Rex("session", sk), b.IDs.Rex("window", wk))
 			winChanged = true
 		}
 	}
 	b.markBornLocked(sk, wk, addr)
 	b.mu.Unlock()
-	if winChanged && b.Srv != nil {
-		backend.SendSessionEvent(b.Srv, p.SessionID, backend.ActiveWindowChanged{WindowID: b.IDs.Rex("window", wk)})
+	var spawned []string
+	blocks, _, err := b.fillLayout(ctx, c, s.Machine, wk, labels, addr, layout, sp0.cwd, &spawned)
+	for _, a := range spawned {
+		rb.addrs = append(rb.addrs, spawnedAddr{wk, a})
 	}
-	blocks, _, err := b.fillLayout(ctx, c, s.Machine, wk, labels, addr, layout, sp0.cwd)
 	if err != nil {
+		b.rollbackSpawns(ctx, rb)
 		return nil, err
+	}
+	if winChanged {
+		b.track.NoteActive(b.IDs.Rex("session", sk), b.IDs.Rex("window", wk))
+		if b.Srv != nil {
+			backend.SendSessionEvent(b.Srv, p.SessionID, backend.ActiveWindowChanged{WindowID: b.IDs.Rex("window", wk)})
+		}
 	}
 	b.settle(ctx, sk)
 	b.ClaimCreated(c, p.SessionID, blocks...)

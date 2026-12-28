@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net"
 	"net/http"
@@ -52,18 +53,22 @@ func (e *TailscaledUnavailableError) Error() string {
 
 func (e *TailscaledUnavailableError) Unwrap() error { return e.Err }
 
-// TailscaledSocket picks the tailscaled LocalAPI socket: explicit when set,
-// otherwise the first usual path that exists.
-func TailscaledSocket(explicit string) (string, error) {
-	if explicit != "" {
-		return explicit, nil
-	}
-	for _, p := range tailscaledSockets {
-		if _, err := os.Stat(p); err == nil {
-			return p, nil
-		}
-	}
-	return "", &TailscaledUnavailableError{Err: errors.New("no socket found; pass --tailscaled-socket")}
+// TailscaledNotFoundError says no tailscaled LocalAPI socket was found: the
+// machine does not run tailscaled, or keeps its socket where discovery does
+// not look. Only this error lets callers serve the tailnet unidentified.
+type TailscaledNotFoundError struct{}
+
+func (*TailscaledNotFoundError) Error() string {
+	return "tailscaled LocalAPI: no socket found; pass --tailscaled-socket"
+}
+
+// TailscaledSignedOutError says tailscaled answers but is not signed in, so
+// the machine has no Tailscale user and owner-only admission would refuse
+// every caller.
+type TailscaledSignedOutError struct{ Socket string }
+
+func (e *TailscaledSignedOutError) Error() string {
+	return fmt.Sprintf("tailscaled at %s is not signed in; owner-only admission admits nobody; sign in to Tailscale, or pass --tailnet-allow-identified", e.Socket)
 }
 
 type tailscaleStatus struct {
@@ -73,12 +78,41 @@ type tailscaleStatus struct {
 	} `json:"Self"`
 }
 
+// tailscaleNodeID is a Tailscale node ID as whois writes it: StableID is a
+// string, while the legacy ID is a number. Both become the decimal or literal
+// string, keeping large numeric IDs exact.
+type tailscaleNodeID string
+
+func (id *tailscaleNodeID) UnmarshalJSON(b []byte) error {
+	if string(b) == "null" {
+		*id = ""
+		return nil
+	}
+	var s string
+	if err := json.Unmarshal(b, &s); err == nil {
+		*id = tailscaleNodeID(strings.TrimSpace(s))
+		return nil
+	}
+	var n json.Number
+	if err := json.Unmarshal(b, &n); err != nil {
+		return err
+	}
+	*id = tailscaleNodeID(n.String())
+	return nil
+}
+
+// taggedDevicesLogin is the placeholder Tailscale writes in LoginName for a
+// tagged device, which has no user of its own. It is not a login name.
+const taggedDevicesLogin = "tagged-devices"
+
 type tailscaleWhois struct {
 	Node struct {
-		Name         string   `json:"Name"`
-		ComputedName string   `json:"ComputedName"`
-		Tags         []string `json:"Tags"`
-		User         uint64   `json:"User"`
+		ID           tailscaleNodeID `json:"ID"`
+		StableID     tailscaleNodeID `json:"StableID"`
+		Name         string          `json:"Name"`
+		ComputedName string          `json:"ComputedName"`
+		Tags         []string        `json:"Tags"`
+		User         uint64          `json:"User"`
 	} `json:"Node"`
 	UserProfile struct {
 		ID          uint64 `json:"ID"`
@@ -93,6 +127,7 @@ type tailnetIdentity struct {
 	LoginName   string
 	DisplayName string
 	Node        string
+	NodeID      string // stable node ID (StableID, or the legacy numeric ID)
 	Tags        []string
 }
 
@@ -106,13 +141,45 @@ type TailnetGate struct {
 }
 
 // NewTailnetGate connects to tailscaled's LocalAPI at socket (discovering the
-// usual path when empty). In owner mode only this machine's Tailscale user is
-// admitted; allowIdentified admits any caller Tailscale can identify.
+// usual path, trying each that exists, when empty). In owner mode only this
+// machine's Tailscale user is admitted; allowIdentified admits any caller
+// Tailscale can identify.
 func NewTailnetGate(ctx context.Context, socket string, allowIdentified bool) (*TailnetGate, error) {
-	path, err := TailscaledSocket(socket)
-	if err != nil {
-		return nil, err
+	if socket != "" {
+		return connectTailscaled(ctx, socket, allowIdentified)
 	}
+	var failures []error
+	for _, path := range tailscaledSockets {
+		if _, err := os.Stat(path); err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			// A socket we cannot look at might be this machine's tailscaled.
+			// Reporting not-found would let the caller serve the tailnet
+			// unidentified for the life of the process.
+			return nil, &TailscaledUnavailableError{Socket: path, Err: err}
+		}
+		g, err := connectTailscaled(ctx, path, allowIdentified)
+		if err == nil {
+			return g, nil
+		}
+		// An upgrade leaves stale socket files behind: try the next usual
+		// path. A host that answers with an unsigned or tagged identity is
+		// the machine's verdict, not an unusable socket.
+		var unavailable *TailscaledUnavailableError
+		if !errors.As(err, &unavailable) {
+			return nil, err
+		}
+		failures = append(failures, err)
+	}
+	if len(failures) == 0 {
+		return nil, &TailscaledNotFoundError{}
+	}
+	return nil, &TailscaledUnavailableError{Err: fmt.Errorf("no LocalAPI answered among %d sockets: %w", len(failures), errors.Join(failures...))}
+}
+
+// connectTailscaled asks the LocalAPI at path who this machine is.
+func connectTailscaled(ctx context.Context, path string, allowIdentified bool) (*TailnetGate, error) {
 	g := &TailnetGate{
 		allowIdentified: allowIdentified,
 		admission:       "tailscale_owner",
@@ -143,10 +210,13 @@ func NewTailnetGate(ctx context.Context, socket string, allowIdentified bool) (*
 	if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
 		return nil, &TailscaledUnavailableError{Socket: path, Err: fmt.Errorf("status: %w", err)}
 	}
-	g.selfUserID = st.Self.UserID
 	if len(st.Self.Tags) > 0 && !allowIdentified {
 		return nil, &TaggedHostError{Tags: st.Self.Tags}
 	}
+	if st.Self.UserID == 0 && len(st.Self.Tags) == 0 && !allowIdentified {
+		return nil, &TailscaledSignedOutError{Socket: path}
+	}
+	g.selfUserID = st.Self.UserID
 	return g, nil
 }
 
@@ -206,10 +276,18 @@ func (g *TailnetGate) principal(remote string, id tailnetIdentity) map[string]an
 		"transport":   "tailscale",
 		"display":     display,
 		"remote_addr": remote,
-		"user_id":     strconv.FormatUint(id.UserID, 10),
 		"login_name":  id.LoginName,
 		"node":        id.Node,
 		"path":        []string{"tailnet"},
+	}
+	// A tagged device has no user of its own: whois may name the owning
+	// user's profile, but writing its ID would read as the device's own
+	// user. Tagged devices are identified by their node instead.
+	if id.UserID != 0 && len(id.Tags) == 0 {
+		p["user_id"] = strconv.FormatUint(id.UserID, 10)
+	}
+	if id.NodeID != "" {
+		p["node_id"] = id.NodeID
 	}
 	if len(id.Tags) > 0 {
 		p["tags"] = id.Tags
@@ -241,15 +319,33 @@ func (g *TailnetGate) whois(ctx context.Context, remote string) (tailnetIdentity
 	if node == "" {
 		node = strings.TrimSuffix(body.Node.Name, ".")
 	}
+	nodeID := string(body.Node.StableID)
+	if nodeID == "" || nodeID == "0" {
+		nodeID = string(body.Node.ID)
+	}
+	if nodeID == "0" {
+		nodeID = ""
+	}
+	loginName := body.UserProfile.LoginName
+	if loginName == taggedDevicesLogin {
+		loginName = ""
+	}
 	uid := body.UserProfile.ID
 	if uid == 0 {
 		uid = body.Node.User
 	}
+	if uid == 0 && nodeID == "" {
+		// An answer that names no user and no stable node must not be
+		// admitted: a login name can be shared or renamed, and the
+		// "tagged-devices" placeholder names no one.
+		return tailnetIdentity{}, fmt.Errorf("whois %s: tailscaled named no user and no stable node ID", remote)
+	}
 	return tailnetIdentity{
 		UserID:      uid,
-		LoginName:   body.UserProfile.LoginName,
+		LoginName:   loginName,
 		DisplayName: body.UserProfile.DisplayName,
 		Node:        node,
+		NodeID:      nodeID,
 		Tags:        body.Node.Tags,
 	}, nil
 }

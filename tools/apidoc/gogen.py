@@ -66,6 +66,14 @@ UNTYPED_RESULT = {
     "help.all": "the help.all document",
 }
 
+# Calls whose real server reports a missing required arg as its input schema
+# validation does, rather than with decode's "X is required"
+# (docs/ref/rex-viewer.md, Rex 1.1.0-preview.4).
+SCHEMA_REQUIRED = {
+    VIEWER + ".filter",
+    VIEWER + ".show_view",
+}
+
 CATEGORIES = [
     ("Server", "reports on and stops the server and restarts its plugins.", [
         "server.status", "server.version", "server.stop", "server.config_reload",
@@ -735,7 +743,8 @@ def main():
         if not p:
             return "\t\tif err := checkObject(raw); err != nil {\n\t\t\treturn nil, err\n\t\t}\n"
         req = "".join(f', "{k}"' for k in required[rex])
-        return f"\t\tp := new(api.{p})\n\t\tif err := decode(raw, p{req}); err != nil {{\n\t\t\treturn nil, err\n\t\t}}\n"
+        dec = "decodeSchema" if rex in SCHEMA_REQUIRED else "decode"
+        return f"\t\tp := new(api.{p})\n\t\tif err := {dec}(raw, p{req}); err != nil {{\n\t\t\treturn nil, err\n\t\t}}\n"
 
     with open(os.path.join(server_dir, "dispatch_gen.go"), "w") as f:
         f.write(srv_hdr + f'import (\n\t"context"\n\t"encoding/json"\n\n\t"{mod}/api"\n)\n\n')

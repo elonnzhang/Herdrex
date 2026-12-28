@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/internal/viewer"
 	hcctl "github.com/elonnzhang/herdrex/pkg/hc"
 	"github.com/elonnzhang/herdrex/pkg/rex"
@@ -402,6 +403,44 @@ func TestOpenItems(t *testing.T) {
 		if err := r.rc.Call(t.Context(), "session.open_items", map[string]any{"session_id": r.sid, "items": []any{tc.item}}, &res); err != nil || res.Mime != tc.mime {
 			t.Errorf("%s: open_items = %+v, %v; want mime %s", name, res, err, tc.mime)
 		}
+	}
+}
+
+// session.open_items leaves the manifest only beside the control socket of
+// the viewer it actually spawned, never beside a second socket made for the
+// same block.
+func TestOpenItemsLeavesNoOrphanManifest(t *testing.T) {
+	r := newViewerRig(t)
+	var res api.SessionOpenItemsResult
+	if err := r.rc.Call(t.Context(), "session.open_items", map[string]any{
+		"session_id": r.sid, "opener": r.shell,
+		"items": []any{
+			map[string]any{"kind": "file", "path": r.dir + "/a.txt"},
+			map[string]any{"kind": "file", "path": r.dir + "/t.csv"},
+		},
+	}, &res); err != nil {
+		t.Fatal(err)
+	}
+	v := api.Val(res.BlockID)
+	term := r.terminalOf(t, v)
+	sock := term.Labels[labelControl]
+	if sock == "" {
+		t.Fatal("viewer has no control socket label")
+	}
+	want := filepath.Base(backend.OpenItemsFile(sock))
+	ents, err := os.ReadDir(r.b.ViewerDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range ents {
+		got = append(got, e.Name())
+	}
+	if len(got) != 1 || got[0] != want {
+		t.Errorf("viewer folder holds %v after open_items, want only the manifest %s", got, want)
+	}
+	if data, err := os.ReadFile(backend.OpenItemsFile(sock)); err != nil || !strings.Contains(string(data), "t.csv") {
+		t.Errorf("manifest beside the viewer socket = %q, %v", data, err)
 	}
 }
 

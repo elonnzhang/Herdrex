@@ -15,6 +15,7 @@ package term
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -38,12 +39,20 @@ const MaxFrame = wire.MaxGraphicsFrame
 // connection, except that an Input holding exactly one bracketed paste only
 // gets a "Paste rejected" Notify (src/server/client_transport.rs:1045,
 // src/server/headless.rs:2107). Either way the data is not delivered, so the
-// senders return ErrTooLarge instead of writing.
+// senders return ErrTooLarge instead of writing; Input is the exception, and
+// sends long input as several Inputs within the limit.
 const (
 	// MaxInput is the most bytes one Input carries (src/server/client_transport.rs:48).
 	MaxInput = 1 << 20
 	// MaxClipboardImage is the largest image ClipboardImage sends (src/protocol/wire.rs:32).
 	MaxClipboardImage = 16 << 20
+)
+
+// The markers of a bracketed paste, which Herdr recognizes around the whole
+// of one Input (src/raw_input.rs:74).
+const (
+	pasteStart = "\x1b[200~"
+	pasteEnd   = "\x1b[201~"
 )
 
 // writeTimeout bounds each write to the server, as Herdr bounds its own
@@ -220,15 +229,74 @@ func (c *Conn) Observe(target string) error {
 	return c.send(*e.U(cObserve).Str(target))
 }
 
-// Input writes bytes to the PTY as typed, at most MaxInput of them. Herdr
-// scrolls back to the bottom first and passes a write that is exactly one
-// bracketed paste as a paste.
+// Input writes bytes to the PTY as typed, at most MaxInput of them in one
+// message. Herdr scrolls back to the bottom first and passes a write that is
+// exactly one bracketed paste as a paste.
+//
+// More than MaxInput is sent as several messages within the limit, cut at
+// rune boundaries: a bracketed paste stays a paste in every piece, so text
+// over Herdr's limit, such as the 2 MiB a terminal.drop pastes, still
+// arrives.
 func (c *Conn) Input(b []byte) error {
-	if len(b) > MaxInput {
-		return tooLarge("input", len(b), MaxInput)
+	if len(b) <= MaxInput {
+		return c.input(b)
 	}
+	if text, ok := cutPaste(b); ok {
+		room := MaxInput - len(pasteStart) - len(pasteEnd)
+		for len(text) > room {
+			n := cutRune(text, room)
+			if err := c.input(onePaste(text[:n])); err != nil {
+				return err
+			}
+			text = text[n:]
+		}
+		return c.input(onePaste(text))
+	}
+	for len(b) > MaxInput {
+		n := cutRune(b, MaxInput)
+		if err := c.input(b[:n]); err != nil {
+			return err
+		}
+		b = b[n:]
+	}
+	return c.input(b)
+}
+
+// input sends one Input message.
+func (c *Conn) input(b []byte) error {
 	var e wire.Enc
 	return c.send(*e.U(cInput).Bytes(b))
+}
+
+// cutPaste cuts the text out of b when b is exactly one bracketed paste, as
+// Herdr decides it (src/raw_input.rs:74).
+func cutPaste(b []byte) (text []byte, ok bool) {
+	rest, ok := bytes.CutPrefix(b, []byte(pasteStart))
+	if !ok {
+		return nil, false
+	}
+	text, after, ok := bytes.Cut(rest, []byte(pasteEnd))
+	return text, ok && len(after) == 0
+}
+
+// onePaste wraps text in the markers of one bracketed paste.
+func onePaste(text []byte) []byte {
+	b := make([]byte, 0, len(pasteStart)+len(text)+len(pasteEnd))
+	b = append(b, pasteStart...)
+	b = append(b, text...)
+	return append(b, pasteEnd...)
+}
+
+// cutRune is the longest n up to max that does not cut a rune of b in two.
+func cutRune(b []byte, max int) int {
+	n := min(max, len(b))
+	for n > 0 && n < len(b) && b[n]&0xc0 == 0x80 { // b[n] starts the next piece
+		n--
+	}
+	if n == 0 { // bytes that are no runes: a split is all that can be done
+		return min(max, len(b))
+	}
+	return n
 }
 
 // Resize sets the client size. For a controlling client this resizes the

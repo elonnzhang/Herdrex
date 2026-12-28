@@ -7,15 +7,15 @@
 - **Client SDK（`pkg/rex/client`）**：通过分类强类型子对象连接任意 Rex Server（原生 Rex 或自定义桥接/宿主），支持事件解码、终端流与断流续传、以及字节流上传/下载。
 - **Server SDK（`pkg/rex/server`）**：快速实现一个兼容 Rex 协议的服务端，把你自己的终端复用器、容器运行时或 Agent 宿主直接接入 Rex.app 与 `rex` CLI 生态。
 
-> 当前对齐 **Rex 1.1.0-preview.2**（API revision `7..64`，schema 位于 `pkg/rex/api/rex-help.json`）。`pkg/rex` 下所有子包均零依赖 Herdrex 内部实现，第三方依赖只有 `github.com/coder/websocket`（`pkg/rex/server` 额外使用 `github.com/google/uuid`）。
+> 当前对齐 **Rex 1.1.0-preview.4**（API revision `7..69`，schema 位于 `pkg/rex/api/rex-help.json`）。`pkg/rex` 下所有子包均零依赖 Herdrex 内部实现，第三方依赖只有 `github.com/coder/websocket`（`pkg/rex/server` 额外使用 `github.com/google/uuid`）。
 
 ## 包结构
 
 | 包 | 职责 |
 | --- | --- |
 | `pkg/rex` | 协议常量、`*rex.Error`、`rex.IsErrorCode`、wire 消息信封，以及轻量视图结构 `rex.View`。 |
-| `pkg/rex/api` | 由 schema 生成的全部请求/响应结构体、session 与 terminal block 事件类型、`ParseEvent` / `ParseSessionEvent` / `ParseBlockEvent`、`Methods` 元数据表，以及内嵌的 `HelpJSON` / `TerminalCreatorJSON`。 |
-| `pkg/rex/client` | Rex 客户端（`Dial`、`DialEnv`、重连、可选有界/禁用事件队列、12 个分类强类型子对象、终端流与续传、字节流上传/下载）。 |
+| `pkg/rex/api` | 由 schema 生成的全部请求/响应结构体、session 与 terminal block 事件类型、`ParseEvent` / `ParseSessionEvent` / `ParseBlockEvent`、`Methods` 元数据表，以及内嵌的 `HelpJSON` / `TerminalCreatorJSON` / `ViewerCreatorJSON` / `ViewerBlockAPIJSON`。 |
+| `pkg/rex/client` | Rex 客户端（`Dial`、`DialEnv`、重连、可选有界/禁用事件队列、13 个分类强类型子对象、终端流与续传、字节流上传/下载）。 |
 | `pkg/rex/server` | Rex HTTP/WebSocket 服务端（`/api/control`、`/api/data`、`/api/help`、`/llms.txt`）、`Backend` 接口、默认 `Unsupported`、`NewWithBackend` / `Register`、中间件、类型安全事件发送、`slog.Logger` 与自定义 `PrincipalFunc`。 |
 | `pkg/rex/termstream` | `rex.data.terminal.v1` 二进制握手帧、带 `nonce` 认证的内嵌 APC 控制帧（`resize`、`theme`、`child_exited`）、流式 `Decoder` 及内嵌空快照 `BlankSnapshot`。 |
 | `pkg/rex/termcodec` | 终端输入/输出编解码：将 Rex 按键/组合键/鼠标/滚轮/粘贴事件编成 VT/xterm PTY 字节，追踪 DECSET 鼠标/粘贴模式，流式解析 OSC 52 剪贴板，以及 ANSI 转纯文本/HTML。 |
@@ -24,7 +24,7 @@
 
 ### 连接与分类强类型调用
 
-`client.Conn` 上按功能域挂载了 12 个分类子对象，覆盖全部 Rex 控制 API 与终端 block 方法：
+`client.Conn` 上按功能域挂载了 13 个分类子对象，覆盖全部 Rex 控制 API 与终端和 viewer block 方法：
 
 | 子对象 | 覆盖能力 |
 | --- | --- |
@@ -39,7 +39,8 @@
 | `c.Client` | `List`、`SetLabel`、`Key`、`Keymap`、`Action`、`Perform`、`Reply`、`Inspect`、`SetScript`、`UndoClose` |
 | `c.Hosts` | `List`、`Put`、`Remove` |
 | `c.Target` | `Resolve`、`Complete` |
-| `c.Terminals` | 全部 20 个 `com.superlogical.terminal.*` 终端方法（`Write`、`Resize`、`Format`、`Pwd`、`Title`、`Process`、`UploadBegin`、`DownloadBegin` 等）以及 `Stream` / `Resume` |
+| `c.Terminals` | 全部 22 个 `com.superlogical.terminal.*` 终端 block 方法（`Write`、`Input`、`Drop`、`Resize`、`Format`、`Pwd`、`Title`、`Process`、`UploadBegin`、`DownloadBegin` 等）以及 `Stream` / `Resume` |
+| `c.Viewers` | 全部 32 个 `com.superlogical.viewer.*` block 方法（`Open`、`Drop`、`Shortcuts`、`ShowView`、`Filter`、10 个滚动方法、`ToggleWrap` 等） |
 
 ```go
 package main
@@ -221,7 +222,7 @@ func main() {
 - **HTTP 入口**：`/api/control`（`rex.control.v1`）、`/api/data`（`rex.data.terminal.v1` 与 `rex.data.bytes.v1`）、`/api/help` 与 `/llms.txt`。
 - **浏览器安全防护**：拒绝带 `Origin` 头但 `Host` 不是 IP 地址或 `localhost` / `*.localhost` 的 WebSocket 握手，防 DNS rebinding（Unix socket 连接豁免）。
 - **协议生命周期**：`hello`/`welcome` 版本协商、单连接请求串行执行、每连接独立 `outbox` 与单调递增事件 `seq`、超大事件原位替换为同 `seq` 的 `event_dropped`、慢客户端 8 MiB 背压断开、60 秒断线重连恢复、以及 5 分钟幂等去重缓存（`idempotency_key`）。
-- **内置方法与分发**：自动回答 `server.whoami`、`client.list`、`client.set_label`、`session.detach`、`data.connect`、`help.all`，并统一分发 `block.method` 与顶层 `com.superlogical.terminal.*` 调用。
+- **内置方法与分发**：自动回答 `server.whoami`、`client.list`、`client.set_label`、`session.detach`、`data.connect`、`help.all`，并统一分发 `block.method` 与顶层 `com.superlogical.terminal.*`、`com.superlogical.viewer.*` 调用。
 - **扩展点**：`server.WithMiddleware(...)` 包装控制面 handler、`server.WithHelp(...)` 替换 `/api/help` schema、`srv.Handle(...)` 注册自定义方法、`srv.UploadTicket` / `srv.DownloadTicket` 签发一次性数据票据。
 
 完整可运行的双向示例见 [example_test.go](example_test.go)。
@@ -326,4 +327,4 @@ classDiagram
 tools/apidoc/update-rex.sh /path/to/rex
 ```
 
-该脚本会用独立临时 `HOME` 拉起一个隔离的 Rex Server（不触碰正在运行的 Rex），导出其 schema 并重新生成 `pkg/rex/{api,client,server}`。
+该脚本会用独立临时 `HOME` 拉起一个隔离的 Rex Server（不触碰正在运行的 Rex），导出其 schema 并重新生成 `pkg/rex/{api,client,server}` 以及 `internal/backend/aliases_gen.go`。

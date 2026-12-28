@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -104,6 +105,39 @@ func TestRun(t *testing.T) {
 	}
 	if _, err := os.Stat(sock); err == nil {
 		t.Error("the control socket is still there")
+	}
+}
+
+// A truncated escape sequence left in the input does not swallow the next
+// key after the escape wait ends.
+func TestRunDropsIncompleteEscape(t *testing.T) {
+	d := t.TempDir()
+	var b strings.Builder
+	for i := 1; i <= 200; i++ {
+		fmt.Fprintf(&b, "row %d\n", i)
+	}
+	p := filepath.Join(d, "long.txt")
+	if err := os.WriteFile(p, []byte(b.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	term := newFakeTerm()
+	done := make(chan error, 1)
+	go func() { done <- Run(t.Context(), term, []Item{{Kind: "file", Path: p}}, 0, "") }()
+	waitFor(t, term, "row 1")
+
+	term.feed.Write([]byte("\x1b["))
+	time.Sleep(80 * time.Millisecond)
+	term.feed.Write([]byte("j"))
+	waitFor(t, term, "2-9/200")
+
+	term.feed.Write([]byte("q"))
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("q did not end the program")
 	}
 }
 

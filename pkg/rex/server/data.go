@@ -223,6 +223,89 @@ func (s *Server) redeem(t [16]byte) (ticket, bool) {
 	return tk, true
 }
 
+// registerStream runs register under s.mu, after checking that the ticket's
+// client still holds the session it was issued for. A detach that ran between
+// the ticket's redemption and here has already revoked the ticket; this closes
+// that window. register must not block.
+//
+// Lock order: Server.mu, then Client.mu (Attached); no path takes them the
+// other way.
+func (s *Server) registerStream(tk ticket, register func()) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if tk.client != nil && tk.req.SessionID != "" && !tk.client.Attached(tk.req.SessionID) {
+		return false
+	}
+	register()
+	return true
+}
+
+// trackLive makes the stream that token names cancellable: session.detach and
+// Server.Close end it. A stream that cannot resume has no state of its own in
+// s.streams, so it borrows the entry for the two to find; its principal is
+// empty, so a RESUME with its token is refused. The returned context ends with
+// the stream; release unregisters it.
+func (s *Server) trackLive(rctx context.Context, token [16]byte, tk ticket) (context.Context, func(), bool) {
+	ctx, cancel := context.WithCancel(rctx)
+	var clientID string
+	if tk.client != nil {
+		clientID = tk.client.ID
+	}
+	ls := &resumableStream{
+		server: s, clientID: clientID, sessionID: tk.req.SessionID, token: token,
+		streamCtx: ctx, streamCancel: cancel, notify: make(chan struct{}),
+	}
+	if !s.registerStream(tk, func() { s.streams[token] = ls }) {
+		cancel()
+		return nil, nil, false
+	}
+	return ctx, func() {
+		s.mu.Lock()
+		if s.streams[token] == ls {
+			delete(s.streams, token)
+		}
+		s.mu.Unlock()
+		cancel()
+	}, true
+}
+
+// cancelLiveStreamsLocked ends every stream that cannot resume and belongs
+// to the client whose control connection went. A resumable terminal stream
+// stays for its grace window, so a client can reconnect and resume it.
+// Caller must hold s.mu.
+func (s *Server) cancelLiveStreamsLocked(clientID string) {
+	if clientID == "" {
+		return
+	}
+	for tok, rs := range s.streams {
+		if rs.clientID != clientID || rs.principal != "" {
+			continue
+		}
+		delete(s.streams, tok)
+		rs.mu.Lock()
+		rs.terminated = true
+		rs.closeCode = rex.CloseProviderCanceled
+		rs.closeReason = "client disconnected"
+		rs.stopGraceLocked()
+		rs.ring.buf = nil
+		rs.streamCancel()
+		rs.wakeLocked()
+		rs.mu.Unlock()
+	}
+}
+
+// endLive ends a stream that cannot resume, after its handler returned
+// without closing it. A handler that finished its job, such as one that
+// stored an upload, closes with 1000 itself; anything else is a failure. A
+// stream that a detach or Close canceled says so.
+func endLive(conn *websocket.Conn, ctx context.Context) {
+	code, reason := websocket.StatusCode(rex.CloseProviderFailed), "the stream ended unexpectedly"
+	if ctx.Err() != nil {
+		code, reason = websocket.StatusCode(rex.CloseProviderCanceled), "the stream was canceled"
+	}
+	conn.Close(code, reason) // a no-op when the handler closed it first
+}
+
 func reject(conn *websocket.Conn, reason byte, code websocket.StatusCode) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -284,22 +367,34 @@ func (s *Server) serveDataHello(r *http.Request, conn *websocket.Conn, sub strin
 	var nb [8]byte
 	rand.Read(nb[:])
 	nonce := binary.LittleEndian.Uint64(nb[:]) | 1 // never zero
-	if tk.upload != nil {
-		conn.SetReadLimit(maxUploadFrame)
-		st := &UploadStream{Client: tk.client, Request: tk.req, Nonce: nonce, conn: conn}
-		if conn.Write(r.Context(), websocket.MessageBinary, termstream.Welcome(token, 0, nonce)) != nil {
+	if tk.upload != nil || sub != rex.DataProtocol {
+		// These streams cannot resume, so trackLive lends them the entry
+		// session.detach and Close look for.
+		hctx, release, ok := s.trackLive(r.Context(), token, tk)
+		if !ok {
+			reject(conn, termstream.RejectUnknownTicket, websocket.StatusPolicyViolation)
 			return
 		}
-		tk.upload(r.Context(), st)
-		return
-	}
-	if sub != rex.DataProtocol {
+		defer release()
+		if tk.upload != nil {
+			conn.SetReadLimit(maxUploadFrame)
+			st := &UploadStream{Client: tk.client, Request: tk.req, Nonce: nonce, conn: conn}
+			wctx, wcancel := context.WithTimeout(hctx, 5*time.Second)
+			err := conn.Write(wctx, websocket.MessageBinary, termstream.Welcome(token, 0, nonce))
+			wcancel()
+			if err != nil {
+				return
+			}
+			tk.upload(hctx, st)
+			endLive(conn, hctx)
+			return
+		}
 		st := &DataStream{
 			Client: tk.client, Request: tk.req,
 			Nonce: nonce,
 			conn:  conn,
 		}
-		ctx := conn.CloseRead(r.Context()) // answers pings, ignores client messages
+		ctx := conn.CloseRead(hctx) // answers pings, ignores client messages
 		wctx, wcancel := context.WithTimeout(ctx, 5*time.Second)
 		err := conn.Write(wctx, websocket.MessageBinary, termstream.Welcome(token, 0, st.Nonce))
 		wcancel()
@@ -307,6 +402,7 @@ func (s *Server) serveDataHello(r *http.Request, conn *websocket.Conn, sub strin
 			return
 		}
 		tk.serve(ctx, st)
+		endLive(conn, hctx)
 		return
 	}
 
@@ -323,12 +419,12 @@ func (s *Server) serveDataHello(r *http.Request, conn *websocket.Conn, sub strin
 		cursor: 0,
 	}
 	rs.active = sess
-	s.mu.Lock()
-	if s.streams == nil {
-		s.streams = map[[16]byte]*resumableStream{}
+	if !s.registerStream(tk, func() { s.streams[token] = rs }) {
+		scancel()
+		rs.streamCancel()
+		reject(conn, termstream.RejectUnknownTicket, websocket.StatusPolicyViolation)
+		return
 	}
-	s.streams[token] = rs
-	s.mu.Unlock()
 
 	wctx, wcancel := context.WithTimeout(sess.ctx, 5*time.Second)
 	err := conn.Write(wctx, websocket.MessageBinary, termstream.Welcome(token, s.keepMillis(), nonce))

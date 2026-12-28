@@ -133,10 +133,11 @@ func (c *Common) ClipboardWritten(sid, block, b64 string) {
 }
 
 // ForgetBlock drops what Common keeps for a block that closed: its stored
-// results, clipboard copies, uploads in progress, owner and the sizes
-// clients asked for.
+// results, clipboard copies, uploads in progress, drops waiting for content,
+// owner and the sizes clients asked for.
 func (c *Common) ForgetBlock(block string) {
 	c.dropUploadsWhere(func(u *uploadBatch) bool { return u.target.BlockID == block })
+	c.forgetDropsBlock(block)
 	if c.blobs != nil {
 		c.blobs.deleteBlock(block)
 		c.clipboards.deleteBlock(block)

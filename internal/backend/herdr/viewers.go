@@ -2,6 +2,7 @@ package herdr
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -95,7 +96,16 @@ func (b *Backend) viewerInto(ctx context.Context, slot string, blk backend.P) (s
 		return "", err
 	}
 	token := backend.NewViewerToken()
-	argv := b.ViewerArgv(ctx, blk, filepath.Join(b.ViewerDir, token+".sock"))
+	sock := filepath.Join(b.ViewerDir, token+".sock")
+	argv := b.ViewerArgv(ctx, blk, sock)
+	started := false
+	defer func() {
+		if !started {
+			// The viewer never got to read its items; do not leave the
+			// manifest for the sweep.
+			os.Remove(backend.OpenItemsFile(sock))
+		}
+	}()
 	var r struct {
 		Layout struct {
 			TabID   string `json:"tab_id"`
@@ -132,6 +142,7 @@ func (b *Backend) viewerInto(ctx context.Context, slot string, blk backend.P) (s
 	if err := b.call(ctx, "pane.close", map[string]any{"pane_id": slot}, nil); err != nil {
 		return fail(err)
 	}
+	started = true
 	return pane, nil
 }
 
@@ -177,7 +188,11 @@ func (b *Backend) BlockCreatorList(ctx context.Context, c *rexsvr.Client) (*back
 	if err != nil {
 		return nil, err
 	}
-	return b.WithViewerCreator(res, b.IDs.HostID, c.Revision()), nil
+	rev := rex.APIRevision
+	if c != nil {
+		rev = c.Revision()
+	}
+	return b.WithViewerCreator(res, b.IDs.HostID, rev), nil
 }
 
 // ViewerSocket is the control socket of viewer block t.

@@ -86,6 +86,9 @@ func DetectNamed(path, name string) (string, error) {
 	if st.IsDir() {
 		return "inode/directory", nil
 	}
+	if !st.Mode().IsRegular() {
+		return "", fmt.Errorf("cannot open %s: it is not a regular file", path)
+	}
 	lower := strings.ToLower(cmp.Or(name, filepath.Base(path)))
 	for _, e := range byExtension {
 		if strings.HasSuffix(lower, e.ext) {
@@ -190,8 +193,8 @@ func Check(items []Item, index int) (declined bool, err error) {
 	switch {
 	case it.Kind == "directory" && !st.IsDir():
 		return false, fmt.Errorf("cannot open %s: it is not a folder", it.Path)
-	case it.Kind == "file" && st.IsDir():
-		return false, fmt.Errorf("cannot open %s: it is a folder", it.Path)
+	case it.Kind == "file" && !st.Mode().IsRegular():
+		return false, fmt.Errorf("cannot open %s: it is not a regular file", it.Path)
 	}
 	return false, nil
 }

@@ -118,6 +118,10 @@ func logPrefix(h host) string {
 // runHost serves a host once its flags are read; tests replace it.
 var runHost = serveHost
 
+// newTailnetGate creates the gate that identifies tailnet callers; tests
+// replace it.
+var newTailnetGate = util.NewTailnetGate
+
 // newStatusReporter creates the foreground OSC 7501 reporter; tests replace it.
 var newStatusReporter = func(title string) *programstatus.Reporter {
 	return programstatus.NewReporter(title)
@@ -242,12 +246,12 @@ func netFlags(f *pflag.FlagSet, o *options, defaultHost, testHost string, port i
 	f.StringVar(&o.ip, "ip", "127.0.0.1", "address to serve Rex on: a loopback address, a Tailscale address, or a LAN\naddress with --lan")
 	f.IntVar(&o.port, "port", port, fmt.Sprintf("port to serve Rex on, for every address; if omitted, %d, or the first free one from %d through %d", port, fallbackFirst, fallbackLast))
 	f.StringVar(&o.listen, "listen", "", "ip:port to serve Rex on, instead of --ip and --port; or unix:///PATH to serve on that Unix socket\nalone (mode 0600), which another machine reaches as ssh://USER@HOST/PATH")
-	f.BoolVar(&o.ts, "ts", false, "also serve on this machine's Tailscale IPv4 addresses, on --port, admitting only this machine's Tailscale user")
+	f.BoolVar(&o.ts, "ts", false, "also serve on this machine's Tailscale IPv4 addresses, on --port, admitting only this machine's\nTailscale user; fails if tailscaled is installed but cannot be used")
 	f.BoolVar(&o.tsAllowIdentified, "tailnet-allow-identified", false, "with --ts, admit any caller Tailscale can identify, not only this machine's Tailscale user; a tagged host has no owner and needs this")
 	f.StringVar(&o.tsSocket, "tailscaled-socket", "", "tailscaled LocalAPI socket path for --ts identities; default: the platform's usual path")
 	f.StringArrayVar(&o.lan, "lan", nil, "also serve on LAN addresses; bare --lan uses en0, values select by prefix (192, 172, 10), ipv6, IP or CIDR; repeat to add addresses")
-	f.StringSliceVar(&o.allow, "allow", nil, "LAN addresses that may use the bridge, as networks in CIDR form, bare addresses or\n\"all\" for every address, comma-separated or repeated. Loopback and Tailscale callers always may; without\n--allow no LAN device may connect; \"all\" admits every address")
-	f.DurationVar(&o.allowFor, "allow-for", 0, "how long --allow admits LAN callers after start, such as 30m or 2h; after that only loopback and\nTailscale callers may connect. 0 means no limit")
+	f.StringSliceVar(&o.allow, "allow", nil, "LAN addresses that may use the bridge, as networks in CIDR form, bare addresses or\n\"all\" for every address, comma-separated or repeated. Loopback always may connect; tailnet callers\nare admitted by --ts, not by --allow; without --allow no LAN device may connect; \"all\" admits every address")
+	f.DurationVar(&o.allowFor, "allow-for", 0, "how long --allow admits LAN callers after start, such as 30m or 2h; after that only loopback and\ntailnet callers admitted by --ts may connect. 0 means no limit")
 	f.BoolVar(&o.notify, "notify", true, "send a desktop notification when an agent needs attention or finishes")
 	if testHost != "" {
 		f.StringVar(&o.addHost, "add-host", testHost, "name of the Rex host to add for this run")
@@ -255,6 +259,35 @@ func netFlags(f *pflag.FlagSet, o *options, defaultHost, testHost string, port i
 	}
 	f.StringVar(&o.addHost, "add-host", "", "add the bridge to your Rex hosts (rex hosts add) as "+defaultHost+", or as NAME with --add-host=NAME;\nthe list syncs to every device that follows your Rex home")
 	f.Lookup("add-host").NoOptDefVal = defaultHost
+}
+
+// tailnetGate returns the gate that identifies callers on the Tailscale
+// addresses of addrs, or nil when there are none. A machine without a
+// tailscaled socket serves its tailnet unidentified, as before. Anything
+// else, from a socket that does not answer to a host that is tagged or not
+// signed in, fails startup: falling back then would lift admission for the
+// whole life of the server.
+func tailnetGate(ctx context.Context, prefix string, addrs []netip.AddrPort, o *options) (*util.TailnetGate, error) {
+	onTailnet := slices.ContainsFunc(addrs, func(ap netip.AddrPort) bool { return util.Tailscale(ap.Addr()) })
+	if !onTailnet {
+		switch {
+		case o.tsSocket != "":
+			return nil, fmt.Errorf("%s: --tailscaled-socket needs a Tailscale address; pass --ts, and check that Tailscale is running", prefix)
+		case o.tsAllowIdentified:
+			return nil, fmt.Errorf("%s: --tailnet-allow-identified needs a Tailscale address; pass --ts, and check that Tailscale is running", prefix)
+		}
+		return nil, nil
+	}
+	g, err := newTailnetGate(ctx, o.tsSocket, o.tsAllowIdentified)
+	if err == nil {
+		return g, nil
+	}
+	var missing *util.TailscaledNotFoundError
+	if !errors.As(err, &missing) || o.tsSocket != "" || o.tsAllowIdentified {
+		return nil, fmt.Errorf("%s: %w", prefix, err)
+	}
+	log.Printf("%s: %s", prefix, styleWarn("no tailscaled to identify Tailscale callers: "+err.Error()+"; every tailnet device that can reach this machine may connect"))
+	return nil, nil
 }
 
 // serveHost serves h as a Rex host until Ctrl+C or SIGTERM, on t's
@@ -304,22 +337,11 @@ func serveHost(parent context.Context, h host, t *sshTarget) (err error) {
 	}()
 
 	var gate *util.TailnetGate
-	for _, ap := range addrs {
-		if !util.Tailscale(ap.Addr()) {
-			continue
-		}
-		g, gerr := util.NewTailnetGate(sigCtx, o.tsSocket, o.tsAllowIdentified)
-		if gerr == nil {
-			gate = g
-			o.tailnet = gate
-			break
-		}
-		var tagged *util.TaggedHostError
-		if errors.As(gerr, &tagged) || o.tsSocket != "" || o.tsAllowIdentified {
-			return fmt.Errorf("%s: %w", prefix, gerr)
-		}
-		log.Printf("%s: %s", prefix, styleWarn("cannot identify Tailscale callers: "+gerr.Error()+"; every tailnet device that can reach this machine may connect"))
-		break
+	if gate, err = tailnetGate(sigCtx, prefix, addrs, o); err != nil {
+		return err
+	}
+	if gate != nil {
+		o.tailnet = gate
 	}
 	tailnetAdmission := ""
 	if gate != nil {

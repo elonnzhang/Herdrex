@@ -449,9 +449,19 @@ func blockActions(creators []api.Creator, skip map[string]bool) []api.ClientInsp
 	return out
 }
 
-// ClientAction runs a terminal block action on the given block, or on the
-// focused block of the session. Herdrex runs no Lua, so there are no other
-// server actions.
+// actionCreator splits a block action's creator from its method name.
+func actionCreator(action string) (creator, method string, ok bool) {
+	for _, c := range []string{rex.TerminalCreator, rex.ViewerCreator} {
+		if m, ok := strings.CutPrefix(action, c+"."); ok && m != "" {
+			return c, m, true
+		}
+	}
+	return "", "", false
+}
+
+// ClientAction runs a block action on the given block, or on the focused
+// block of the session: one of the terminal's, or of the viewer's on a
+// viewer block. Herdrex runs no Lua, so there are no other server actions.
 func (c *Common) ClientAction(ctx context.Context, caller *server.Client, p *api.ClientActionParams) (*api.ClientActionResult, error) {
 	if p.Action == "" {
 		return nil, badRequest("action is required")
@@ -462,7 +472,7 @@ func (c *Common) ClientAction(ctx context.Context, caller *server.Client, p *api
 	if p.Server != nil && *p.Server != "" {
 		return nil, unsupported("cross-server Lua actions are not supported by Herdrex")
 	}
-	method, ok := strings.CutPrefix(p.Action, rex.TerminalCreator+".")
+	creator, method, ok := actionCreator(p.Action)
 	if !ok {
 		return nil, rex.NewError(rex.CodeNotFound, "unknown action "+p.Action, 404)
 	}
@@ -482,6 +492,22 @@ func (c *Common) ClientAction(ctx context.Context, caller *server.Client, p *api
 			return nil, rex.NewError(rex.CodeNotFound, "session has no focused block", 404)
 		}
 		t.BlockID = at.BlockID
+	}
+	// The block's creator must be the action's creator: a terminal action
+	// does not run on a viewer and a viewer action does not run on a
+	// terminal.
+	blockCreator := rex.TerminalCreator
+	if c.Self != nil {
+		if bc, ok := c.Self.(server.BlockCreators); ok {
+			got, err := bc.BlockCreator(ctx, caller, t)
+			if err != nil {
+				return nil, err
+			}
+			blockCreator = got
+		}
+	}
+	if blockCreator != creator {
+		return nil, rex.NewError(rex.CodeNotFound, "unknown action "+p.Action, 404)
 	}
 	args := p.Args
 	if len(args) == 0 || string(args) == "null" {

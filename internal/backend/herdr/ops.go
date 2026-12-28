@@ -516,7 +516,7 @@ func (b *Backend) fillTracked(ctx context.Context, c *rexsvr.Client, pane string
 				}
 			}
 			if initIn := opts.Str("initial_input"); initIn != "" {
-				if err := b.call(ctx, "pane.send_text", map[string]any{"pane_id": pane, "text": initIn}, nil); err != nil {
+				if err := b.sendText(ctx, pane, initIn); err != nil {
 					return nil, err
 				}
 			}

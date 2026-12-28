@@ -261,6 +261,7 @@ func (s *Server) serveControl(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		delete(s.clients, c)
 		maps.DeleteFunc(s.tickets, func(_ string, t ticket) bool { return t.client == c })
+		s.cancelLiveStreamsLocked(c.ID)
 		s.mu.Unlock()
 		acts, declared := c.ActionsState()
 		s.left(c)

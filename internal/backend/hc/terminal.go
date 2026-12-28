@@ -50,7 +50,7 @@ func (b *Backend) TerminalPwd(ctx context.Context, _ *server.Client, t backend.B
 	if err != nil {
 		return nil, err
 	}
-	if isViewer(w.ByAddr[addr].Terminal) {
+	if b.isViewer(w.ByAddr[addr].Terminal) {
 		return &backend.TerminalPwdResult{}, nil // as Rex's viewer: it has none
 	}
 	term, err := b.freshTerminal(ctx, addr)
@@ -95,7 +95,7 @@ func (b *Backend) TerminalProcess(ctx context.Context, _ *server.Client, t backe
 	if err != nil {
 		return nil, err
 	}
-	if isViewer(w.ByAddr[addr].Terminal) {
+	if b.isViewer(w.ByAddr[addr].Terminal) {
 		return &backend.TerminalProcessResult{}, nil // as Rex's viewer: no process
 	}
 	term, err := b.freshTerminal(ctx, addr)
@@ -148,7 +148,7 @@ func (b *Backend) TerminalProgramStatus(ctx context.Context, _ *server.Client, t
 		return nil, err
 	}
 	res := &backend.TerminalProgramStatusResult{Records: []backend.TerminalProgramStatusResultRecord{}}
-	if blk := w.ByAddr[addr]; blk != nil && !isViewer(blk.Terminal) {
+	if blk := w.ByAddr[addr]; blk != nil && !b.isViewer(blk.Terminal) {
 		if rec := b.statusRecord(blk.Terminal); rec != nil {
 			res.Records = append(res.Records, *rec)
 		}

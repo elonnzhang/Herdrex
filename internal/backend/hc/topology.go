@@ -62,13 +62,15 @@ type World struct {
 }
 
 // Resolve builds the four-level Rex topology from hc terminals and machines.
+// viewerSocket reports the control socket of a terminal this backend makes a
+// viewer, or "" for one that is a shell.
 //
 // Scope controls machine filtering:
 //   - "": unified mode — local plus all non-temporary remote machines;
 //     remote session labels are prefixed with "@<machine>/".
 //   - "local": local core terminals only (MachineName() == "").
 //   - "<name>": terminals belonging to remote machine "<name>" only.
-func Resolve(terminals []hcctl.Terminal, machines []hcctl.Machine, scope string, home string, gc *backend.GitCache) *World {
+func Resolve(terminals []hcctl.Terminal, machines []hcctl.Machine, scope string, home string, gc *backend.GitCache, viewerSocket func(hcctl.Terminal) string) *World {
 	tempMachines := map[string]bool{}
 	for _, m := range machines {
 		if m.Temporary {
@@ -185,7 +187,11 @@ func Resolve(terminals []hcctl.Terminal, machines []hcctl.Machine, scope string,
 			winByKey[winKey] = w
 			winOrder = append(winOrder, winKey)
 		}
-		lbl := blockDisplayLabel(t, lin.chain, live)
+		kind := backend.KindOf("")
+		if viewerSocket != nil && viewerSocket(t) != "" {
+			kind = backend.ViewerKind
+		}
+		lbl := blockDisplayLabel(t, lin.chain, live, kind)
 		w.Blocks = append(w.Blocks, ResolvedBlock{
 			Terminal: t,
 			Addr:     addr,
@@ -193,7 +199,7 @@ func Resolve(terminals []hcctl.Terminal, machines []hcctl.Machine, scope string,
 			Label:    lbl,
 			Depth:    len(lin.chain),
 			RootAddr: lin.root,
-			Kind:     kindOf(t),
+			Kind:     kind,
 		})
 	}
 
@@ -345,11 +351,11 @@ func shortTermLabel(t hcctl.Terminal) string {
 	return t.LocalID()
 }
 
-func blockDisplayLabel(t hcctl.Terminal, chain []string, live map[string]hcctl.Terminal) string {
+func blockDisplayLabel(t hcctl.Terminal, chain []string, live map[string]hcctl.Terminal, kind backend.Kind) string {
 	if custom := t.Labels["rex.label"]; custom != "" {
 		return custom
 	}
-	if l := kindOf(t).Label; l != "" {
+	if l := kind.Label; l != "" {
 		return l
 	}
 	if len(chain) >= 2 {
@@ -457,22 +463,20 @@ func (b *Backend) modelLocked() *backend.Model {
 // names the machine the terminal runs on. b.mu must be held.
 func (b *Backend) modelBlockLocked(blk ResolvedBlock) backend.ModelBlock {
 	t := blk.Terminal
-	fg, ancestors := b.foreground(t)
 	mb := backend.ModelBlock{
-		ID:         b.IDs.Rex("block", blk.Addr),
-		Label:      blk.Label,
-		Title:      t.Title,
-		Foreground: fg,
-		Ancestors:  ancestors,
-		Status:     b.statusRecordLocked(t),
-		Kind:       blk.Kind,
+		ID:    b.IDs.Rex("block", blk.Addr),
+		Label: blk.Label,
+		Title: t.Title,
+		Kind:  blk.Kind,
 	}
 	if blk.Kind.Creator == rex.ViewerCreator {
 		// A viewer shows its file as the title, and has no directory or
 		// process for Rex to follow.
-		mb.Foreground, mb.Ancestors, mb.Status = nil, nil, nil
 		return mb
 	}
+	fg, ancestors := b.foreground(t)
+	mb.Foreground, mb.Ancestors = fg, ancestors
+	mb.Status = b.statusRecordLocked(t)
 	if d := pwdOf(t); d != "" {
 		mb.Pwd = b.pwdURL(t.MachineName(), d)
 	}

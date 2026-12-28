@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
+	"sync"
 	"time"
 )
 
@@ -142,63 +144,121 @@ func ListenControl(
 		ln.Close()
 		return nil, err
 	}
+	done := make(chan struct{})
+	var once sync.Once
 	stop = func() {
-		ln.Close()
-		os.Remove(path)
+		once.Do(func() {
+			close(done)
+			ln.Close()
+			os.Remove(path)
+		})
 	}
-	go func() {
-		for {
-			conn, err := ln.Accept()
-			if err != nil {
-				if errors.Is(err, net.ErrClosed) {
-					return
-				}
-				continue
-			}
-			go func() {
-				defer conn.Close()
-				conn.SetDeadline(time.Now().Add(10 * time.Second))
-				var req request
-				if err := json.NewDecoder(bufio.NewReader(conn)).Decode(&req); err != nil {
-					json.NewEncoder(conn).Encode(reply{Error: "the request is not JSON", ErrorCode: "bad_request"})
-					return
-				}
-				var r reply
-				var afterReply func()
-				if req.Method != "" {
-					if call == nil {
-						r.Error = "viewer actions are not supported"
-						r.ErrorCode = "conflict"
-					} else if res, after, err := call(req.Method, req.Args); err != nil {
-						r.Error = err.Error()
-						switch err.(type) {
-						case *ErrBadRequest:
-							r.ErrorCode = "bad_request"
-						case *ErrConflict:
-							r.ErrorCode = "conflict"
-						default:
-							r.ErrorCode = "refused"
-						}
-					} else {
-						afterReply = after
-						if res != nil {
-							if b, err := json.Marshal(res); err == nil {
-								r.Result = b
-							}
-						}
-					}
-				} else if declined, err := open(req.Items, req.Index); err != nil {
-					r.Error = err.Error()
-					r.ErrorCode = "refused"
-				} else {
-					r.Declined = declined
-				}
-				json.NewEncoder(conn).Encode(r)
-				if afterReply != nil {
-					afterReply()
-				}
-			}()
-		}
-	}()
+	go serveControl(ln, done, open, call)
 	return stop, nil
+}
+
+// maxControlRequest is the most JSON the control socket reads for one
+// request.
+const maxControlRequest = 4 << 20
+
+// maxControlConns is the most control connections handled at once. Requests
+// are short; the cap keeps a flood on the socket from piling up goroutines and
+// descriptors, with further connections waiting in the listener's queue.
+const maxControlConns = 16
+
+// serveControl accepts control connections until ln is closed or done is
+// closed, backing off when Accept keeps failing. At most maxControlConns
+// connections are handled at once; while all are busy it stops accepting, so
+// further requests wait in the listener's queue.
+func serveControl(
+	ln net.Listener,
+	done <-chan struct{},
+	open func(items []Item, index int) (declined bool, err error),
+	call func(method string, args json.RawMessage) (res any, afterReply func(), err error),
+) {
+	const (
+		minDelay = 5 * time.Millisecond
+		maxDelay = time.Second
+	)
+	delay := minDelay
+	slots := make(chan struct{}, maxControlConns)
+	for {
+		select {
+		case slots <- struct{}{}:
+		case <-done:
+			return
+		}
+		conn, err := ln.Accept()
+		if err != nil {
+			<-slots
+			if errors.Is(err, net.ErrClosed) {
+				return
+			}
+			select {
+			case <-done:
+				return
+			case <-time.After(delay):
+			}
+			delay = min(delay*2, maxDelay)
+			continue
+		}
+		delay = minDelay
+		go func(conn net.Conn) {
+			defer func() { <-slots }()
+			handleControl(conn, open, call)
+		}(conn)
+	}
+}
+
+func handleControl(
+	conn net.Conn,
+	open func(items []Item, index int) (declined bool, err error),
+	call func(method string, args json.RawMessage) (res any, afterReply func(), err error),
+) {
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(10 * time.Second))
+	lr := &io.LimitedReader{R: conn, N: maxControlRequest}
+	var req request
+	if err := json.NewDecoder(bufio.NewReader(lr)).Decode(&req); err != nil {
+		msg := "the request is not JSON"
+		if lr.N == 0 {
+			msg = fmt.Sprintf("the request is too large: more than %d bytes", maxControlRequest)
+		}
+		json.NewEncoder(conn).Encode(reply{Error: msg, ErrorCode: "bad_request"})
+		return
+	}
+	var r reply
+	var afterReply func()
+	if req.Method != "" {
+		if call == nil {
+			r.Error = "viewer actions are not supported"
+			r.ErrorCode = "conflict"
+		} else if res, after, err := call(req.Method, req.Args); err != nil {
+			r.Error = err.Error()
+			switch err.(type) {
+			case *ErrBadRequest:
+				r.ErrorCode = "bad_request"
+			case *ErrConflict:
+				r.ErrorCode = "conflict"
+			default:
+				r.ErrorCode = "refused"
+			}
+		} else {
+			afterReply = after
+			if res != nil {
+				if b, err := json.Marshal(res); err == nil {
+					r.Result = b
+				}
+			}
+		}
+	} else if declined, err := open(req.Items, req.Index); err != nil {
+		r.Error = err.Error()
+		r.ErrorCode = "refused"
+	} else {
+		r.Declined = declined
+	}
+	json.NewEncoder(conn).Encode(r)
+	if afterReply != nil {
+		afterReply()
+	}
 }

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/user"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/pkg/herdr/jsonapi"
@@ -114,11 +115,7 @@ func hBlockEvent(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P)
 	switch ev.Str("type") {
 	case "paste":
 		b.unscroll(ctx, pane)
-		return nil, b.call(ctx, "pane.send_text",
-			map[string]any{
-				"pane_id": pane,
-				"text":    ev.Obj("payload").Str("text"),
-			}, nil)
+		return nil, b.sendText(ctx, pane, ev.Obj("payload").Str("text"))
 	case "key":
 		k := ev.Obj("payload")
 		if inner := k.Obj("key"); inner != nil { // payload may wrap the key object
@@ -157,5 +154,91 @@ func (b *Backend) pasteInput(ctx context.Context, pane, data, text string) error
 	if h := b.hub(pane); h != nil && h.control {
 		return h.conn.Input([]byte(data))
 	}
-	return b.call(ctx, "pane.send_text", map[string]any{"pane_id": pane, "text": text}, nil)
+	return b.sendText(ctx, pane, text)
+}
+
+// maxJSONIDLen bounds the length of a jsonapi request id: "b" and the
+// decimal of a uint64.
+const maxJSONIDLen = 1 + 20
+
+// sendTextEnvelopeLen is how many bytes a pane.send_text request adds around
+// its JSON-escaped text: the envelope, the longest request id, and the pane
+// id. jsonapi encodes maps with sorted keys and no HTML escaping.
+func sendTextEnvelopeLen(pane string) int {
+	const empty = `{"id":"","method":"pane.send_text","params":{"pane_id":"","text":""}}`
+	return len(empty) + maxJSONIDLen + jsonEscapedLen(pane)
+}
+
+// sendText types text into the pane with pane.send_text, in several requests
+// when one would exceed Herdr's request limit (jsonapi.MaxRequest). Each
+// piece ends at a rune boundary and is sized by its JSON encoding, so control
+// characters and other escapes that grow in the request count against the
+// limit. The pieces are sent in order and hold text unchanged.
+func (b *Backend) sendText(ctx context.Context, pane, text string) error {
+	room := jsonapi.MaxRequest - sendTextEnvelopeLen(pane)
+	for {
+		n := textChunkLen(text, room)
+		if n == len(text) {
+			return b.call(ctx, "pane.send_text", map[string]any{"pane_id": pane, "text": text}, nil)
+		}
+		if n <= 0 {
+			// Not even one rune fits beside the envelope; let jsonapi report
+			// the oversized request rather than loop forever.
+			return b.call(ctx, "pane.send_text", map[string]any{"pane_id": pane, "text": text}, nil)
+		}
+		if err := b.call(ctx, "pane.send_text", map[string]any{"pane_id": pane, "text": text[:n]}, nil); err != nil {
+			return err
+		}
+		text = text[n:]
+	}
+}
+
+// textChunkLen is the longest prefix of s that ends at a rune boundary and
+// whose JSON-escaped length is at most room. It returns 0 when not even the
+// first rune fits.
+func textChunkLen(s string, room int) int {
+	used := 0
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		n := jsonRuneLen(r, size)
+		if used+n > room {
+			if i == 0 {
+				return 0
+			}
+			return i
+		}
+		used += n
+		i += size
+	}
+	return len(s)
+}
+
+// jsonEscapedLen is the length s takes inside a JSON string literal that
+// encoding/json writes with SetEscapeHTML(false), as jsonapi does.
+func jsonEscapedLen(s string) int {
+	n := 0
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		n += jsonRuneLen(r, size)
+		i += size
+	}
+	return n
+}
+
+// jsonRuneLen is the length of one rune r of size bytes in encoding/json's
+// string literal with SetEscapeHTML(false). An invalid UTF-8 byte becomes
+// U+FFFD: JSON v1 writes it escaped as `\ufffd` (six bytes), while Go 1.27's
+// JSON v2 writes the three-byte U+FFFD. Reserve the larger so chunking stays
+// within Herdr's limit under either encoding.
+func jsonRuneLen(r rune, size int) int {
+	switch {
+	case r == utf8.RuneError && size == 1:
+		return len(`\ufffd`)
+	case r == '"' || r == '\\' || r == '\n' || r == '\r' || r == '\t':
+		return 2
+	case r < 0x20 || r == '\u2028' || r == '\u2029':
+		return 6
+	default:
+		return size
+	}
 }

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -83,6 +84,11 @@ func readOnly(args []string) bool {
 }
 
 func (d *CLIDriver) exec(ctx context.Context, args []string) (string, error) {
+	return d.execInput(ctx, args, nil)
+}
+
+// execInput is exec with in fed to tmux's standard input when in is not nil.
+func (d *CLIDriver) execInput(ctx context.Context, args []string, in []byte) (string, error) {
 	// tmux's command line ends a command at a word that ends in ";", and
 	// takes "\;" for a ";" of the word.
 	words := slices.Clone(args)
@@ -92,6 +98,9 @@ func (d *CLIDriver) exec(ctx context.Context, args []string) (string, error) {
 		}
 	}
 	cmd := d.Target.command(ctx, words...)
+	if in != nil {
+		cmd.Stdin = bytes.NewReader(in)
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
@@ -709,11 +718,28 @@ func (d *CLIDriver) Paste(ctx context.Context, paneID string, data []byte) error
 			return err
 		}
 	}
-	const chunk = 32 << 10
+	// tmux's client packs all of a command's arguments, each UTF-8 byte and
+	// one NUL, into a 16 KiB imsg; a set-buffer of a 32 KiB payload fails
+	// with "command too long". load-buffer reads the payload from stdin, off
+	// the command line and out of the shell's quoting, and chunks only keep
+	// one buffer's memory bounded.
+	const chunk = 1 << 20
 	for len(data) > 0 {
 		n := min(len(data), chunk)
+		if n < len(data) {
+			// Do not split a UTF-8 character across two pastes.
+			for back := 0; back < utf8.UTFMax && n > 0 && !utf8.RuneStart(data[n]); back++ {
+				n--
+			}
+			if n == 0 {
+				n = min(len(data), chunk)
+			}
+		}
 		buf := fmt.Sprintf("herdrex-%s-%d", pasteTag, pastes.Add(1))
-		if _, err := d.exec(ctx, []string{"set-buffer", "-b", buf, "--", string(data[:n])}); err != nil {
+		if _, err := d.execInput(ctx, []string{"load-buffer", "-b", buf, "-"}, data[:n]); err != nil {
+			cctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_, _ = d.exec(cctx, []string{"delete-buffer", "-b", buf})
+			cancel()
 			return err
 		}
 		useS := !d.noRawPaste.Load()

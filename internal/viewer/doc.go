@@ -7,6 +7,7 @@ import (
 	"compress/gzip"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	_ "image/gif" // image sizes for the image view
@@ -24,6 +25,19 @@ import (
 
 // maxRead is how much of a file the viewer reads.
 const maxRead = 8 << 20
+
+// maxArchiveBytes is how many decompressed bytes a gzipped tar may take to
+// walk, and maxArchiveEntries how many entries it may list, so a zip bomb
+// cannot stall the viewer.
+const (
+	maxArchiveBytes   = 64 << 20
+	maxArchiveEntries = 10000
+)
+
+var (
+	errArchiveTooLarge = errors.New("archive decompresses to more than 64 MiB")
+	errTooManyEntries  = fmt.Errorf("archive holds more than %d entries", maxArchiveEntries)
+)
 
 // The views a document can show, by name as the header and the footer name
 // them.
@@ -66,7 +80,9 @@ type doc struct {
 	imgH    int
 	// archive is the archive the doc was read from, for an entry of one.
 	archive *doc
-	views   []string
+	// entryDocs caches the docs of entries stepped into below it.
+	entryDocs map[string]*doc
+	views     []string
 }
 
 // load reads item for showing.
@@ -90,8 +106,13 @@ func load(it Item) *doc {
 		d.views = []string{viewFolder, viewInfo}
 		return d
 	}
+	if !st.Mode().IsRegular() {
+		d.err = fmt.Errorf("cannot open %s: it is not a regular file", d.name)
+		d.views = []string{viewText}
+		return d
+	}
 	if d.mime == "" {
-		if d.mime, err = Detect(it.Path); err != nil {
+		if d.mime, err = DetectNamed(it.Path, it.Name); err != nil {
 			d.err = fmt.Errorf("cannot open %s: %v", d.name, err)
 			d.views = []string{viewText}
 			return d
@@ -225,6 +246,9 @@ func readArchive(mime string, data []byte) ([]entry, error) {
 		if err != nil {
 			return nil, err
 		}
+		if len(zr.File) > maxArchiveEntries {
+			return nil, errTooManyEntries
+		}
 		var out []entry
 		for _, f := range zr.File {
 			out = append(out, entry{name: f.Name, path: f.Name, dir: strings.HasSuffix(f.Name, "/"), size: int64(f.UncompressedSize64), mode: f.Mode(), mtime: f.Modified})
@@ -245,6 +269,9 @@ func readArchive(mime string, data []byte) ([]entry, error) {
 		if err != nil {
 			return nil, err
 		}
+		if len(out) >= maxArchiveEntries {
+			return nil, errTooManyEntries
+		}
 		name := h.Name
 		dir := h.Typeflag == tar.TypeDir
 		if dir && !strings.HasSuffix(name, "/") {
@@ -262,7 +289,30 @@ func tarOf(mime string, data []byte) (*tar.Reader, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return tar.NewReader(gz), func() { gz.Close() }, nil
+	return tar.NewReader(&capReader{r: gz, max: maxArchiveBytes}), func() { gz.Close() }, nil
+}
+
+// capReader reads r but fails with errArchiveTooLarge once more than max
+// bytes have come out of it.
+type capReader struct {
+	r   io.Reader
+	n   int64
+	max int64
+}
+
+func (c *capReader) Read(p []byte) (int, error) {
+	if c.n > c.max {
+		return 0, errArchiveTooLarge
+	}
+	if rem := c.max - c.n + 1; int64(len(p)) > rem {
+		p = p[:rem]
+	}
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	if c.n > c.max {
+		return 0, errArchiveTooLarge
+	}
+	return n, err
 }
 
 // entryDoc is the doc of the archive entry e of a.
@@ -285,9 +335,9 @@ func (a *doc) entryDoc(e entry) *doc {
 			}
 		}
 	} else if tr, closer, err := tarOf(a.mime, a.data); err == nil {
-		for {
+		for n := 0; ; n++ {
 			h, err := tr.Next()
-			if err != nil {
+			if err != nil || n >= maxArchiveEntries {
 				break
 			}
 			if h.Name == e.path {

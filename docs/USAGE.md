@@ -32,7 +32,7 @@ herdrex 把一个 Herdr server、`hc` 守护进程或 tmux server 当作 Rex hos
 | Unix socket | `--listen unix:///PATH` | `unix:///PATH` | `ssh://USER@HOST/PATH` | ✓ | 不能 | ✓ |
 
 - 三种 HTTP 可以叠加:`--ts`、`--lan` 在回环地址之外另加地址,例如 `herdrex --ts --lan --allow 192.168.1.0/24`。
-- Unix socket 只能单独用,不能和 `--ip`、`--port`、`--ts`、`--lan`、`--allow`、`--allow-for` 一起用。
+- Unix socket 只能单独用,不能和 `--ip`、`--port`、`--ts`、`--lan`、`--allow`、`--allow-for`、`--tailnet-allow-identified`、`--tailscaled-socket` 一起用。
 - `herdrex --remote` 只在 HTTP 上提供,不接受 `--listen`。
 - 每种方式的细节和谁能连进来,见第 6 节。
 
@@ -60,13 +60,15 @@ Rex 的 ID 由 Herdr 的 ID 和 Herdr socket 的绝对路径算出。同一个 s
 
 - Rex:Rex.app 只有 macOS 版,带 `rex` 命令行;Linux 上 Rex 只有 server,见 [Rex 文档](https://www.superlogical.com/rex/docs)。
 - Herdr:按 [Herdr](https://herdr.dev/) 的说明装。
-- herdrex:有 macOS 和 Linux(amd64、arm64)的二进制,三种装法任选一种:
+- herdrex:有 macOS、Linux 和 Windows(均 amd64、arm64)的二进制,四种装法任选一种:
 
   ```sh
   brew install elonnzhang/tap/herdrex
   curl -fsSL https://raw.githubusercontent.com/elonnzhang/Herdrex/main/install.sh | sh
   go install github.com/elonnzhang/herdrex/cmd/herdrex@latest
   ```
+
+  也可以直接下载 GitHub Release 里的 `.zip`。Windows 原生二进制只支持 `--remote ssh://...` 和 Rex 插件管理;要在本机服务 Herdr、`hc` 或 tmux,请装在 [WSL](https://learn.microsoft.com/windows/wsl/) 里运行。
 
 已经用 Homebrew 装过的,`install.sh` 不会覆盖它,会提示改用 `brew upgrade`。
 
@@ -208,7 +210,7 @@ herdrex hc --new --daemon          # 在 /tmp 下起隔离 hc 并在后台运行
 常用选项：
 - `--hc-socket` / `--hc-session`：指定 `hc` Unix socket 或命名 session（默认按 `$HC_SOCKET`、`$HC_SESSION`、`$XDG_STATE_HOME/herdr-core/<session>/<session>.sock` 查找）。
 - `--multi-host`：为每台非 `temporary` 远端机器分配独立 Rex host（端口持久化到 `$XDG_STATE_HOME/herdrex/hc-ports.json`；使用 `--listen unix:///PATH` 时派生同目录 `<stem>-<machine>.sock`）。
-- 监听方式（`--ip`、`--port`、`--listen`、`--ts`、`--lan`、`--allow`、`--allow-for`）和后台运行（`--daemon`、`--log`）与 `herdrex` 完全一致。
+- 监听方式（`--ip`、`--port`、`--listen`、`--ts`、`--tailnet-allow-identified`、`--tailscaled-socket`、`--lan`、`--allow`、`--allow-for`）和后台运行（`--daemon`、`--log`）与 `herdrex` 完全一致。
 
 ## 5.6 用法五：tmux 后端
 
@@ -230,7 +232,7 @@ herdrex tmux --remote ssh://HOST               # 远端的默认 tmux server,命
 
 ## 6. 监听方式
 
-herdrex 没有鉴权:能连上的人能读每个 pane,也能往里打字。所以默认只监听 `127.0.0.1`,其他设备连进来要显式打开。下面四种方式在三种用法里通用(Unix socket 除外,`herdrex --remote` 不能用),组合见第 1.1 节。
+herdrex 没有自己的账号和密码:能连上的人能读每个 pane,也能往里打字。所以默认只监听 `127.0.0.1`,其他设备连进来要显式打开;打开后靠网络边界(Unix socket 权限、`--allow` 网段、`--ts` 的 tailscaled 身份)把关。下面四种方式在三种用法里通用(Unix socket 除外,`herdrex --remote` 不能用),组合见第 1.1 节。
 
 ### 6.1 回环 HTTP(默认)
 
@@ -251,13 +253,15 @@ rex -S http://127.0.0.1:7388 ls
 herdrex --ts --add-host=studio
 ```
 
-在 `127.0.0.1` 之外,另外监听这台机器的 Tailscale IPv4 地址(100.64.0.0/10),端口同 `--port`;不监听 Tailscale 的 IPv6 地址。日志按 MagicDNS 域名显示这些地址,括号里附上 IP。Tailscale 允许连到这台机器的 tailnet 设备都能用,不需要 `--allow`:这些设备已经过 Tailscale 认证。免 `--allow` 只对连到 Tailscale 地址的连接成立:100.64.0.0/10 也是运营商和云上 VPC 的 CGNAT 网段,这个网段里的地址连到局域网地址时,和其他局域网设备一样要 `--allow`。`--ts` 按网段认 Tailscale 地址,本机某个不是 Tailscale 的网卡有 100.64.0.0/10 的地址时也会被监听,并对 tailnet 网段的来访免 `--allow`;这是已知的限制。其他设备连 herdrex 打印的 Tailscale 地址,例如 `http://100.64.0.9:7388`。
+在 `127.0.0.1` 之外,另外监听这台机器的 Tailscale IPv4 地址(100.64.0.0/10),端口同 `--port`;不监听 Tailscale 的 IPv6 地址。日志按 MagicDNS 域名显示这些地址,括号里附上 IP。其他设备连 herdrex 打印的 Tailscale 地址,例如 `http://100.64.0.9:7388`。
 
-能连上这些地址的 Tailscale 连接还要过身份检查。herdrex 通过宿主机 `tailscaled` 的 LocalAPI(`/localapi/v0/status` 与 `whois`,默认自动找平台常用 socket,可用 `--tailscaled-socket /PATH` 指定)识别每一条连接:
+Tailnet 连接不看 `--allow`,但每条连接都要过身份检查:herdrex 通过宿主机 `tailscaled` 的 LocalAPI(`/localapi/v0/status` 与 `whois`,默认自动找平台常用 socket,可用 `--tailscaled-socket /PATH` 指定)识别调用方。
 
-- 默认只让这台机器自己的 Tailscale 用户连入(`server.status.listeners` 的 `admission` 为 `tailscale_owner`)。能通过时,`server.whoami` 的 principal 是 `kind`/`transport` 为 `tailscale`,带 `user_id`、`login_name`、`node`、`path: ["tailnet"]`,设备带 tag 时还有 `tags`。
-- `--tailnet-allow-identified` 放开给任何 Tailscale 能识别的调用方(`admission` 为 `tailscale_identified`)。被 tag 标记的主机没有 owner,默认的只认 owner 会拒绝启动并提示加这个参数(与 Rex 一致)。
-- `tailscaled` 不可用时(没装、没运行或 socket 读不到)打印警告并回退到旧行为:能连到 Tailscale 地址的 tailnet 设备都可用,principal 仍是 `anonymous`。显式给了 `--tailscaled-socket` 或 `--tailnet-allow-identified` 却连不上 `tailscaled` 时报错。
+- 默认只让这台机器自己的 Tailscale 用户连入(`server.status.listeners` 的 `admission` 为 `tailscale_owner`)。通过时,`server.whoami` 的 principal 是 `kind`/`transport` 为 `tailscale`,带 `user_id`(带 tag 的设备没有自己的用户,省略该字段)、`login_name`(`tagged-devices` 占位名留空)、`node`、可选 `node_id`(有稳定节点标识时带)、`path: ["tailnet"]`,设备带 tag 时还有 `tags`。
+- `--tailnet-allow-identified` 放开给任何 Tailscale 能识别的调用方(`admission` 为 `tailscale_identified`):要求调用方有非零 Tailscale 用户 ID 或有稳定节点标识;仅带登录名(`tagged-devices` 占位名不算)或仅带节点名的响应会被拒绝(403)。被 tag 标记的主机没有 owner,未登录 Tailscale 的主机也没有 Tailscale 用户,默认的只认 owner 会拒绝启动并提示加这个参数(与 Rex 一致)。
+- `tailscaled` 没装、也找不到任何常用 socket 时(且没给 `--tailscaled-socket`/`--tailnet-allow-identified`),打印警告并回退到匿名放行:能连到 Tailscale 地址的 tailnet 设备都可用,principal 是 `anonymous`,`server.status` 里这些监听器仍报 `transport: "tcp"`、`admission: "anonymous"`。找到了 socket 却连不上或回答异常、主机未登录 Tailscale、主机被 tag 时都拒绝启动(未登录和被 tag 的主机加 `--tailnet-allow-identified` 可以继续)。`--tailscaled-socket` 和 `--tailnet-allow-identified` 需要 Tailscale 地址,没有 `--ts` 时给了会报错。
+
+免 `--allow` 只对连到 Tailscale 地址的连接成立:100.64.0.0/10 也是运营商和云上 VPC 的 CGNAT 网段,这个网段里的地址连到局域网地址时,和其他局域网设备一样要 `--allow`。`--ts` 按网段认 Tailscale 地址,本机某个不是 Tailscale 的网卡有 100.64.0.0/10 的地址时也会被监听;这是已知的限制。
 
 ### 6.3 局域网 HTTP:`--lan` 和 `--allow`
 
@@ -310,7 +314,7 @@ Rex.app 在 设置 > Remote Host 里填同一个 `ssh://` 地址。Rex 自己用
 
 - 路径要写绝对路径,也就是 `unix:///` 三个斜杠。macOS 上最长 103 字节,Linux 上 107 字节。
 - 目录不存在时以 `0700` 建出来。那里留着一个没有程序监听的旧 socket 时替换它;有程序在监听时拒绝启动。herdrex 退出时删掉这个 socket。
-- 只在这个 socket 上提供:不能和 `--ip`、`--port`、`--ts`、`--lan`、`--allow`、`--allow-for` 一起用,也不打印二维码。
+- 只在这个 socket 上提供:不能和 `--ip`、`--port`、`--ts`、`--lan`、`--allow`、`--allow-for`、`--tailnet-allow-identified`、`--tailscaled-socket` 一起用,也不打印二维码。
 - `--add-host` 写进 Rex hosts 的是 `unix:///` 地址。按 `rex hosts add` 的规则,其他设备上没有这个路径,会跳过它。
 - `--daemon` 的默认日志文件名是 `herdrex-unix-XXXXXXXX.log`,`XXXXXXXX` 由 socket 路径算出。
 
@@ -318,7 +322,7 @@ Rex.app 在 设置 > Remote Host 里填同一个 `ssh://` 地址。Rex 自己用
 
 - 回环地址不只你能用:同一台机器上的其他用户也能连 `127.0.0.1` 上的端口,经 SSH 端口转发时也一样。Unix socket 没有这个问题。
 - 握手会拒绝来自其他网站的 Origin。DNS rebinding 也挡住了:浏览器的握手总带 Origin,带 Origin 时 `Host` 必须是 IP 地址或 `localhost`(包括 `*.localhost`),否则在升级前回 403。一个把自己域名解析到 `127.0.0.1` 的网页,`Origin` 和 `Host` 都是它的域名,所以被拒。`rex`、Rex.app 不带 Origin,不受影响;Unix socket 上的连接也不检查(`ssh://` 转发时 `Host` 是什么都有可能)。
-- 所以在多用户机器上,只在需要时运行 herdrex,用完就停,或者改用 Unix socket。分析见 [使用报告](usage-report/README.md) 第 11 节。
+- 所以在多用户机器上,只在需要时运行 herdrex,用完就停,或者改用 Unix socket。回环端口对同一台机器的其他用户也开放,这正是要考虑它的原因。
 
 ## 7. 接入 Rex
 
@@ -417,7 +421,7 @@ Herdr 和 Rex 的模型不完全一样,下面这些会影响使用（其中命�
 - Rex 连着一个 pane 时,这个 pane 的尺寸跟 Rex.app 走,Herdr TUI 里同一个 pane 会被裁切或留白;Rex 断开后恢复。
 - 已经有别的直连客户端控制这个 pane(例如 `herdr terminal session control`)时,Rex 只能只读观察,改尺寸不生效。
 - 在 Herdr 一侧做的改动(TUI、`herdr` 命令行、agent 状态)约 100ms 后才到 Rex,这是 Herdr 订阅循环的检查间隔。Rex 一侧做的改动,其他 Rex 客户端不到 1ms 就收到。
-- 网络断开后不能续传,Rex.app 要重新读状态、重开终端。
+- 网络断开后,终端数据流可在 60 秒内凭 token 和已收到的字节偏移续传(2 MiB 回滚缓冲),超过时限或超出缓冲要重新打开终端;上传、下载和 drop 的字节流不能续传。
 - Herdr 后端里 `reset` 等于 `clear`,响铃和程序写剪贴板的事件收不到;退出码见上面的 Herdr 后端一条。
 
 ## 11. 常见问题

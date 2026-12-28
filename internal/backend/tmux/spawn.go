@@ -227,7 +227,13 @@ func (b *Backend) fillLayout(ctx context.Context, c *server.Client, addr string,
 				return nil, nil, tmuxError(err)
 			}
 		}
-		spec := b.leafSpawnSpec(ctx, n, fallbackCWD)
+		// A viewer block already got its command from the spawn spec that
+		// started the pane; asking for a spec again would pick a new control
+		// socket and write an orphan items manifest beside it.
+		var spec spawnSpec
+		if blk.Str("flavor") != rex.ViewerFlavor {
+			spec = b.leafSpawnSpec(ctx, n, fallbackCWD)
+		}
 		if len(spec.theme) > 0 {
 			b.mu.Lock()
 			b.themes[blockID] = spec.theme

@@ -12,7 +12,7 @@ https://github.com/user-attachments/assets/cd593644-6c46-46bb-bd8b-d7b2c5e89e24
 
 ## Requirements
 
-- [Rex](https://www.superlogical.com/rex/docs): [下载](https://www.superlogical.com/rex/download), [Rex.app for macOS](https://blob.superlogical.com/download/rex-app/preview/latest.dmg). Linux has only the server: see [Linux installation](https://www.superlogical.com/rex/docs/linux/installation).
+- [Rex](https://www.superlogical.com/rex/docs): [Download](https://www.superlogical.com/rex/download), [Rex.app for macOS](https://blob.superlogical.com/download/rex-app/preview/latest.dmg). Linux has only the server: see [Linux installation](https://www.superlogical.com/rex/docs/linux/installation).
 - [herdr](https://herdr.dev/)
 - [hc: herdr-core](https://herdr.dev/core/)
 - [tmux](https://github.com/tmux/tmux/wiki) 3.2 or newer, for `herdrex tmux`
@@ -132,7 +132,7 @@ It picks the best transport the SSH server allows:
 2. One SSH session carrying every connection, with a small Perl relay on the remote host.
 3. Herdr's own `remote-api-bridge` and `remote-client-bridge`, one SSH session per connection, as `herdr --remote` does.
 
-When your SSH config sets a `ControlPath` for the host, herdrex shares that master connection and leaves it open on exit; otherwise it opens a private one and closes it on exit. With `--remote`, herdrex takes the same bridge flags as without it (`--port`, `--ts`, `--lan`, `--allow`, `--allow-for`, `--notify`, `--add-host`, `--daemon`); `--ip` and `--listen` do not go with it, since it serves on 127.0.0.1. Because the connection is the tunnel, `--ssh-option` refuses the options that would detach it, idle it or give it a command: `ForkAfterAuthentication`, `SessionType`, `StdinNull`, `RemoteCommand` and `RequestTTY`.
+When your SSH config sets a `ControlPath` for the host, herdrex shares that master connection and leaves it open on exit; otherwise it opens a private one and closes it on exit. With `--remote`, herdrex takes the same bridge flags as without it (`--port`, `--ts`, `--tailnet-allow-identified`, `--tailscaled-socket`, `--lan`, `--allow`, `--allow-for`, `--notify`, `--add-host`, `--daemon`); `--ip` and `--listen` do not go with it, since it serves on 127.0.0.1. Because the connection is the tunnel, `--ssh-option` refuses the options that would detach it, idle it or give it a command: `ForkAfterAuthentication`, `SessionType`, `StdinNull`, `RemoteCommand` and `RequestTTY`.
 
 Files pasted into a pane (Rex's file upload) are written to the remote host's temporary directory over the same SSH connection, so the path typed into the pane exists where that pane's programs run.
 
@@ -159,16 +159,16 @@ rex hosts add box ssh://you@box/home/you/.cache/herdrex/rex.sock
 rex -S box ls
 ```
 
-`--listen unix:///PATH` serves on that Unix socket alone, with mode 0600, so that only your user on that machine can connect; `--port`, `--ts`, `--lan`, `--allow` and `--allow-for` do not go with it. For an `ssh://USER@HOST/PATH` host, rex and Rex.app forward the socket at PATH with `ssh -L` and run nothing on that machine, so herdrex must already be serving there (`--daemon` keeps it running after you log out). Every device that can `ssh` to the machine can use the host, and nothing runs on this one.
+`--listen unix:///PATH` serves on that Unix socket alone, with mode 0600, so that only your user on that machine can connect; `--ip`, `--port`, `--ts`, `--lan`, `--allow`, `--allow-for`, `--tailnet-allow-identified` and `--tailscaled-socket` do not go with it. For an `ssh://USER@HOST/PATH` host, rex and Rex.app forward the socket at PATH with `ssh -L` and run nothing on that machine, so herdrex must already be serving there (`--daemon` keeps it running after you log out). Every device that can `ssh` to the machine can use the host, and nothing runs on this one.
 
 The SSH server must allow Unix socket forwarding (OpenSSH does by default). Through a relay that refuses it, as some company jump hosts do, rex reports "no Rex server is running at PATH"; use `herdrex --remote`, which falls back to one SSH session.
 
 ## Who may connect
 
-The bridge has no authentication, so by default it listens on loopback only, where only this machine can reach it.
+The bridge keeps no accounts or passwords of its own, so by default it listens on loopback only, where only this machine can reach it.
 
 - `--listen unix:///PATH` serves on a Unix socket instead, with mode 0600: only your user and root can connect, on this machine or through `ssh -L`.
-- `--ts` also serves this machine's Tailscale IPv4 addresses (100.64.0.0/10), and the log shows each by its MagicDNS name. Tailscale callers are identified through host `tailscaled`'s LocalAPI (`/localapi/v0/status` and `whois`, using the usual socket or `--tailscaled-socket /PATH`): by default only this machine's own Tailscale user may connect (`admission: "tailscale_owner"` in `server.status`). `--tailnet-allow-identified` admits any caller Tailscale can identify (`admission: "tailscale_identified"`); a tagged host has no owner, so owner-only mode refuses to start and needs that flag. Admitted callers get a `tailscale` principal in `server.whoami`. When tailscaled is unavailable, herdrex logs a warning and falls back to admitting any tailnet device; explicitly asking for a socket or identified admission fails instead. This holds only on the Tailscale address: 100.64.0.0/10 is also the CGNAT range of carriers and cloud VPCs, so a caller from that range on a LAN address needs `--allow` like any LAN caller. `--ts` picks addresses by range, so a non-Tailscale interface with a 100.64.0.0/10 address is served too; that is a known limit.
+- `--ts` also serves this machine's Tailscale IPv4 addresses (100.64.0.0/10), and the log shows each by its MagicDNS name. Tailscale callers are identified through host `tailscaled`'s LocalAPI (`/localapi/v0/status` and `whois`, using the usual socket or `--tailscaled-socket /PATH`): by default only this machine's own Tailscale user may connect (`admission: "tailscale_owner"` in `server.status`). `--tailnet-allow-identified` admits any caller Tailscale can identify (`admission: "tailscale_identified"`); a tagged host has no owner, and a host whose tailscaled is not signed in has no Tailscale user, so owner-only mode refuses to start and needs that flag. Admitted callers get a `tailscale` principal in `server.whoami`. Only when no tailscaled socket is found (tailscaled is not installed, or keeps its socket where discovery does not look) and neither tailnet flag was given does herdrex log a warning and fall back to admitting any tailnet device; a socket that is found but cannot answer fails startup instead. `--tailscaled-socket` and `--tailnet-allow-identified` need a Tailscale address, so they come with `--ts`. This holds only on the Tailscale address: 100.64.0.0/10 is also the CGNAT range of carriers and cloud VPCs, so a caller from that range on a LAN address needs `--allow` like any LAN caller. `--ts` picks addresses by range, so a non-Tailscale interface with a 100.64.0.0/10 address is served too; that is a known limit.
 - `--lan` also serves LAN addresses: bare `--lan` takes the LAN address on `en0`, and `192`, `172`, `10`, `ipv6`, an IP or a CIDR select others. Repeat `--lan` for several. If `en0` has no LAN address, name one explicitly, as `--lan 192` or `--lan 192.168.1.5`.
 - A LAN address is served, but no LAN device may connect until `--allow` names the networks or addresses that may, as CIDR or bare addresses, comma-separated or repeated. Every other LAN caller gets 403. `--allow all` admits every address. `--allow-for 2h` limits `--allow` to that long after start (`30m`, `2h`); after that LAN callers get 403 and the LAN connections it admitted are closed, while loopback and Tailscale callers are not affected. It needs `--allow`. So `--lan` alone opens nothing.
 
@@ -240,10 +240,10 @@ Run `sh scripts/check.sh` for the build, vet, and offline tests. See [CONTRIBUTI
 The docs are in Chinese.
 
 - [Usage guide](docs/USAGE.md) covers local and remote setups, listeners, and troubleshooting.
-- [Capability matrix](docs/capacity.md) compares all 102 Rex APIs, spawn options, events, and trade-offs across Rex, Herdr, hc, and tmux.
+- [Capability matrix](docs/capacity.md) compares the 102 Rex 1.0.1 APIs and the 1.1 additions, spawn options, events, and trade-offs across Rex, Herdr, hc, and tmux.
 - [Herdr method reference](docs/ref/herdr-methods.md) and [Rex method reference](docs/ref/rex-methods.md) list API fields.
 - [Architecture](docs/ARCHITECTURE.md) explains the backend layer: one Go method per Rex call, the shared Common, and the Herdr, hc and tmux backends.
-- https://rex-docs-zh.vercel.app/
+- [Rex documentation in Chinese](https://rex-docs-zh.vercel.app/) is the Chinese translation of Rex's own docs.
 
 ## License
 

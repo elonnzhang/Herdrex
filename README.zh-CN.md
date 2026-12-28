@@ -132,7 +132,7 @@ herdrex --remote ssh://HOST --new              # 在远端 /tmp/herdrex-XXXX/her
 2. 用一个 SSH 会话承载所有连接,远端跑一小段 Perl 脚本做转发。
 3. Herdr 自带的 `remote-api-bridge` 和 `remote-client-bridge`,每个连接一个 SSH 会话,与 `herdr --remote` 相同。
 
-SSH 配置里给这台主机设了 `ControlPath` 时,herdrex 共用那条 master 连接,退出时不关它;否则自己开一条私有连接,退出时关掉。带 `--remote` 时,桥接参数与不带时相同(`--port`、`--ts`、`--lan`、`--allow`、`--allow-for`、`--notify`、`--add-host`、`--daemon`);`--ip` 和 `--listen` 不能一起用,因为它总在 127.0.0.1 上提供。连接本身就是要维持的隧道,所以 `--ssh-option` 不接受会让连接分离、空转或执行别的命令的选项:`ForkAfterAuthentication`、`SessionType`、`StdinNull`、`RemoteCommand` 和 `RequestTTY`。
+SSH 配置里给这台主机设了 `ControlPath` 时,herdrex 共用那条 master 连接,退出时不关它;否则自己开一条私有连接,退出时关掉。带 `--remote` 时,桥接参数与不带时相同(`--port`、`--ts`、`--tailnet-allow-identified`、`--tailscaled-socket`、`--lan`、`--allow`、`--allow-for`、`--notify`、`--add-host`、`--daemon`);`--ip` 和 `--listen` 不能一起用,因为它总在 127.0.0.1 上提供。连接本身就是要维持的隧道,所以 `--ssh-option` 不接受会让连接分离、空转或执行别的命令的选项:`ForkAfterAuthentication`、`SessionType`、`StdinNull`、`RemoteCommand` 和 `RequestTTY`。
 
 粘贴进 pane 的文件(Rex 的文件上传)经同一条 SSH 连接写到远端的临时目录,所以输入 pane 的路径在 pane 里程序所在的机器上存在。
 
@@ -159,16 +159,16 @@ rex hosts add box ssh://you@box/home/you/.cache/herdrex/rex.sock
 rex -S box ls
 ```
 
-`--listen unix:///PATH` 只在这个 Unix socket 上提供,权限 0600,只有那台机器上你这个用户能连;不能再和 `--port`、`--ts`、`--lan`、`--allow`、`--allow-for` 一起用。对 `ssh://USER@HOST/PATH` 这样的 host,rex 和 Rex.app 用 `ssh -L` 转发 PATH 上的 socket,不在那台机器上运行任何命令,所以 herdrex 必须已经在那里提供(`--daemon` 在退出登录后也继续运行)。能 `ssh` 到那台机器的设备都能用这个 host,本机什么都不用运行。
+`--listen unix:///PATH` 只在这个 Unix socket 上提供,权限 0600,只有那台机器上你这个用户能连;不能再和 `--ip`、`--port`、`--ts`、`--lan`、`--allow`、`--allow-for`、`--tailnet-allow-identified`、`--tailscaled-socket` 一起用。对 `ssh://USER@HOST/PATH` 这样的 host,rex 和 Rex.app 用 `ssh -L` 转发 PATH 上的 socket,不在那台机器上运行任何命令,所以 herdrex 必须已经在那里提供(`--daemon` 在退出登录后也继续运行)。能 `ssh` 到那台机器的设备都能用这个 host,本机什么都不用运行。
 
 SSH 服务端必须允许 Unix socket 转发(OpenSSH 默认允许)。经过不允许转发的跳板(有些公司的跳板机就是这样)时,rex 报 "no Rex server is running at PATH";这时用 `herdrex --remote`,它会退回到用一个 SSH 会话承载所有连接。
 
 ## 谁能连进来
 
-桥接没有鉴权,所以默认只监听回环地址,只有本机能连。
+桥接没有自己的账号和密码,所以默认只监听回环地址,只有本机能连。
 
 - `--listen unix:///PATH` 改在 Unix socket 上提供,权限 0600:只有你这个用户和 root 能连,在本机或经 `ssh -L`。
-- `--ts` 另外监听本机的 Tailscale IPv4 地址(100.64.0.0/10),日志按 MagicDNS 域名显示每一个。Tailscale 连接通过宿主机 `tailscaled` 的 LocalAPI(`/localapi/v0/status` 与 `whois`,默认自动找常用 socket,也可用 `--tailscaled-socket /PATH` 指定)识别身份:默认只允许这台机器自己的 Tailscale 用户连入(`server.status` 里 `admission: "tailscale_owner"`);`--tailnet-allow-identified` 放开给任何 Tailscale 能识别的调用方(`admission: "tailscale_identified"`)。被 tag 标记的主机没有 owner,默认 owner-only 会拒绝启动并需要这个参数。放行的调用方在 `server.whoami` 里得到 `tailscale` principal。`tailscaled` 不可用时打印警告并回退为允许任意 tailnet 设备;显式指定 socket 或要求识别身份时则报错。这只对连到 Tailscale 地址的连接成立:100.64.0.0/10 也是运营商和云上 VPC 的 CGNAT 网段,这个网段里的地址连到局域网地址时,和其他局域网设备一样要 `--allow`。`--ts` 按网段认地址,不是 Tailscale 的网卡有 100.64.0.0/10 的地址时也会被监听,这是已知的限制。
+- `--ts` 另外监听本机的 Tailscale IPv4 地址(100.64.0.0/10),日志按 MagicDNS 域名显示每一个。Tailscale 连接通过宿主机 `tailscaled` 的 LocalAPI(`/localapi/v0/status` 与 `whois`,默认自动找常用 socket,也可用 `--tailscaled-socket /PATH` 指定)识别身份:默认只允许这台机器自己的 Tailscale 用户连入(`server.status` 里 `admission: "tailscale_owner"`);`--tailnet-allow-identified` 放开给任何 Tailscale 能识别的调用方(`admission: "tailscale_identified"`)。被 tag 标记的主机没有 owner,未登录 Tailscale 的主机也没有 Tailscale 用户,默认 owner-only 会拒绝启动并需要这个参数。放行的调用方在 `server.whoami` 里得到 `tailscale` principal。只有在找不到任何 tailscaled socket(没装,或 socket 不在自动探测的路径上)、且两个 tailnet 参数都没给时,才打印警告并回退为允许任意 tailnet 设备;找到了 socket 却答不上来则拒绝启动。`--tailscaled-socket` 和 `--tailnet-allow-identified` 需要 Tailscale 地址,所以要配合 `--ts`。这只对连到 Tailscale 地址的连接成立:100.64.0.0/10 也是运营商和云上 VPC 的 CGNAT 网段,这个网段里的地址连到局域网地址时,和其他局域网设备一样要 `--allow`。`--ts` 按网段认地址,不是 Tailscale 的网卡有 100.64.0.0/10 的地址时也会被监听,这是已知的限制。
 - `--lan` 另外监听本机的局域网地址:不带值时用 `en0` 的局域网 IP,`192`、`172`、`10`、`ipv6`、具体 IP 或 CIDR 选择别的;要多个就重复写 `--lan`。`en0` 没有局域网 IP 时显式指定,例如 `--lan 192` 或 `--lan 192.168.1.5`。
 - 局域网地址会被监听,但没给 `--allow` 时局域网设备都连不上;`--allow` 给出允许连入的局域网网段或地址(CIDR 或单个地址,逗号分隔或重复),名单外的局域网连接一律回 403。`--allow all` 放开所有地址。`--allow-for 2h` 让 `--allow` 只在启动后的这段时间里有效(如 `30m`、`2h`),到点后局域网连接回 403,靠 `--allow` 连进来的连接也被关掉,回环和 Tailscale 不受影响;要和 `--allow` 一起用。所以只写 `--lan` 不会放开任何外部访问。
 
@@ -241,10 +241,10 @@ pane 里的 agent 需要处理(blocked)或完成(done)时,桥接给 Rex.app 发 
 ## 文档
 
 - [使用说明](docs/USAGE.md)介绍本地与远端用法、监听方式和常见问题。
-- [能力差异矩阵](docs/capacity.md)逐条对比 Rex、Herdr、hc、tmux 在全部 102 个 Rex API、启动参数、事件与数据面上的支持情况及演进路线。
+- [能力差异矩阵](docs/capacity.md)逐条对比 Rex、Herdr、hc、tmux 在 Rex 1.0.1 的 102 个 API、1.1 新增能力、启动参数、事件与数据面上的支持情况及演进路线。
 - [Herdr 方法表](docs/ref/herdr-methods.md)和 [Rex 方法表](docs/ref/rex-methods.md)列出 API 字段。
 - [架构](docs/ARCHITECTURE.md)说明 backend 层:每个 Rex 调用一个 Go 方法、共用的 Common,以及 Herdr、hc、tmux 三个后端。
-- https://rex-docs-zh.vercel.app/
+- [Rex 中文文档](https://rex-docs-zh.vercel.app/)是 Rex 官方文档的中文版。
 
 ## 许可证
 

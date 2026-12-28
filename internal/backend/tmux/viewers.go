@@ -53,6 +53,20 @@ func (b *Backend) kindOf(p tmuxctl.Pane) backend.Kind {
 
 func (b *Backend) isViewer(p tmuxctl.Pane) bool { return b.viewerSocket(p) != "" }
 
+// viewerAddr reports whether the pane of addr is one of this backend's
+// viewers, as the last refresh resolved it: the panes WatchForegrounds reads
+// carry no start command to tell one by.
+func (b *Backend) viewerAddr(addr string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	w := b.world
+	if w == nil {
+		return false
+	}
+	blk := w.ByAddr[addr]
+	return blk != nil && blk.Kind.Creator == rex.ViewerCreator
+}
+
 // splitStartCommand splits a pane's start command as tmux shows it: its
 // arguments separated by spaces, an empty one as ”, those holding spaces
 // or some symbols in double quotes and those holding double quotes in
@@ -145,7 +159,11 @@ func (b *Backend) BlockCreatorList(ctx context.Context, c *server.Client) (*back
 	if err != nil {
 		return nil, err
 	}
-	return b.WithViewerCreator(res, b.IDs.HostID, c.Revision()), nil
+	rev := rex.APIRevision
+	if c != nil {
+		rev = c.Revision()
+	}
+	return b.WithViewerCreator(res, b.IDs.HostID, rev), nil
 }
 
 // ViewerSocket is the control socket of viewer block t.

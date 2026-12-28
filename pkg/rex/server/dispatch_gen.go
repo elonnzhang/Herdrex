@@ -935,7 +935,7 @@ var viewerMethods = map[string]func(b Backend) blockHandler{
 	"filter": func(b Backend) blockHandler {
 		return func(ctx context.Context, c *Client, t api.BlockTarget, raw json.RawMessage) (any, error) {
 			p := new(api.ViewerFilterParams)
-			if err := decode(raw, p, "text"); err != nil {
+			if err := decodeSchema(raw, p, "text"); err != nil {
 				return nil, err
 			}
 			return nil, b.ViewerFilter(ctx, c, t, p)
@@ -1113,7 +1113,7 @@ var viewerMethods = map[string]func(b Backend) blockHandler{
 	"show_view": func(b Backend) blockHandler {
 		return func(ctx context.Context, c *Client, t api.BlockTarget, raw json.RawMessage) (any, error) {
 			p := new(api.ViewerShowViewParams)
-			if err := decode(raw, p, "view"); err != nil {
+			if err := decodeSchema(raw, p, "view"); err != nil {
 				return nil, err
 			}
 			return nil, b.ViewerShowView(ctx, c, t, p)

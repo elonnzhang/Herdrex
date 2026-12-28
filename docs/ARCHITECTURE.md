@@ -41,7 +41,7 @@ pkg/herdr/...           pkg/hc               pkg/tmux               各自协议
 | `pkg/herdr/**`、`pkg/hc`、`pkg/tmux` | 各复用器的客户端 | `pkg/rex`、彼此、`internal`、`cmd` |
 | `pkg/util` | 监听地址选择、局域网白名单、二维码、锁目录、SSH ControlMaster 和单连接多路复用转发 | `pkg/rex`、任何复用器包、`internal`、`cmd` |
 | `internal/registry`（及整个 `internal/**`，含 `internal/e2e`） | 运行中桥接的本机注册表、端到端测试等内部包 | `cmd` |
-| `internal/backend`（只查本层） | 接口、分发、`Common`、共用 ID/浮动层/文件工具 | 任何复用器包、三个后端子包、`cmd` |
+| `internal/backend`（只查本层） | 接口、分发、`Common`、共用 ID/浮动层/文件工具、viewer | 任何复用器包、三个后端子包、`cmd` |
 | `internal/backend/herdr` | Herdr 后端 | `pkg/hc`、`pkg/tmux`、另外两个后端、`cmd` |
 | `internal/backend/hc` | hc 后端 | `pkg/herdr`、`pkg/tmux`、另外两个后端、`cmd` |
 | `internal/backend/tmux` | tmux 后端 | `pkg/herdr`、`pkg/hc`、另外两个后端、`cmd` |
@@ -62,7 +62,7 @@ pkg/herdr/...           pkg/hc               pkg/tmux               各自协议
 
 - **HTTP 入口与浏览器防护**（`pkg/rex/server/server.go`）：`Server.ServeHTTP` 提供四个路径：`/api/control`（`rex.control.v1` 控制面 WebSocket）、`/api/data`（`rex.data.terminal.v1` 和 `rex.data.bytes.v1` 数据面 WebSocket）、`/api/help` 和 `/llms.txt`。`trustedHost` 拦截带 `Origin` 头但 `Host` 不是 IP 地址或 `localhost`（含 `*.localhost`）的握手，防止浏览器 DNS rebinding；无 `Origin` 的 `rex` 和 Rex.app，以及 Unix socket 连接不受影响。设置 `HERDREX_TRACE=1` 会打开 `Server.Trace`，记录每条请求和事件。
 - **控制连接、重连与出站队列**（`server.go`、`client.go`、`outbox.go`）：
-  - `hello` / `welcome` 协商 `[APIMinRevision, APIRevision]`（当前 7 到 31）。断开后服务端保留 `savedClient` 60 秒（`reconnectTTL`），同一 principal 凭 `reconnect_token` 重连可恢复原 `client_id` 及 `client.keymap` 声明的动作。
+  - `hello` / `welcome` 协商 `[APIMinRevision, APIRevision]`（当前 7 到 69）。断开后服务端保留 `savedClient` 60 秒（`reconnectTTL`），同一 principal 凭 `reconnect_token` 重连可恢复原 `client_id` 及 `client.keymap` 声明的动作。
   - 单条控制连接上的请求按到达顺序串行执行。所有出站消息交由每连接独立的 `outbox` 协程写出，事件在入队时分配单连接递增的 `seq`；单条事件序列化超过 `rex.MaxMessageBytes` 时原位替换为同 `seq` 的 `event_dropped`（不跳号、不断连）；积压超过 8 MiB（`maxBacklog`）时只断开该慢客户端，不影响其他客户端。
 - **幂等、会话挂载与焦点历史**（`idempotent.go`、`focus.go`）：
   - `HandleIdempotent` 按 `(principal, method, idempotency_key)` 缓存成功结果 5 分钟（key 上限 128 字节），客户端换连接重试也能拿到同一次结果。
@@ -70,7 +70,7 @@ pkg/herdr/...           pkg/hc               pkg/tmux               各自协议
   - `focusHistory` 按 client ID 和 principal 双键保存最近 256 条焦点位置（最多保留 256 个客户端），使用全 server 统一的递增游标，供 `Common.FocusHistoryReverse` 逐步回退。
 - **数据流 ticket 与 `termstream`**（`data.go`、`pkg/rex/termstream`）：
   - `data.connect`、`UploadTicketSession` 和 `DownloadTicketSession` 签发 16 字节随机 ticket，有效期 60 秒，核销一次即失效（即使后续校验拒绝也不重用），并核对兑换方与申请方的 principal 一致；绑定会话的上传和下载 ticket 会在客户端 detach 该会话时一并撤销。
-  - `/api/data` 通过 `termstream.ParseHello` 解析二进制 `HELLO`（因不支持断流续传，收到 `RESUME` 直接回 `RejectUnknownTicket`），返回含随机非零 64 位 `nonce` 的 32 字节 `WELCOME`，然后交给 `DataSource`（终端流，写帧上限 `termstream.MaxFrame` 64 KiB，并 `CloseRead` 忽略客户端上行消息）或 `UploadStream`（单帧上限 32 MiB）。
+  - `/api/data` 通过 `termstream.ParseHello` 解析二进制 `HELLO`，返回含随机非零 64 位 `nonce` 的 32 字节 `WELCOME`，然后交给 `DataSource`（终端流，写帧上限 `termstream.MaxFrame` 64 KiB，并 `CloseRead` 忽略客户端上行消息）或 `UploadStream`（单帧上限 32 MiB）。终端流支持 `RESUME`：同一流断开后 60 秒内，凭 token 与绝对字节偏移从 2 MiB 环形缓冲续传（`resume.go`）；`rex.data.bytes.v1` 的字节流仍是一次性的，收到 `RESUME` 回 `RejectUnknownTicket`。
   - `pkg/rex/termstream` 用带该连接 `nonce` 的 APC 序列 `\x1b_rex1;<nonce>;<json>\x1b\\` 在终端输出流中内嵌 `resize`、`theme`、`child_exited` 控制帧（其他 nonce 的 APC 当作普通程序输出，`Decoder` 支持跨帧重组）；还内嵌了捕获自真实 Rex 的 80x24 空 Ghostty 快照 `BlankSnapshot`，供无原生快照的后端（`hc`、`tmux`）在起流时打底。
   - `pkg/rex/client` 是同协议的 Go 客户端，用于端到端测试以及 `herdrex rex hc` 调用运行中的桥接。
 
@@ -81,7 +81,7 @@ pkg/herdr/...           pkg/hc               pkg/tmux               各自协议
 ```go
 type Backend interface {
 	Server; Platform; Session; Window; Block; Layer; Focus
-	Ownership; Client; Hosts; Target; Terminal
+	Ownership; Client; Hosts; Target; Terminal; Viewer
 	Data  // DataSource：data.connect 的数据流
 	Hooks // ClientGone、ClientDetached
 }
@@ -89,18 +89,19 @@ type Backend interface {
 
 | 类别 | 方法数 | 内容 |
 |---|---|---|
-| Server | 4 | status、version、stop、config_reload |
-| Platform | 12 | pairing、tailscale、apple 权限（Herdrex 一律不支持） |
+| Server | 5 | status、version、stop、config_reload、plugin_restart |
+| Platform | 13 | pairing（含 `server.pairing.admit`）、tailscale、apple 权限（Herdrex 一律不支持） |
 | Session | 11 | list、view、attach、create、destroy、bootstrap、标签、排序 |
 | Window | 8 | new_window、close、focus、移动、标签 |
-| Block | 12 | new_split、new_block、close、swap、move、float、zoom、标签、描述 |
+| Block | 13 | new_split、new_block、open_items、detach_block、close、swap、move、zoom、resize_pane、list_blocks、creator.list、标签、描述 |
 | Layer | 7 | new_layer、close、raise/lower、resize、state |
-| Focus | 5 | focus_direction、上一个/下一个 pane、focus_history.reverse |
+| Focus | 6 | focus_block、focus_direction、上一个/下一个 pane、focus_history.reverse（含 `server.focus_history.reverse`） |
 | Ownership | 2 | own_block、disown_block |
 | Client | 8 | keymap、perform、reply、inspect、action、key、set_script、undo_close |
 | Hosts | 3 | hosts.list / put / remove |
 | Target | 2 | target.resolve / complete |
-| Terminal | 21 | `block.event` 和 20 个终端 block 方法：write、resize、size、format、clear、reset、title、pwd、process、upload、download、list_dir、blob、clipboard 等 |
+| Terminal | 23 | `block.event` 和 22 个终端 block 方法：write、input、drop、resize、size、format、clear、reset、title、pwd、process、upload、download、list_dir、blob、clipboard 等 |
+| Viewer | 32 | viewer.open / drop 与 30 个按键方法（三后端共用 `backend.Viewers`） |
 
 约定：
 
@@ -113,21 +114,21 @@ type Backend interface {
   没有参数的调用省掉 `p`；没有结果的调用只返回 `error`。返回 `*rex.Error` 时原样发给客户端。
 - **终端 block 方法**多一个 `BlockTarget{SessionID, BlockID}` 参数，比如 `TerminalWrite(ctx, c, t, p)`。它们同时以 `block.method`（`method` 字段带或不带 `terminal.` 前缀）和顶层名字（如 `terminal.write`）两种形式可调。
 - **后端发给 Rex 的事件也是类型**。终端 block 事件的 payload 从 `terminal_creator.json` 的 `api.events` 生成（`events_gen.go`），和方法结果同形的复用同一个类型：`ProgramStatusChanged.Record` 就是 `program_status` 的记录，`ProcessChanged.Foreground` 就是 `process` 的 `Child`。schema 里没有的 session 事件（`block_created`、`block_closed`、`session_view_changed` 等）手写在 `events.go`，照原生 Rex 的字段。后端用 `SendBlockEvent`、`SendSessionEvent`、`EmitSession*` 发送，事件名来自 payload 的类型，所以发不出 creator 没列出的事件。
-- **有 7 个调用不经过 Backend**，由 `pkg/rex/server` 自己回答：`server.whoami`、`help.all`、`client.list`、`client.set_label`、`session.detach`，以及 `data.connect` 的 ticket 校验部分（之后交给 `DataSource`）。`block.method` 由 Register 分发给 Terminal 方法。
+- **有 7 个调用不经过 Backend**，由 `pkg/rex/server` 自己回答：`server.whoami`、`help.all`、`client.list`、`client.set_label`、`session.detach`，以及 `data.connect` 的 ticket 校验部分（之后交给 `DataSource`）。`block.method` 由 Register 按 block 的 creator 分发给 Terminal 或 Viewer 方法。
 
 ## 5. 分发：Methods 表和 Register
 
 生成代码里有两张表：
 
 - `Methods`（`api_gen.go`）：每个 Rex 调用一行，记录 Rex 名字、Go 方法名、所属接口、`Since`（加入它的 API revision，低于这个 revision 的连接收到 `revision_too_low`）、`Idempotent`（是否接受 `idempotency_key`）、`ServedBy`、`BlockMethod`。
-- `handlers` 和 `blockMethods`（`dispatch_gen.go`）：每个调用一段「解码并调用」的代码：先检查必填字段（缺了返回 `bad_request: X is required`），再解码成参数类型，调用 Backend 方法，结果为 nil 时发 `{}`。
+- `handlers` 和 `blockMethods`（`dispatch_gen.go`）：每个调用一段「解码并调用」的代码：先检查必填字段（缺了返回 `bad_request: X is required`；只有 `viewer.filter` 和 `viewer.show_view` 走 `decodeSchema`，按原生校验报 `validating input: validating root: required: missing properties: ["text"]` / `["view"]`），再解码成参数类型，调用 Backend 方法，结果为 nil 时发 `{}`。
 
 `backend.Register(srv, b)` 把一个后端挂到 server 上：
 
 1. 如果 `b` 内嵌了 `Common`，把 `srv` 和 `b` 本身绑进去（`Common.Srv`、`Common.Self`）。
 2. `srv.Data = b.DataSource`，`srv.OnDisconnect = b.ClientGone`，`srv.OnDetach = b.ClientDetached`。
-3. 遍历 `Methods`，用 `HandleSince` / `HandleIdempotent` 注册每个调用；会移动焦点的调用（`focusMoving`，如 focus_*、new_split、close_window、block.close）外面包一层 `trackFocus`，在调用前后记录调用者的焦点位置，供 `focus_history.reverse` 使用；`session.attach` 外面包一层 `trackAttach`，记录客户端最近进入的会话（`clientSession`），让 `focus_history.reverse` 在客户端尚未移动焦点前知道先查哪个会话。
-4. 注册 `block.method` 和每个终端方法的顶层名字。
+3. 遍历 `Methods`，用 `HandleSince` / `HandleIdempotent` 注册每个调用；会移动焦点的调用（`focusMoving`，如 focus_*、new_split、open_items、close_window、block.close）外面包一层 `trackFocus`，在调用前后记录调用者的焦点位置，供 `focus_history.reverse` 使用；`session.attach` 外面包一层 `trackAttach`，记录客户端最近进入的会话（`clientSession`），让 `focus_history.reverse` 在客户端尚未移动焦点前知道先查哪个会话。
+4. 注册 `block.method` 和每个终端、viewer 方法的顶层名字；`block.method` 先按 block 的 creator 选方法表（viewer 还能调 15 个共用终端方法）。
 5. `srv.SetHelp` 装入内嵌的 `rex-help.json`，作为 `help.all` 和 `session.help` 的内容。
 
 后端从不自己调用 `srv.Handle`。新增 Rex 调用时只需重新生成，编译器会指出哪些后端缺方法（嵌了 `Common` 的后端会自动得到 `not_supported` 的默认实现）。
@@ -164,7 +165,7 @@ Go 没有虚方法，`Common` 里调用 `c.SessionView(...)` 只会调到自己�
 | blob 和剪贴板 | terminal.blob_read / clipboard_read | 每个 block 的 blob（保留 5 分钟、上限 16 MiB）和 OSC 52 剪贴板内容（保留 2 分钟、上限 4 MiB） |
 | 杂项 | server.version、server.config_reload、session.help、block_creator.list、hosts.*、client.set_script、client.undo_close、terminal.ports、program_resume_records、平台类调用 | instance id、配置 generation |
 
-客户端断开时 `Common.ClientGone` 清掉它的 perform、上传、owner 和尺寸记录；离开一个会话时 `ClientDetached` 交出它在该会话的 block。后端如果覆盖这两个 hook，必须在里面调用 `b.Common.ClientGone` / `b.Common.ClientDetached`。
+客户端断开时 `Common.ClientGone` 清掉它的 perform、上传、等待内容的 drop、owner 和尺寸记录；离开一个会话时 `ClientDetached` 交出它在该会话的 block 和未完成的 drop。后端如果覆盖这两个 hook，必须在里面调用 `b.Common.ClientGone` / `b.Common.ClientDetached`。
 
 ### 6.3 后端要为 Common 提供的
 
@@ -204,7 +205,8 @@ Go 没有虚方法，`Common` 里调用 `c.SessionView(...)` 只会调到自己�
 - **`IDs` 与 `Float`（`ids.go`）**：`NewIDs(host)` 以固定 UUID 命名空间对 `"host/" + host` 做 SHA-1 生成 `HostID`（Rex.app 按 `host_id` 合并同一 host），再以 `HostID` 为命名空间对 `kind + "/" + native` 做 SHA-1 生成 `session:<uuid>`、`window:<uuid>`、`block:<uuid>`，并维护内存反向表 `Native(rexID)`。`Float`（`LayerID`、`PaneID`、`Bounds`、`Minimized`）是各后端共用的浮动层记录。
 - **Rex 模型与 `Tracker`（`model.go`、`track.go`）**：后端把原生状态转换成 `Model`，即 Rex 形状的快照：会话、窗口（视图里的窗口、图层、布局、焦点、缩放，不含 owner）和每个 block 的标题、目录、尺寸、前台进程、程序状态。`Tracker` 保存上次告诉 Rex 的状态，从新模型算出签名、revision 和会话、block 事件，并提供 `session.view`（叠加 owner）和 `Bump`。`ResolveTargets`、`CompleteTargets`（`targets.go`）和 `BootstrapTickets`（`bootstrap.go`）也只读模型。设计见 [rex-model.md](rex-model.md)。三个后端都用它。
 - **`Files`（`files.go`）**：抽象终端所在机器的文件系统（`Store`、`OpenDownload`、`ListDir`、`HomeDir`），默认实现为本机 `LocalFiles`；经 `--remote` SSH 时由 `cmd/herdrex/sshupload.go` 提供远端实现，`hc` 后端另按本机/远端机器分流。
-- **文本与转义工具**：`OSC52Parser`（`osc52.go`）从终端字节流提取 OSC 52 剪贴板写入；`TrimTrailingSpaces`、`StripANSI`、`ANSIToHTML`（`text.go`）用于 `terminal.format` 和历史输出；`TerminalCreator(hostID)` 解析内嵌的 `terminal_creator.json`。
+- **`Viewers`（`viewers.go`、`viewer_drop.go`）**：viewer block 的共用实现。后端实现 `ViewerHost`（viewer 的 socket、opener、建分屏、block 尺寸），`Viewers` 负责 socket 目录校验与清扫、经 Unix 控制 socket 转发 `open`/`drop`/30 个按键方法、接收 `drop:` 数据流（单次上限 256 MiB），并在 `block_creator.list` 与 `session.describe_block` 里按 revision 补上 viewer creator 及其 API。
+- **文本与转义工具**：`OSC52Parser`（`osc52.go`）从终端字节流提取 OSC 52 剪贴板写入；`TrimTrailingSpaces`、`StripANSI`、`ANSIToHTML`（`text.go`）用于 `terminal.format` 和历史输出；`TerminalCreator(hostID)` / `ViewerCreator(hostID)` 解析内嵌的 `terminal_creator.json` 与 `viewer_creator.json`。
 
 ## 7. 三个后端
 
@@ -214,7 +216,7 @@ Go 没有虚方法，`Common` 里调用 `c.SessionView(...)` 只会调到自己�
 | 协议客户端 | `pkg/herdr/jsonapi`（JSON API）、`term`（直连终端协议）、`endpoint`、`cli` | `pkg/hc`（分帧 JSON-RPC 与多路流） | `pkg/tmux`（命令行和 `tmux -C` control mode） |
 | Rex 会话 | herdr workspace | 由终端的标签、启动目录推出；远端机器以 `@machine/<session>` 命名 | tmux session |
 | Rex 窗口 | herdr tab | `rex.window` / `herdr.tab` 标签，否则每个根终端一个 | tmux window |
-| Rex block | herdr pane | hc 终端（子孙终端压平进根终端的窗口） | tmux pane |
+| Rex block | herdr pane（终端或 viewer） | hc 终端（子孙终端压平进根终端的窗口），终端或 viewer | tmux pane（终端或 viewer） |
 | 浮动层 | Herdr 没有，后端在内存 `floats` 里维护，pane 仍留在 Herdr 布局中 | 后端维护的覆盖层，尽量持久化到 `hc` 的 `doc.set("herdrex")` | 单独的 tmux window，`@rex_float_*` 用户选项记录它浮在哪个窗口上 |
 
 三个后端共用这套骨架：
@@ -222,6 +224,7 @@ Go 没有虚方法，`Common` 里调用 `c.SessionView(...)` 只会调到自己�
 - **快照、签名和 revision。** `Refresh` 读一次复用器的完整拓扑，算出每个会话视图的签名；签名变了，revision 前进，发 `session_view_changed`，有增删时发会话创建、销毁事件。`Watch` 订阅复用器的变化通知并触发 Refresh，`Poll`（5 秒）定时 Refresh 兜底，并通过 `stale` 和 `asked` 时间戳合并已在途的刷新。后端自己发起的修改调用之后 `settle`：刷新一次，如果视图没变就主动把 revision 往前推，保证调用结果里的 revision 一定新于调用前。起始 revision（`rev0` / `nextRev`）取启动时的毫秒时间戳 `time.Now().UnixMilli()`，避免重启后 revision 回退被 Rex.app 忽略。
 - **ID 命名空间。** 三个后端都用 `backend.NewIDs(host)` 映射原生 ID：Herdr 用 API socket 的绝对路径（`--remote` 下是按远端目标固定生成的本地转发路径）；hc 用 `"hc/" + coreID + "/" + scope`（`scope` 为 `"all"`、`"local"` 或远端机器名）；tmux 用 `"tmux/" + serverID`（`--remote` 下加 `host:` 前缀）。
 - **数据流。** `DataSource` 为每个 block 返回一个服务函数：先送出当前屏幕（无原生快照的后端先发 `termstream.BlankSnapshot` 打底），再持续转发输出，并把客户端发来的输入写回复用器。连接的复用粒度随复用器而异。
+- **viewer。** 三个后端共用 `internal/backend/viewers.go` 的 `Viewers`：viewer 是一个跑 `herdrex view --control SOCK` 的终端（`session.open_items` 的 items 经 socket 旁的 `SOCK.items` 清单传入，短路径列表仍附在 `--` 之后），桥接经那个 Unix 控制 socket 执行 `open`、`drop` 与 30 个按键方法。viewer 只在 block 所在机器就是 Herdrex 所在机器时才有（`--remote` 和 hc 的远端机器 host 都没有），并且只在 darwin/linux 上提供（需要 OpenTTY）；其他系统（Windows、BSD 等）不宣告 viewer。
 
 ### 7.1 Herdr 后端（`internal/backend/herdr`、`pkg/herdr`）
 
@@ -263,19 +266,19 @@ Go 没有虚方法，`Common` 里调用 `c.SessionView(...)` 只会调到自己�
 
 ## 9. 跟随 Rex 的版本
 
-`internal/backend` 对应 Rex 的一个具体版本，版本信息记录在 `api_gen.go`：
+`internal/backend` 对应 Rex 的一个具体版本，版本信息记录在 `pkg/rex/api/methods_gen.go`：
 
 ```go
-RexVersion     = "1.1.0-preview.2"
-RexCommit      = "be7e4dfe..."
-APIRevision    = 64
+RexVersion     = "1.1.0-preview.4"
+RexCommit      = "7d21151e..."
+APIRevision    = 69
 APIMinRevision = 7
-SchemaSHA256   = "..."
+SchemaSHA256   = "690ed3e8..."
 ```
 
 升级到新的 Rex：
 
-1. `tools/apidoc/update-rex.sh REX_BIN`：用新的 rex 起一个使用独立 HOME 的临时 server，导出它的 API schema 到 `rex-help.json`，再运行 `tools/apidoc/gogen.py` 重新生成五个 `*_gen.go`。正在运行的 Rex 不受影响。
+1. `tools/apidoc/update-rex.sh REX_BIN`：用新的 rex 起一个使用独立 HOME 的临时 server，导出它的 API schema 到 `rex-help.json`，再运行 `tools/apidoc/gogen.py` 重新生成八个 `*_gen.go`：`pkg/rex/api` 的 `events_gen.go`、`methods_gen.go`、`types_gen.go`，`pkg/rex/client/api_gen.go`，`pkg/rex/server` 的 `api_gen.go`、`dispatch_gen.go`、`unsupported_gen.go`，以及 `internal/backend/aliases_gen.go`。正在运行的 Rex 不受影响。
 2. gogen.py 会列出新增和删除的方法。新方法要在 gogen.py 的 `CATEGORIES` 里归类；如果新方法要求更高的 revision，加进 `SINCE`。revision 升高时手动修改 `pkg/rex/rex.go` 的 `rex.APIRevision`。
 3. 编译。签名变了的方法、缺失的方法，编译器会逐个指出到具体后端。
 4. schema 里没有 `output_schema` 的调用会被生成成只返回 error。实际有结果的要登记进 gogen.py 的 `UNTYPED_RESULT`（目前只有 `session.help`），生成为 `json.RawMessage`。Rex 哪天给它补上了 schema，gogen.py 会报错，提示删掉这条登记。
@@ -319,11 +322,12 @@ SchemaSHA256   = "..."
 
 ### 11.2 `hc --multi-host` 多实例监管
 
-`herdrex hc --multi-host`（`cmd/herdrex/hc.go`）中，主端口上的 `hc.Backend` 设 `ScopeMachine = "local"` 只暴露本机终端，同时 `opened.extra` 启动 `multiHostSupervisor` 订阅并轮询 `hc` 的机器列表，为每台非 `temporary` 远端机器动态起停独立的 `rex/server` 和 `hc.Backend(ScopeMachine = machine)`。TCP 模式下各远端机器的端口持久化在 `$XDG_STATE_HOME/herdrex/hc-ports.json`；`--listen unix:///PATH` 模式下在同一目录派生 `<stem>-<machine>.sock`。
+`herdrex hc --multi-host`（`cmd/herdrex/hc.go`）中，主端口上的 `hc.Backend` 设 `ScopeMachine = "local"` 只暴露本机终端，同时 `opened.extra` 启动 `multiHostSupervisor` 订阅并轮询 `hc` 的机器列表，为每台非 `temporary` 远端机器动态起停独立的 `rex/server` 和 `hc.Backend(ScopeMachine = machine)`。TCP 模式下各远端机器的端口持久化在 `$XDG_STATE_HOME/herdrex/hc-ports.json`；`--listen unix:///PATH` 模式下在同一目录派生 `<stem>-<machine>.sock`。在 darwin/linux 上，只有主端口的本机实例（`ScopeMachine` 为空或 `"local"`，且不是 `--remote`）宣告 viewer creator；每台远端机器派生的实例不宣告 viewer，也不能建 viewer。
 
 ### 11.3 监听、访问控制与 `--daemon`
 
-- **网络暴露与白名单**（`cmd/herdrex/host.go`、`pkg/util/net.go`）：HTTP 模式默认只绑 `127.0.0.1`；`--ts` 追加 `100.64.0.0/10` Tailscale IPv4 地址（日志反查 MagicDNS 名）；`--lan` 追加局域网地址，但未配 `--allow` 时拒绝所有局域网来访（返回 403）。`--allow-for` 到期后不仅拒新连接，还会主动关闭此前靠白名单放行的连接，回环和 Tailscale 地址上的来访不受影响。`--listen unix:///PATH` 则单独绑定权限 `0600` 的 Unix socket。
+- **网络暴露与白名单**（`cmd/herdrex/host.go`、`pkg/util/net.go`）：HTTP 模式默认只绑 `127.0.0.1`；`--ts` 追加 `100.64.0.0/10` Tailscale IPv4 地址（日志反查 MagicDNS 名），并发给 listener 状态 `transport: "tailscale"`；`--lan` 追加局域网地址，但未配 `--allow` 时拒绝所有局域网来访（返回 403）。`--allow-for` 到期后不仅拒新连接，还会主动关闭此前靠白名单放行的连接，回环和 Tailscale 地址上的来访不受影响。`--listen unix:///PATH` 则单独绑定权限 `0600` 的 Unix socket。
+- **Tailnet 身份**（`pkg/util/tailnet.go`）：到达 Tailscale 地址的连接经宿主机 `tailscaled` 的 LocalAPI（`status` 与 `whois`，自动找常用 socket 或用 `--tailscaled-socket` 指定）识别调用方。默认只放行本机 Tailscale 用户的非 tagged 设备（`tailscale_owner`），`--tailnet-allow-identified` 放开给任何 Tailscale 能识别的调用方（`tailscale_identified`）；被 tag 的主机、以及未登录 Tailscale 的主机，在 owner 模式下拒绝启动。放行的连接得到 `tailscale` principal，写进 `server.whoami`。只有找不到任何 tailscaled socket、且两个参数都没给时，才打印警告并回退匿名放行，监听器如实报 `tcp`/`anonymous`；找到了 socket 却答不上来时拒绝启动。两个参数都需要 Tailscale 地址，没有 `--ts` 时报错。
 - **后台守护就绪握手**（`cmd/herdrex/daemon.go`）：`--daemon` 以 `Setsid` 拉起自身子进程，通过 `ExtraFiles` 传入 `HERDREX_READY_FD` 管道。子进程连上后端并完成端口监听后写入 `ready\n`，父进程才返回并打印 PID 和日志路径；如果子进程启动失败退出，父进程从日志文件新增偏移把错误输出回显到标准错误。
 
 ### 11.4 本机注册表、`herdrex rex hc` 与 Rex 插件
