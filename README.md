@@ -12,7 +12,7 @@ https://github.com/user-attachments/assets/cd593644-6c46-46bb-bd8b-d7b2c5e89e24
 
 ## Requirements
 
-- [Rex](https://www.superlogical.com/rex/docs): download [Rex.app for macOS](https://blob.superlogical.com/download/rex-app/preview/latest.dmg). Linux has only the server: see [Linux installation](https://www.superlogical.com/rex/docs/linux/installation).
+- [Rex](https://www.superlogical.com/rex/docs): [下载](https://www.superlogical.com/rex/download), [Rex.app for macOS](https://blob.superlogical.com/download/rex-app/preview/latest.dmg). Linux has only the server: see [Linux installation](https://www.superlogical.com/rex/docs/linux/installation).
 - [herdr](https://herdr.dev/)
 - [hc: herdr-core](https://herdr.dev/core/)
 - [tmux](https://github.com/tmux/tmux/wiki) 3.2 or newer, for `herdrex tmux`
@@ -168,7 +168,7 @@ The SSH server must allow Unix socket forwarding (OpenSSH does by default). Thro
 The bridge has no authentication, so by default it listens on loopback only, where only this machine can reach it.
 
 - `--listen unix:///PATH` serves on a Unix socket instead, with mode 0600: only your user and root can connect, on this machine or through `ssh -L`.
-- `--ts` also serves this machine's Tailscale IPv4 addresses (100.64.0.0/10), and the log shows each by its MagicDNS name. Every tailnet device that Tailscale lets reach this machine may use them, since Tailscale has already authenticated that device. This holds only on the Tailscale address: 100.64.0.0/10 is also the CGNAT range of carriers and cloud VPCs, so a caller from that range on a LAN address needs `--allow` like any LAN caller. `--ts` picks addresses by range, so a non-Tailscale interface with a 100.64.0.0/10 address is served too; that is a known limit.
+- `--ts` also serves this machine's Tailscale IPv4 addresses (100.64.0.0/10), and the log shows each by its MagicDNS name. Tailscale callers are identified through host `tailscaled`'s LocalAPI (`/localapi/v0/status` and `whois`, using the usual socket or `--tailscaled-socket /PATH`): by default only this machine's own Tailscale user may connect (`admission: "tailscale_owner"` in `server.status`). `--tailnet-allow-identified` admits any caller Tailscale can identify (`admission: "tailscale_identified"`); a tagged host has no owner, so owner-only mode refuses to start and needs that flag. Admitted callers get a `tailscale` principal in `server.whoami`. When tailscaled is unavailable, herdrex logs a warning and falls back to admitting any tailnet device; explicitly asking for a socket or identified admission fails instead. This holds only on the Tailscale address: 100.64.0.0/10 is also the CGNAT range of carriers and cloud VPCs, so a caller from that range on a LAN address needs `--allow` like any LAN caller. `--ts` picks addresses by range, so a non-Tailscale interface with a 100.64.0.0/10 address is served too; that is a known limit.
 - `--lan` also serves LAN addresses: bare `--lan` takes the LAN address on `en0`, and `192`, `172`, `10`, `ipv6`, an IP or a CIDR select others. Repeat `--lan` for several. If `en0` has no LAN address, name one explicitly, as `--lan 192` or `--lan 192.168.1.5`.
 - A LAN address is served, but no LAN device may connect until `--allow` names the networks or addresses that may, as CIDR or bare addresses, comma-separated or repeated. Every other LAN caller gets 403. `--allow all` admits every address. `--allow-for 2h` limits `--allow` to that long after start (`30m`, `2h`); after that LAN callers get 403 and the LAN connections it admitted are closed, while loopback and Tailscale callers are not affected. It needs `--allow`. So `--lan` alone opens nothing.
 
@@ -180,7 +180,7 @@ In a foreground terminal, herdrex prints each address it serves with its QR code
 # this machine only
 herdrex --add-host
 
-# tailnet devices, no --allow needed
+# tailnet devices, only this machine's Tailscale user unless --tailnet-allow-identified is added
 herdrex --ts --add-host=studio
 
 # tailnet devices and one LAN subnet, on port 1234
@@ -243,6 +243,7 @@ The docs are in Chinese.
 - [Capability matrix](docs/capacity.md) compares all 102 Rex APIs, spawn options, events, and trade-offs across Rex, Herdr, hc, and tmux.
 - [Herdr method reference](docs/ref/herdr-methods.md) and [Rex method reference](docs/ref/rex-methods.md) list API fields.
 - [Architecture](docs/ARCHITECTURE.md) explains the backend layer: one Go method per Rex call, the shared Common, and the Herdr, hc and tmux backends.
+- https://rex-docs-zh.vercel.app/
 
 ## License
 

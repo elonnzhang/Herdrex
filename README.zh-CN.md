@@ -12,7 +12,7 @@ https://github.com/user-attachments/assets/cd593644-6c46-46bb-bd8b-d7b2c5e89e24
 
 ## 依赖
 
-- [Rex](https://www.superlogical.com/rex/docs):下载 [macOS 版 Rex.app](https://blob.superlogical.com/download/rex-app/preview/latest.dmg);Linux 只有 server,见 [Linux 安装](https://www.superlogical.com/rex/docs/linux/installation)。
+- [Rex](https://www.superlogical.com/rex/docs):[下载](https://www.superlogical.com/rex/download), [macOS 版 Rex.app](https://blob.superlogical.com/download/rex-app/preview/latest.dmg);Linux 只有 server,见 [Linux 安装](https://www.superlogical.com/rex/docs/linux/installation)。
 - [herdr](https://herdr.dev/)
 - [hc: herdr-core](https://herdr.dev/core/)
 - [tmux](https://github.com/tmux/tmux/wiki) 3.2 及以上,用于 `herdrex tmux`
@@ -168,7 +168,7 @@ SSH 服务端必须允许 Unix socket 转发(OpenSSH 默认允许)。经过不�
 桥接没有鉴权,所以默认只监听回环地址,只有本机能连。
 
 - `--listen unix:///PATH` 改在 Unix socket 上提供,权限 0600:只有你这个用户和 root 能连,在本机或经 `ssh -L`。
-- `--ts` 另外监听本机的 Tailscale IPv4 地址(100.64.0.0/10),日志按 MagicDNS 域名显示每一个。Tailscale 允许连到本机的 tailnet 设备都能用:这些设备已经过 Tailscale 认证。这只对连到 Tailscale 地址的连接成立:100.64.0.0/10 也是运营商和云上 VPC 的 CGNAT 网段,这个网段里的地址连到局域网地址时,和其他局域网设备一样要 `--allow`。`--ts` 按网段认地址,不是 Tailscale 的网卡有 100.64.0.0/10 的地址时也会被监听,这是已知的限制。
+- `--ts` 另外监听本机的 Tailscale IPv4 地址(100.64.0.0/10),日志按 MagicDNS 域名显示每一个。Tailscale 连接通过宿主机 `tailscaled` 的 LocalAPI(`/localapi/v0/status` 与 `whois`,默认自动找常用 socket,也可用 `--tailscaled-socket /PATH` 指定)识别身份:默认只允许这台机器自己的 Tailscale 用户连入(`server.status` 里 `admission: "tailscale_owner"`);`--tailnet-allow-identified` 放开给任何 Tailscale 能识别的调用方(`admission: "tailscale_identified"`)。被 tag 标记的主机没有 owner,默认 owner-only 会拒绝启动并需要这个参数。放行的调用方在 `server.whoami` 里得到 `tailscale` principal。`tailscaled` 不可用时打印警告并回退为允许任意 tailnet 设备;显式指定 socket 或要求识别身份时则报错。这只对连到 Tailscale 地址的连接成立:100.64.0.0/10 也是运营商和云上 VPC 的 CGNAT 网段,这个网段里的地址连到局域网地址时,和其他局域网设备一样要 `--allow`。`--ts` 按网段认地址,不是 Tailscale 的网卡有 100.64.0.0/10 的地址时也会被监听,这是已知的限制。
 - `--lan` 另外监听本机的局域网地址:不带值时用 `en0` 的局域网 IP,`192`、`172`、`10`、`ipv6`、具体 IP 或 CIDR 选择别的;要多个就重复写 `--lan`。`en0` 没有局域网 IP 时显式指定,例如 `--lan 192` 或 `--lan 192.168.1.5`。
 - 局域网地址会被监听,但没给 `--allow` 时局域网设备都连不上;`--allow` 给出允许连入的局域网网段或地址(CIDR 或单个地址,逗号分隔或重复),名单外的局域网连接一律回 403。`--allow all` 放开所有地址。`--allow-for 2h` 让 `--allow` 只在启动后的这段时间里有效(如 `30m`、`2h`),到点后局域网连接回 403,靠 `--allow` 连进来的连接也被关掉,回环和 Tailscale 不受影响;要和 `--allow` 一起用。所以只写 `--lan` 不会放开任何外部访问。
 
@@ -180,7 +180,7 @@ SSH 服务端必须允许 Unix socket 转发(OpenSSH 默认允许)。经过不�
 # 只有本机
 herdrex --add-host
 
-# tailnet 设备,不需要 --allow
+# tailnet 设备,默认只允许本机 Tailscale 用户,加 --tailnet-allow-identified 放开
 herdrex --ts --add-host=studio
 
 # tailnet 设备和一个局域网网段,监听 1234 端口
@@ -244,6 +244,7 @@ pane 里的 agent 需要处理(blocked)或完成(done)时,桥接给 Rex.app 发 
 - [能力差异矩阵](docs/capacity.md)逐条对比 Rex、Herdr、hc、tmux 在全部 102 个 Rex API、启动参数、事件与数据面上的支持情况及演进路线。
 - [Herdr 方法表](docs/ref/herdr-methods.md)和 [Rex 方法表](docs/ref/rex-methods.md)列出 API 字段。
 - [架构](docs/ARCHITECTURE.md)说明 backend 层:每个 Rex 调用一个 Go 方法、共用的 Common,以及 Herdr、hc、tmux 三个后端。
+- https://rex-docs-zh.vercel.app/
 
 ## 许可证
 
