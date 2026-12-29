@@ -248,7 +248,7 @@ func netFlags(f *pflag.FlagSet, o *options, defaultHost, testHost string, port i
 	f.StringVar(&o.listen, "listen", "", "ip:port to serve Rex on, instead of --ip and --port; or unix:///PATH to serve on that Unix socket\nalone (mode 0600), which another machine reaches as ssh://USER@HOST/PATH")
 	f.BoolVar(&o.ts, "ts", false, "also serve on this machine's Tailscale IPv4 addresses, on --port, admitting only this machine's\nTailscale user; fails if tailscaled is installed but cannot be used")
 	f.BoolVar(&o.tsAllowIdentified, "tailnet-allow-identified", false, "with --ts, admit any caller Tailscale can identify, not only this machine's Tailscale user; a tagged host has no owner and needs this")
-	f.StringVar(&o.tsSocket, "tailscaled-socket", "", "tailscaled LocalAPI socket path for --ts identities; default: the platform's usual path")
+	f.StringVar(&o.tsSocket, "tailscaled-socket", "", "tailscaled LocalAPI socket path for --ts identities; default: discover the usual Unix sockets and,\non macOS, Tailscale.app's ipnport LocalAPI")
 	f.StringArrayVar(&o.lan, "lan", nil, "also serve on LAN addresses; bare --lan uses en0, values select by prefix (192, 172, 10), ipv6, IP or CIDR; repeat to add addresses")
 	f.StringSliceVar(&o.allow, "allow", nil, "LAN addresses that may use the bridge, as networks in CIDR form, bare addresses or\n\"all\" for every address, comma-separated or repeated. Loopback always may connect; tailnet callers\nare admitted by --ts, not by --allow; without --allow no LAN device may connect; \"all\" admits every address")
 	f.DurationVar(&o.allowFor, "allow-for", 0, "how long --allow admits LAN callers after start, such as 30m or 2h; after that only loopback and\ntailnet callers admitted by --ts may connect. 0 means no limit")

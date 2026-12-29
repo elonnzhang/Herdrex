@@ -255,7 +255,7 @@ herdrex --ts --add-host=studio
 
 在 `127.0.0.1` 之外,另外监听这台机器的 Tailscale IPv4 地址(100.64.0.0/10),端口同 `--port`;不监听 Tailscale 的 IPv6 地址。日志按 MagicDNS 域名显示这些地址,括号里附上 IP。其他设备连 herdrex 打印的 Tailscale 地址,例如 `http://100.64.0.9:7388`。
 
-Tailnet 连接不看 `--allow`,但每条连接都要过身份检查:herdrex 通过宿主机 `tailscaled` 的 LocalAPI(`/localapi/v0/status` 与 `whois`,默认自动找平台常用 socket,可用 `--tailscaled-socket /PATH` 指定)识别调用方。
+Tailnet 连接不看 `--allow`,但每条连接都要过身份检查:herdrex 通过宿主机 `tailscaled` 的 LocalAPI(`/localapi/v0/status` 与 `whois`,默认自动找常用 Unix socket,macOS 上还包括 Tailscale.app 的 `ipnport` LocalAPI,可用 `--tailscaled-socket /PATH` 指定)识别调用方。一台机器可以同时跑多个 tailscaled(例如 Homebrew 装的与 Tailscale.app,各在自己的 tailnet 里):连接按它到达的本机 Tailscale 地址找到所属实例,只问该实例,owner 比较也用该实例自己的用户;状态的 `Self.TailscaleIPs` 认不出所属实例时按顺序问所有实例。
 
 - 默认只让这台机器自己的 Tailscale 用户连入(`server.status.listeners` 的 `admission` 为 `tailscale_owner`)。通过时,`server.whoami` 的 principal 是 `kind`/`transport` 为 `tailscale`,带 `user_id`(带 tag 的设备没有自己的用户,省略该字段)、`login_name`(`tagged-devices` 占位名留空)、`node`、可选 `node_id`(有稳定节点标识时带)、`path: ["tailnet"]`,设备带 tag 时还有 `tags`。
 - `--tailnet-allow-identified` 放开给任何 Tailscale 能识别的调用方(`admission` 为 `tailscale_identified`):要求调用方有非零 Tailscale 用户 ID 或有稳定节点标识;仅带登录名(`tagged-devices` 占位名不算)或仅带节点名的响应会被拒绝(403)。被 tag 标记的主机没有 owner,未登录 Tailscale 的主机也没有 Tailscale 用户,默认的只认 owner 会拒绝启动并提示加这个参数(与 Rex 一致)。
