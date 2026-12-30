@@ -119,3 +119,34 @@ func BenchmarkSizeByTabCount(b *testing.B) {
 		})
 	}
 }
+
+// Measure a reconnect over WebSocket before Watch has subscribed.
+func BenchmarkBootstrap(b *testing.B) {
+	for _, n := range []int{1, 8, 32} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			f := newFakeHerdr(b)
+			h := registered(f.api)
+			ids := make([]string, n)
+			f.edit(func(s *fakeState) {
+				for i := range n {
+					w := fmt.Sprintf("w%d", i)
+					s.addWorkspace(w, w)
+					s.addTab(w, w+":t1", w+":p1")
+					ids[i] = h.IDs.Rex("session", w)
+				}
+			})
+			if err := h.Refresh(b.Context()); err != nil {
+				b.Fatal(err)
+			}
+			conn, _ := rexTestClient(b, h)
+			p := backend.SessionBootstrapParams{EventScope: "session", AttachSessionIDs: ids}
+			b.ReportAllocs()
+			for b.Loop() {
+				var r backend.SessionBootstrapResult
+				if err := conn.Call(b.Context(), "session.bootstrap", p, &r); err != nil || len(r.AttachedSessions) != n {
+					b.Fatalf("restored %d sessions, want %d: %v", len(r.AttachedSessions), n, err)
+				}
+			}
+		})
+	}
+}

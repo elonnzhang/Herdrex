@@ -473,3 +473,93 @@ func TestKeyInputSkipsEndedHub(t *testing.T) {
 		}
 	})
 }
+
+// Without Watch, listing and restoring N sessions should still take one
+// snapshot. The live exports must continue to filter out closed panes.
+func TestBootstrapSingleSnapshot(t *testing.T) {
+	f := twoWorkspaceHerdr(t)
+	b, conn := newRexBridge(t, f)
+	one, two := b.IDs.Rex("session", "w1"), b.IDs.Rex("session", "w2")
+	var reads, exports int
+	f.edit(func(s *fakeState) {
+		s.layouts["w1:t1"] = row("new-pane")
+		s.failMethod = func(method string, _ map[string]any) string {
+			switch method {
+			case "session.snapshot":
+				reads++
+			case "layout.export":
+				exports++
+			}
+			return ""
+		}
+	})
+	var boot backend.SessionBootstrapResult
+	call(t, conn, "session.bootstrap", backend.P{
+		"event_scope": "session", "attach_session_ids": []string{two, "unknown", one, two},
+	}, &boot)
+	a := boot.AttachedSessions
+	if len(a) != 2 || a[0].Session.SessionID != two || a[1].Session.SessionID != one ||
+		len(a[0].View.Windows) != 1 || len(a[1].View.Windows) != 0 {
+		t.Fatalf("restored sessions = %+v, want w2 then w1 without its closed pane", a)
+	}
+	f.edit(func(*fakeState) {
+		if reads != 1 || exports != 2 {
+			t.Errorf("got %d snapshots and %d exports, want 1 and 2", reads, exports)
+		}
+		reads, exports = 0, 0
+	})
+	var preferred backend.SessionBootstrapResult
+	call(t, conn, "session.bootstrap", backend.P{"event_scope": "all", "preferred_session_id": two}, &preferred)
+	if preferred.SelectedSession == nil || preferred.SelectedSession.Session.SessionID != two {
+		t.Fatalf("selected = %+v, want w2", preferred.SelectedSession)
+	}
+	f.edit(func(*fakeState) {
+		if reads != 1 || exports != 1 {
+			t.Errorf("preferred got %d snapshots and %d exports, want 1 and 1", reads, exports)
+		}
+	})
+}
+
+func TestBootstrapWatchedMissingSessions(t *testing.T) {
+	f := twoWorkspaceHerdr(t)
+	b, conn := newRexBridge(t, f)
+	b.watching.Store(true)
+	one, three := b.IDs.Rex("session", "w1"), b.IDs.Rex("session", "w3")
+	closed := b.IDs.Rex("session", "closed")
+	reads := 0
+	f.edit(func(s *fakeState) {
+		s.addWorkspace("w3", "third")
+		s.addTab("w3", "t3", "p3")
+		s.failMethod = func(method string, _ map[string]any) string {
+			if method == "session.snapshot" {
+				reads++
+			}
+			return ""
+		}
+	})
+	for _, tt := range []struct {
+		ids   []string
+		want  []string
+		reads int
+	}{
+		{[]string{}, nil, 0},
+		{[]string{"unknown", one}, []string{one}, 0},
+		{[]string{three, closed, one}, []string{three, one}, 1},
+		{[]string{three}, []string{three}, 1},
+	} {
+		var boot backend.SessionBootstrapResult
+		call(t, conn, "session.bootstrap", backend.P{"event_scope": "all", "attach_session_ids": tt.ids}, &boot)
+		var got []string
+		for _, a := range boot.AttachedSessions {
+			got = append(got, a.Session.SessionID)
+		}
+		if boot.SelectedSession != nil || !slices.Equal(got, tt.want) {
+			t.Fatalf("bootstrap %v selected %+v, attached %v, want only %v", tt.ids, boot.SelectedSession, got, tt.want)
+		}
+		f.edit(func(*fakeState) {
+			if reads != tt.reads {
+				t.Fatalf("after %v got %d snapshots, want %d", tt.ids, reads, tt.reads)
+			}
+		})
+	}
+}

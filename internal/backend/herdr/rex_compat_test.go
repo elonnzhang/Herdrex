@@ -25,7 +25,7 @@ import (
 	"github.com/elonnzhang/herdrex/pkg/rex/termstream"
 )
 
-func rexTestClient(t *testing.T, bk *Backend) (*client.Conn, string) {
+func rexTestClient(t testing.TB, bk *Backend) (*client.Conn, string) {
 	t.Helper()
 	server := httptest.NewServer(bk.Handler())
 	t.Cleanup(server.Close)

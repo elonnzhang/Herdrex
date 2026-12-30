@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/elonnzhang/herdrex/internal/backend"
+	"github.com/elonnzhang/herdrex/pkg/herdr/jsonapi"
 	"github.com/elonnzhang/herdrex/pkg/rex"
 )
 
@@ -91,5 +92,24 @@ func TestWorkspaceRevisionAfterRefresh(t *testing.T) {
 	}
 	if b.snapshot().Panes[0].CWD != "/tmp/work" {
 		t.Fatal("signature normalization changed the snapshot")
+	}
+}
+
+func TestAgreePreservesSnapshotAndExport(t *testing.T) {
+	s := fakeState{layouts: map[string]*jsonapi.LayoutNode{}}
+	s.addWorkspace("w", "one")
+	s.addTab("w", "t", "a", "b", "c", "d")
+	live := row("c", "new", "a")
+	live.Focused, live.Zoomed = "new", true
+	panes, root := agree("t", s.snap.Panes, live)
+	if len(panes) != 2 || panes[0].ID != "a" || panes[1].ID != "c" {
+		t.Fatalf("panes = %+v, want a and c in snapshot order", panes)
+	}
+	if root == nil || root.Focused != "" || root.Zoomed || !slices.Equal(leaves(root, nil), []string{"c", "a"}) {
+		t.Fatalf("layout = %+v, want c then a without focus or zoom", root)
+	}
+	if s.snap.Panes[1].ID != "b" || live.Focused != "new" || !live.Zoomed ||
+		!slices.Equal(leaves(live, nil), []string{"c", "new", "a"}) {
+		t.Fatal("filtering changed the snapshot or live tree")
 	}
 }

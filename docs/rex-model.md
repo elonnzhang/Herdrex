@@ -123,6 +123,12 @@ last tree. A missing tab is left out.
 blocks are its tiled panes in snapshot order, then its floating ones.
 Its `Focus` is the pane the snapshot names focused, or none.
 
+`session.bootstrap` uses one snapshot for the list and all restored
+sessions. While subscribed, a known session missing from the snapshot
+triggers one refresh for the whole request. The restored sessions share
+the four-worker limit for live layout exports and keep the requested
+order, skipping repeated and unknown IDs.
+
 For a single block, Herdr checks membership against its workspace in the
 snapshot and a fresh export of just its tab. An attached terminal reports
 its PTY size. Other size queries can use the snapshot rectangle while the

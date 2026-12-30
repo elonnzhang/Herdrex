@@ -110,3 +110,26 @@ func BenchmarkApplyRename(b *testing.B) {
 		})
 	}
 }
+
+// The common case has the same panes in the snapshot and live split tree.
+func BenchmarkAgree(b *testing.B) {
+	for _, n := range []int{1, 32, 128} {
+		panes := make([]jsonapi.Pane, n)
+		ids := make([]string, n)
+		for i := range ids {
+			ids[i] = fmt.Sprintf("p%d", i)
+			panes[i] = jsonapi.Pane{ID: ids[i], TabID: "t"}
+		}
+		root := row(ids...)
+		root.Focused = ids[0]
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				out, l := agree("t", panes, root)
+				if len(out) != n || l != root {
+					b.Fatal("changed a matching layout")
+				}
+			}
+		})
+	}
+}

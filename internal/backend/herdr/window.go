@@ -56,6 +56,9 @@ func kindLabel(p jsonapi.Pane, k backend.Kind) string {
 
 // hidden reports whether every pane of the subtree floats.
 func hidden(n *jsonapi.LayoutNode, floating map[string]bool) bool {
+	if len(floating) == 0 {
+		return false
+	}
 	if n.Type == "pane" {
 		return floating[n.PaneID]
 	}
@@ -348,19 +351,18 @@ func (b *Backend) sessionLocked(s *snapshotIndex, part *workspaceData, trees map
 		for _, f := range floats {
 			floating[f.PaneID] = true
 		}
-		inTab := map[string]jsonapi.Pane{}
+		mw.Blocks = make([]backend.ModelBlock, 0, len(s.byTab[t.ID]))
 		for _, p := range s.byTab[t.ID] {
-			inTab[p.ID] = p
 			if !floating[p.ID] {
 				mw.Blocks = append(mw.Blocks, b.modelBlockLocked(p))
 			}
 		}
 		for _, f := range floats {
-			if p, ok := inTab[f.PaneID]; ok {
-				mw.Blocks = append(mw.Blocks, b.modelBlockLocked(p))
+			if p := s.byPane[f.PaneID]; p != nil && p.TabID == t.ID {
+				mw.Blocks = append(mw.Blocks, b.modelBlockLocked(*p))
 			}
 		}
-		if p, ok := inTab[s.focused[t.ID]]; ok {
+		if p := s.byPane[s.focused[t.ID]]; p != nil && p.TabID == t.ID {
 			mw.Focus = b.IDs.Rex("block", p.ID)
 		}
 		if t.ID == ws.ActiveTabID {
