@@ -600,15 +600,17 @@ func hFocusBlock(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P)
 	if err != nil {
 		return nil, err
 	}
-	l, err := b.H.Layout(ctx, x.TabID)
-	if err != nil {
-		return nil, err
+	// Only a move into a float needs the previous tiled zoom state.
+	var l *jsonapi.LayoutNode
+	if _, floating := b.floatOf(x.TabID, x.ID); floating {
+		l, err = b.H.Layout(ctx, x.TabID)
+		if err != nil {
+			return nil, err
+		}
 	}
-	if s, err := b.current(ctx); err == nil {
-		if w := workspace(s, x.WorkspaceID); w != nil && w.ActiveTabID != x.TabID {
-			if err := b.call(ctx, "tab.focus", map[string]any{"tab_id": x.TabID}, nil); err != nil {
-				return nil, err
-			}
+	if w := b.currentWorkspace(ctx, x.WorkspaceID); w != nil && w.ActiveTabID != x.TabID {
+		if err := b.call(ctx, "tab.focus", map[string]any{"tab_id": x.TabID}, nil); err != nil {
+			return nil, err
 		}
 	}
 	if err := b.focusPaneWithZoom(ctx, x.TabID, x.ID, l); err != nil {
@@ -697,11 +699,8 @@ func hNewSplit(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (
 	focus, _ := p["focus"].(bool)
 	needTabFocus := false
 	if focus {
-		if s, err := b.current(ctx); err == nil {
-			if w := workspace(s, anchor.WorkspaceID); w != nil && w.ActiveTabID != anchor.TabID {
-				needTabFocus = true
-			}
-		}
+		w := b.currentWorkspace(ctx, anchor.WorkspaceID)
+		needTabFocus = w != nil && w.ActiveTabID != anchor.TabID
 	}
 	pane, err := b.madeWith(ctx, layout, func() (string, error) {
 		return b.splitPane(ctx, anchor.ID, p.Str("direction"), ratio, leafCWD(layout), b.leafEnv(layout), focus)
@@ -850,13 +849,11 @@ func hZoom(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any,
 	}
 	focusChanged := false
 	if p.Str("block_id") != "" {
-		if s, err := b.current(ctx); err == nil {
-			if w := workspace(s, ws); w != nil && w.ActiveTabID != x.TabID {
-				if err := b.call(ctx, "tab.focus", map[string]any{"tab_id": x.TabID}, nil); err != nil {
-					return nil, err
-				}
-				focusChanged = true
+		if w := b.currentWorkspace(ctx, ws); w != nil && w.ActiveTabID != x.TabID {
+			if err := b.call(ctx, "tab.focus", map[string]any{"tab_id": x.TabID}, nil); err != nil {
+				return nil, err
 			}
+			focusChanged = true
 		}
 		if l.Focused != x.ID {
 			if err := b.focusPaneWithZoom(ctx, x.TabID, x.ID, l); err != nil {
@@ -959,7 +956,10 @@ func hSwap(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any,
 	if a == o {
 		return map[string]any{"revision": b.currentRev(ws)}, nil
 	}
-	activeTab, _ := b.activeFocus(ctx, ws)
+	var activeTab string
+	if w := b.currentWorkspace(ctx, ws); w != nil {
+		activeTab = w.ActiveTabID
+	}
 	if x.TabID == y.TabID {
 		if err := b.swapSameTab(ctx, x.TabID, a, o, activeTab); err != nil {
 			return nil, err
@@ -1314,66 +1314,39 @@ func (b *Backend) swapPanesCrossTab(ctx context.Context, tabA, a string, layoutA
 	return nil
 }
 
-// activeFocus is the active tab and its focused pane in ws, or "", "" when
-// it cannot be read.
-func (b *Backend) activeFocus(ctx context.Context, ws string) (string, string) {
-	s, err := b.current(ctx)
-	if err != nil {
-		return "", ""
-	}
-	for _, w := range s.Workspaces {
-		if w.ID != ws {
-			continue
-		}
-		for _, l := range s.Layouts {
-			if l.TabID == w.ActiveTabID {
-				return w.ActiveTabID, l.FocusedPaneID
-			}
-		}
-		return w.ActiveTabID, ""
-	}
-	return "", ""
-}
-
 // placement is a list_blocks item. Like Rex, it leaves owner out when the
 // block has none.
-func (b *Backend) placement(p jsonapi.Pane) map[string]any {
-	k := b.kindOf(p)
-	blk := paneBlock(b.IDs, p, k)
-	m := map[string]any{
-		"placement": "placed", "window_id": b.IDs.Rex("window", p.TabID),
-		"block_id": blk.BlockID, "label": blk.Label, "creator_name": blk.CreatorName,
-		"flavor": blk.Flavor, "host_id": blk.HostID,
+func (b *Backend) placement(p jsonapi.Pane) backend.SessionDescribeBlockResultBlockInfo {
+	blk := paneBlock(b.IDs, p, b.kindOf(p))
+	return backend.SessionDescribeBlockResultBlockInfo{
+		Placement: "placed", WindowID: backend.Ptr(b.IDs.Rex("window", p.TabID)),
+		BlockID: blk.BlockID, Label: backend.Val(blk.Label), CreatorName: blk.CreatorName,
+		Flavor: blk.Flavor, HostID: blk.HostID, Drop: blk.Drop, Owner: backend.Optional(b.Owner(*blk.BlockID)),
 	}
-	if len(k.Drop) > 0 {
-		m["drop"] = k.Drop
-	}
-	if o := b.Owner(*blk.BlockID); o != "" {
-		m["owner"] = o
-	}
-	return m
 }
 
-func hListBlocks(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
-	w, err := b.liveSession(ctx, p.Str("session_id"))
+func (b *Backend) SessionListBlocks(ctx context.Context, _ *rexsvr.Client, p *backend.SessionListBlocksParams) (*backend.SessionListBlocksResult, error) {
+	wid, err := b.herdrID(p.SessionID, "session")
 	if err != nil {
 		return nil, err
 	}
-	s, err := b.current(ctx)
+	s, err := b.currentIndex(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := []map[string]any{}
-	for _, x := range s.Panes {
-		if x.WorkspaceID == w {
-			out = append(out, b.placement(x))
-		}
+	ws := s.byID[wid]
+	if ws == nil {
+		return nil, rex.NewError(rex.CodeSessionNotFound, "unknown session "+p.SessionID, 404)
 	}
-	return map[string]any{"blocks": out}, nil
+	out := make([]backend.SessionDescribeBlockResultBlockInfo, len(ws.panes))
+	for i, idx := range ws.panes {
+		out[i] = b.placement(s.Panes[idx])
+	}
+	return &backend.SessionListBlocksResult{Blocks: out}, nil
 }
 
-func hDescribeBlock(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
-	pane, err := b.herdrID(p.Str("block_id"), "block")
+func (b *Backend) describeBlock(ctx context.Context, id string) (*backend.SessionDescribeBlockResult, error) {
+	pane, err := b.herdrID(id, "block")
 	if err != nil {
 		return nil, err
 	}
@@ -1384,7 +1357,7 @@ func hDescribeBlock(ctx context.Context, b *Backend, c *rexsvr.Client, p backend
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"block": b.placement(x)}, nil
+	return &backend.SessionDescribeBlockResult{Block: b.placement(x)}, nil
 }
 
 // hasPane reports whether the subtree holds the pane.

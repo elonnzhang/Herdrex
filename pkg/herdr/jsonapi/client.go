@@ -78,10 +78,18 @@ func request(id, method string, params any) ([]byte, error) {
 	if string(p) == "null" { // nil, or a typed nil such as a nil map
 		p = []byte("{}")
 	}
-	line, err := marshal(map[string]any{"id": id, "method": method, "params": json.RawMessage(p)})
+	// Write the already encoded params directly. Running them through
+	// json.RawMessage would rescan the entire paste for escaping.
+	line, err := marshal(struct {
+		ID     string `json:"id"`
+		Method string `json:"method"`
+	}{id, method})
 	if err != nil {
 		return nil, err
 	}
+	line = append(line[:len(line)-1], `,"params":`...)
+	line = append(line, p...)
+	line = append(line, '}')
 	if len(line) > MaxRequest {
 		return nil, fmt.Errorf("%w: %s request of %d bytes exceeds Herdr's %d byte limit",
 			ErrTooLarge, method, len(line), MaxRequest)
@@ -109,14 +117,51 @@ func decode(method string, line []byte) (json.RawMessage, error) {
 // MaxRequest as ErrTooLarge. ctx bounds the whole call, so it also ends
 // methods such as events.wait that reply late.
 func (c *Client) Call(ctx context.Context, method string, params, out any) error {
-	req, err := request(fmt.Sprintf("b%d", c.n.Add(1)), method, params)
+	line, err := c.exchange(ctx, method, params)
 	if err != nil {
 		return err
+	}
+	result, err := decode(method, line)
+	if err != nil || out == nil {
+		return err
+	}
+	return json.Unmarshal(result, out)
+}
+
+// callResult decodes a known result with its envelope, avoiding a second
+// JSON scan and a copy of large snapshots and scrollbacks. Call retains
+// its two-stage decode for arbitrary callers' existing output objects.
+func callResult[T any](c *Client, ctx context.Context, method string, params any, out *T) error {
+	line, err := c.exchange(ctx, method, params)
+	if err != nil {
+		return err
+	}
+	var resp struct {
+		Result *T     `json:"result"`
+		Error  *Error `json:"error"`
+	}
+	if err := json.Unmarshal(line, &resp); err != nil {
+		return err
+	}
+	if resp.Error != nil {
+		return resp.Error
+	}
+	if resp.Result == nil {
+		return fmt.Errorf("%s: reply has neither result nor error", method)
+	}
+	*out = *resp.Result
+	return nil
+}
+
+func (c *Client) exchange(ctx context.Context, method string, params any) ([]byte, error) {
+	req, err := request(fmt.Sprintf("b%d", c.n.Add(1)), method, params)
+	if err != nil {
+		return nil, err
 	}
 	var d net.Dialer
 	conn, err := d.DialContext(ctx, "unix", c.Socket)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
@@ -128,15 +173,11 @@ func (c *Client) Call(ctx context.Context, method string, params, out any) error
 	}
 	if err != nil {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return nil, ctx.Err()
 		}
-		return err
+		return nil, err
 	}
-	result, err := decode(method, line)
-	if err != nil || out == nil {
-		return err
-	}
-	return json.Unmarshal(result, out)
+	return line, nil
 }
 
 // Event is one pushed event from events.subscribe. Name is the kind as
@@ -280,7 +321,7 @@ func (c *Client) Ping(ctx context.Context) (*Pong, error) {
 		typed
 		Pong
 	}
-	if err := c.Call(ctx, "ping", nil, &r); err != nil {
+	if err := callResult(c, ctx, "ping", nil, &r); err != nil {
 		return nil, err
 	}
 	if err := r.is("ping", "pong"); err != nil {
@@ -295,7 +336,7 @@ func (c *Client) Snapshot(ctx context.Context) (*Snapshot, error) {
 		typed
 		Snapshot *Snapshot `json:"snapshot"`
 	}
-	if err := c.Call(ctx, "session.snapshot", nil, &r); err != nil {
+	if err := callResult(c, ctx, "session.snapshot", nil, &r); err != nil {
 		return nil, err
 	}
 	if err := r.is("session.snapshot", "session_snapshot"); err != nil {
@@ -318,7 +359,7 @@ func (c *Client) Layout(ctx context.Context, tabID string) (*LayoutNode, error) 
 			Zoomed        bool        `json:"zoomed"`
 		} `json:"layout"`
 	}
-	if err := c.Call(ctx, "layout.export", map[string]any{"tab_id": tabID}, &r); err != nil {
+	if err := callResult(c, ctx, "layout.export", map[string]any{"tab_id": tabID}, &r); err != nil {
 		return nil, err
 	}
 	if err := r.is("layout.export", "layout_export"); err != nil {
@@ -338,7 +379,7 @@ func (c *Client) PaneRead(ctx context.Context, p PaneReadParams) (*PaneReadResul
 		typed
 		Read *PaneReadResult `json:"read"`
 	}
-	if err := c.Call(ctx, "pane.read", p, &r); err != nil {
+	if err := callResult(c, ctx, "pane.read", p, &r); err != nil {
 		return nil, err
 	}
 	if err := r.is("pane.read", "pane_read"); err != nil {

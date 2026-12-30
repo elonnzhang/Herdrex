@@ -49,6 +49,11 @@ func (s *rexSession) data(ctx context.Context, r *results) error {
 	if err := t.settle(); err != nil {
 		return err
 	}
+	// Unlike the earlier size query, the terminal now has an active
+	// data stream and can report its PTY size without a layout lookup.
+	r.timed("terminal size (attached)", *n, func() error {
+		return s.terminal(ctx, "size", nil)
+	})
 	t.measure(r, "key echo")
 	// client.key is what Rex.app sends first for each key press, so that
 	// the server may handle it; only the round trip is timed.

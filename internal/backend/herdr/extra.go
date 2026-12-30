@@ -69,10 +69,8 @@ func (b *Backend) blockWorkspaceLocked(block, pane string) string {
 	if b.snap == nil || pane == "" {
 		return ""
 	}
-	for _, x := range b.snap.Panes {
-		if x.ID == pane {
-			return x.WorkspaceID
-		}
+	if x := b.snap.byPane[pane]; x != nil {
+		return x.WorkspaceID
 	}
 	return ""
 }
@@ -145,20 +143,12 @@ func (b *Backend) claimSettled(ctx context.Context, c *rexsvr.Client, ws string,
 // recordFocus adds where focus is in workspace ws to c's focus history, for
 // calls outside the focus-moving ones that Register tracks.
 func (b *Backend) recordFocus(ctx context.Context, c *rexsvr.Client, ws string) {
-	s, err := b.current(ctx)
-	if c == nil || err != nil {
+	if c == nil {
 		return
 	}
-	w := workspace(s, ws)
-	if w == nil {
-		return
-	}
-	if tab, pane := focusOf(s, w); pane != "" {
-		b.Srv.RecordFocus(c, rexsvr.Place{
-			SessionID: b.IDs.Rex("session", ws),
-			WindowID:  b.IDs.Rex("window", tab),
-			BlockID:   b.IDs.Rex("block", pane),
-		})
+	at, err := b.FocusPlace(ctx, b.IDs.Rex("session", ws))
+	if err == nil && at.BlockID != "" {
+		b.Srv.RecordFocus(c, at)
 	}
 }
 
@@ -169,11 +159,11 @@ func (b *Backend) liveSession(ctx context.Context, sid string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	s, err := b.current(ctx)
+	s, err := b.currentIndex(ctx)
 	if err != nil {
 		return "", err
 	}
-	if workspace(s, ws) == nil {
+	if s.byID[ws] == nil {
 		return "", rex.NewError(rex.CodeSessionNotFound, "unknown session "+sid, 404)
 	}
 	return ws, nil

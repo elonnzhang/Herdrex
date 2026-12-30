@@ -311,22 +311,41 @@ func (s *Server) serveControl(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// A typed response keeps Rex's envelope order and encodes generated
+// results directly into the same buffer. Dynamic handlers still need
+// marshal's ordering for nested maps.
+type response struct {
+	Type    string     `json:"type"`
+	ID      string     `json:"id"`
+	Seq     uint64     `json:"seq"`
+	Payload any        `json:"payload,omitempty"`
+	Error   *rex.Error `json:"error,omitempty"`
+}
+
+func (r response) encode() ([]byte, error) {
+	switch r.Payload.(type) {
+	case map[string]any, []any:
+		return marshal(map[string]any{"type": r.Type, "id": r.ID, "seq": r.Seq, "payload": r.Payload})
+	}
+	return json.Marshal(r)
+}
+
 func (s *Server) dispatch(ctx context.Context, c *Client, req rex.Request) {
-	out := map[string]any{"type": "response", "id": req.ID}
+	out := response{Type: "response", ID: req.ID}
 	s.mu.Lock()
 	h, ok := s.handlers[req.Method]
 	since := s.since[req.Method]
 	s.mu.Unlock()
 	if !ok {
 		log.Printf("unknown method %q with a %d-byte payload", req.Method, len(req.Payload))
-		out["seq"] = c.out.lastSeq()
-		out["error"] = rex.NewError(rex.CodeMethodNotFound, "unknown method "+req.Method, 404)
+		out.Seq = c.out.lastSeq()
+		out.Error = rex.NewError(rex.CodeMethodNotFound, "unknown method "+req.Method, 404)
 		c.write(out)
 		return
 	}
 	if c.revision < since {
-		out["seq"] = c.out.lastSeq()
-		out["error"] = rex.NewError(rex.CodeRevisionTooLow, fmt.Sprintf(
+		out.Seq = c.out.lastSeq()
+		out.Error = rex.NewError(rex.CodeRevisionTooLow, fmt.Sprintf(
 			"method %q needs API revision %d, but this connection uses revision %d (the server supports %d to %d)",
 			req.Method, since, c.revision, rex.APIMinRevision, rex.APIRevision), 400)
 		c.write(out)
@@ -341,29 +360,29 @@ func (s *Server) dispatch(ctx context.Context, c *Client, req rex.Request) {
 	cctx = context.WithValue(cctx, forwardedForKey{}, req.ForwardedFor)
 	// The response seq is the last event queued before the request started,
 	// so events the handler itself emits are still applied by the client.
-	out["seq"] = c.out.lastSeq()
+	out.Seq = c.out.lastSeq()
 	res, err := h(cctx, c, req.Payload)
 	if s.Trace {
-		s.tracef("req client=%s %s %s %s -> seq=%v err=%v", c.ID, req.ID, req.Method, req.Payload, out["seq"], err)
+		s.tracef("req client=%s %s %s %s -> seq=%v err=%v", c.ID, req.ID, req.Method, req.Payload, out.Seq, err)
 	}
 	if err != nil {
 		if re, ok := err.(*rex.Error); ok {
-			out["error"] = re
+			out.Error = re
 		} else {
-			out["error"] = rex.NewError(rex.CodeConflict, err.Error(), 400)
+			out.Error = rex.NewError(rex.CodeConflict, err.Error(), 400)
 			s.errorf("%s: %v", req.Method, err)
 		}
 	} else {
 		if res == nil {
-			res = map[string]any{}
+			res = struct{}{}
 		}
-		out["payload"] = res
+		out.Payload = res
 	}
-	b, err := marshal(out)
+	b, err := out.encode()
 	if err == nil && len(b) > rex.MaxMessageBytes {
-		delete(out, "payload")
-		out["error"] = rex.NewError(rex.CodeTooLarge, "result exceeds the message limit", 413)
-		b, err = marshal(out)
+		out.Payload = nil
+		out.Error = rex.NewError(rex.CodeTooLarge, "result exceeds the message limit", 413)
+		b, err = out.encode()
 	}
 	if err != nil {
 		s.errorf("encode response: %v", err)

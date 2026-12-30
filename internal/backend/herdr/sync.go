@@ -36,13 +36,9 @@ func (b *Backend) registerIDs(s *jsonapi.Snapshot) {
 // readForegrounds reads, for each pane of cur whose title or directory
 // changed since old, its foreground process, which the refresh then
 // reports. Herdr's snapshot has no process.
-func (b *Backend) readForegrounds(ctx context.Context, old, cur *jsonapi.Snapshot) {
+func (b *Backend) readForegrounds(ctx context.Context, old *snapshotIndex, cur *jsonapi.Snapshot) {
 	if old == nil {
 		return
-	}
-	before := map[string]jsonapi.Pane{}
-	for _, p := range old.Panes {
-		before[p.ID] = p
 	}
 	for _, p := range cur.Panes {
 		// A viewer shows its file as its title; it has no foreground process
@@ -50,7 +46,7 @@ func (b *Backend) readForegrounds(ctx context.Context, old, cur *jsonapi.Snapsho
 		if b.viewerSocket(p) != "" {
 			continue
 		}
-		if o, ok := before[p.ID]; ok && (o.TerminalTitle != p.TerminalTitle || pwdOf(o) != pwdOf(p)) {
+		if o := old.byPane[p.ID]; o != nil && (o.TerminalTitle != p.TerminalTitle || pwdOf(*o) != pwdOf(p)) {
 			b.readForeground(ctx, p.ID)
 		}
 	}
@@ -61,19 +57,15 @@ func (b *Backend) readForegrounds(ctx context.Context, old, cur *jsonapi.Snapsho
 // the agent comes to need attention. The Tracker leaves status out, since
 // tmux hears each report as it comes. Herdr does not say which process set
 // a status, so its owner is the pane's foreground process.
-func (b *Backend) sendStatusChanges(old, cur *jsonapi.Snapshot) {
-	before := map[string]jsonapi.Pane{}
-	for _, p := range old.Panes {
-		before[p.ID] = p
-	}
+func (b *Backend) sendStatusChanges(old *snapshotIndex, cur *jsonapi.Snapshot) {
 	for _, p := range cur.Panes {
 		// A viewer reports no agent: its program is not one, and it has no
 		// status or notification for Rex to pass on.
 		if b.viewerSocket(p) != "" {
 			continue
 		}
-		o, ok := before[p.ID]
-		if !ok || o.AgentStatus == p.AgentStatus {
+		o := old.byPane[p.ID]
+		if o == nil || o.AgentStatus == p.AgentStatus {
 			continue
 		}
 		sid, block := b.IDs.Rex("session", p.WorkspaceID), b.IDs.Rex("block", p.ID)
@@ -196,6 +188,7 @@ func (b *Backend) readForeground(ctx context.Context, pane string) (*backend.Chi
 	}
 	block := b.IDs.Rex("block", pane)
 	b.mu.Lock()
+	b.reusable = nil
 	b.fgs[block], b.ancestors[block] = res.Foreground, res.Ancestors
 	b.mu.Unlock()
 	return res.Foreground, res.Ancestors, shell, true
@@ -214,12 +207,8 @@ func (b *Backend) processChanged(ctx context.Context, sid, block, pane string) i
 
 // paneSession is the Rex session of a Herdr pane, from the last snapshot.
 func (b *Backend) paneSession(pane string) (string, bool) {
-	s := b.snapshot()
-	if s == nil {
-		return "", false
-	}
-	for _, p := range s.Panes {
-		if p.ID == pane {
+	if s := b.indexed(); s != nil {
+		if p := s.byPane[pane]; p != nil {
 			return b.IDs.Rex("session", p.WorkspaceID), true
 		}
 	}

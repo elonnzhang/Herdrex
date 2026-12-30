@@ -29,10 +29,10 @@ func TestByteRing(t *testing.T) {
 	if r.oldest() != 0 || r.total != 7 {
 		t.Fatalf("after 7: oldest=%d total=%d", r.oldest(), r.total)
 	}
-	if got := string(r.readChunk(0, 100)); got != "0123456" {
+	if got := string(r.readChunk(nil, 0, 100)); got != "0123456" {
 		t.Fatalf("readChunk(0) = %q", got)
 	}
-	if got := string(r.readChunk(3, 2)); got != "34" {
+	if got := string(r.readChunk(nil, 3, 2)); got != "34" {
 		t.Fatalf("readChunk(3,2) = %q", got)
 	}
 
@@ -41,10 +41,10 @@ func TestByteRing(t *testing.T) {
 	if r.oldest() != 2 || r.total != 12 {
 		t.Fatalf("after wrap: oldest=%d total=%d", r.oldest(), r.total)
 	}
-	if got := string(r.readChunk(2, 100)); got != "23456789AB" {
+	if got := string(r.readChunk(nil, 2, 100)); got != "23456789AB" {
 		t.Fatalf("after wrap readChunk(2) = %q, want 23456789AB", got)
 	}
-	if got := string(r.readChunk(9, 100)); got != "9AB" {
+	if got := string(r.readChunk(nil, 9, 100)); got != "9AB" {
 		t.Fatalf("after wrap readChunk(9) = %q, want 9AB", got)
 	}
 
@@ -56,7 +56,7 @@ func TestByteRing(t *testing.T) {
 	}
 	for off := uint64(11); off <= 21; off++ {
 		want := "BCDEFGHIJK"[off-11:]
-		got := string(r.readChunk(off, 100))
+		got := string(r.readChunk(nil, off, 100))
 		if got != want {
 			t.Fatalf("readChunk(%d) = %q, want %q", off, got, want)
 		}
@@ -67,10 +67,10 @@ func TestByteRing(t *testing.T) {
 	if r.oldest() != 24 || r.total != 34 {
 		t.Fatalf("after big write: oldest=%d total=%d", r.oldest(), r.total)
 	}
-	if got := string(r.readChunk(24, 100)); got != "3456789xyz" {
+	if got := string(r.readChunk(nil, 24, 100)); got != "3456789xyz" {
 		t.Fatalf("after big write readChunk(24) = %q, want 3456789xyz", got)
 	}
-	if got := string(r.readChunk(26, 4)); got != "5678" {
+	if got := string(r.readChunk(nil, 26, 4)); got != "5678" {
 		t.Fatalf("after big write readChunk(26,4) = %q, want 5678", got)
 	}
 }
@@ -440,5 +440,40 @@ func TestResumeNoGoroutineLeak(t *testing.T) {
 			t.Fatalf("possible goroutine leak: baseline=%d current=%d after %d cycles", baseline, cur, cycles)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestByteRingReusesWriterBufferAcrossWrap(t *testing.T) {
+	r := newByteRing(8)
+	r.write([]byte("abcdef"))
+	chunk := r.readChunk(nil, 1, 5)
+	r.write([]byte("ghijk"))
+	if string(chunk) != "bcdef" {
+		t.Fatalf("writer buffer changed while sending: %q", chunk)
+	}
+	next := r.readChunk(chunk, 6, 4)
+	if string(next) != "ghij" || &next[0] != &chunk[0] {
+		t.Fatalf("expected ghij in reused buffer, got %q", next)
+	}
+}
+
+func TestStreamWakeupWithMultipleWaiters(t *testing.T) {
+	var rs resumableStream
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	first, second := rs.waitLocked(), rs.waitLocked()
+	rs.wakeLocked()
+	rs.wakeLocked()
+	for _, ch := range []<-chan struct{}{first, second} {
+		select {
+		case <-ch:
+		default:
+			t.Error("waiter missed broadcast")
+		}
+	}
+	select {
+	case <-rs.waitLocked():
+		t.Error("new waiter received stale wakeup")
+	default:
 	}
 }

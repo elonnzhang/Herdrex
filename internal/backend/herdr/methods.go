@@ -23,10 +23,6 @@ func (b *Backend) ServerStop(ctx context.Context, c *rexsvr.Client, p *backend.S
 	return run(ctx, b, c, hServerStop, p)
 }
 
-func (b *Backend) SessionAttachAll(ctx context.Context, c *rexsvr.Client, p *backend.SessionAttachAllParams) (*backend.SessionAttachAllResult, error) {
-	return serve[backend.SessionAttachAllResult](ctx, b, c, hAttachAll, p)
-}
-
 func (b *Backend) SessionCloseLayer(ctx context.Context, c *rexsvr.Client, p *backend.SessionCloseLayerParams) (*backend.SessionCloseLayerResult, error) {
 	return serve[backend.SessionCloseLayerResult](ctx, b, c, hCloseLayer, p)
 }
@@ -40,7 +36,7 @@ func (b *Backend) SessionCreate(ctx context.Context, c *rexsvr.Client, p *backen
 }
 
 func (b *Backend) SessionDescribeBlock(ctx context.Context, c *rexsvr.Client, p *backend.SessionDescribeBlockParams) (*backend.SessionDescribeBlockResult, error) {
-	r, err := serve[backend.SessionDescribeBlockResult](ctx, b, c, hDescribeBlock, p)
+	r, err := b.describeBlock(ctx, backend.Val(p.BlockID))
 	if err != nil {
 		return nil, err
 	}
@@ -93,14 +89,6 @@ func (b *Backend) SessionFocusPreviousWindow(ctx context.Context, c *rexsvr.Clie
 
 func (b *Backend) SessionFocusWindow(ctx context.Context, c *rexsvr.Client, p *backend.SessionFocusWindowParams) (*backend.SessionFocusWindowResult, error) {
 	return serve[backend.SessionFocusWindowResult](ctx, b, c, tabOp("tab.focus", false), p)
-}
-
-func (b *Backend) SessionList(ctx context.Context, c *rexsvr.Client) (*backend.SessionListResult, error) {
-	return serve[backend.SessionListResult](ctx, b, c, hList, nil)
-}
-
-func (b *Backend) SessionListBlocks(ctx context.Context, c *rexsvr.Client, p *backend.SessionListBlocksParams) (*backend.SessionListBlocksResult, error) {
-	return serve[backend.SessionListBlocksResult](ctx, b, c, hListBlocks, p)
 }
 
 func (b *Backend) SessionListClients(ctx context.Context, c *rexsvr.Client, p *backend.SessionListClientsParams) (*backend.SessionListClientsResult, error) {

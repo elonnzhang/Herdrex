@@ -1,0 +1,349 @@
+package herdr
+
+import (
+	"bytes"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/elonnzhang/herdrex/internal/backend"
+	"github.com/elonnzhang/herdrex/pkg/herdr/term"
+	"github.com/elonnzhang/herdrex/pkg/rex"
+)
+
+func TestControllingTerminalInput(t *testing.T) {
+	f := newFakeHerdr(t)
+	b := New(f.api)
+	c, sent := recordingTerminal(t)
+	b.hubs["p"] = &hub{conn: c, control: true, size: term.Size{Cols: 90, Rows: 24}}
+	block := b.IDs.Rex("block", "p")
+	target := backend.BlockTarget{BlockID: block}
+	f.edit(func(s *fakeState) {
+		s.failMethod = func(method string, p map[string]any) string {
+			t.Errorf("unexpected RPC %s with a controlling terminal", method)
+			return "unexpected"
+		}
+	})
+	size, err := b.BlockSize(t.Context(), target)
+	if err != nil || size.Cols != 90 || size.Rows != 24 {
+		t.Fatalf("size = %+v, %v", size, err)
+	}
+	if err := b.sendKey(t.Context(), "p", backend.P{"text": "hi"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.sendKey(t.Context(), "p", backend.P{"text": "a"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range [][]byte{{1, 2, 'h', 'i'}, {1, 1, 'a'}} {
+		select {
+		case got := <-sent:
+			if !bytes.Equal(got, want) {
+				t.Fatalf("input = %x, want %x", got, want)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("missing input %x", want)
+		}
+	}
+}
+
+func TestObserverUsesJSONInput(t *testing.T) {
+	f := newFakeHerdr(t)
+	b := New(f.api)
+	b.hubs["p"] = &hub{control: false}
+	if err := b.sendKey(t.Context(), "p", backend.P{"text": "hi"}); err != nil {
+		t.Fatal(err)
+	}
+	f.edit(func(s *fakeState) {
+		if len(s.sentTexts) != 1 || s.sentTexts[0]["text"] != "hi" {
+			t.Errorf("sent texts = %v", s.sentTexts)
+		}
+	})
+}
+
+func TestListBlocksSingleSnapshot(t *testing.T) {
+	f := newFakeHerdr(t)
+	reads := 0
+	f.edit(func(s *fakeState) {
+		s.addWorkspace("w", "one")
+		s.addTab("w", "t1", "a", "b")
+		s.addTab("w", "t2", "c")
+		s.snap.Panes[1], s.snap.Panes[2] = s.snap.Panes[2], s.snap.Panes[1]
+		s.failMethod = func(method string, _ map[string]any) string {
+			if method == "session.snapshot" {
+				reads++
+			}
+			return ""
+		}
+	})
+	b := New(f.api)
+	r, err := b.SessionListBlocks(t.Context(), nil, &backend.SessionListBlocksParams{SessionID: b.IDs.Rex("session", "w")})
+	if err != nil || len(r.Blocks) != 3 {
+		t.Fatalf("list blocks = %+v, %v", r, err)
+	}
+	for i, want := range []string{"a", "c", "b"} {
+		if r.Blocks[i].Label != want {
+			t.Errorf("block %d = %q, want %q", i, r.Blocks[i].Label, want)
+		}
+	}
+	f.edit(func(*fakeState) {
+		if reads != 1 {
+			t.Errorf("read %d snapshots, want 1", reads)
+		}
+	})
+}
+
+// The fresh snapshot already has focus and pane rectangles. Moving focus
+// alone should not require exporting the same split tree again.
+func TestFocusReusesSplitTree(t *testing.T) {
+	f := newFakeHerdr(t)
+	f.edit(func(s *fakeState) {
+		s.addWorkspace("w", "one")
+		s.addTab("w", "t", "a", "b")
+	})
+	b, conn := newRexBridge(t, f)
+	b.watching.Store(true)
+	sid := b.IDs.Rex("session", "w")
+	exports := 0
+	f.edit(func(s *fakeState) {
+		s.failMethod = func(method string, _ map[string]any) string {
+			if method == "layout.export" {
+				exports++
+			}
+			return ""
+		}
+	})
+	call(t, conn, "session.focus_block", backend.P{"session_id": sid, "block_id": b.IDs.Rex("block", "b")}, nil)
+	at, err := b.FocusPlace(t.Context(), sid)
+	if err != nil || at.BlockID != b.IDs.Rex("block", "b") {
+		t.Fatalf("focus = %+v, %v, want b", at, err)
+	}
+	call(t, conn, "session.focus_next_pane", backend.P{"session_id": sid, "wrap": true}, nil)
+	at, err = b.FocusPlace(t.Context(), sid)
+	if err != nil || at.BlockID != b.IDs.Rex("block", "a") {
+		t.Fatalf("focus = %+v, %v, want a", at, err)
+	}
+	f.edit(func(*fakeState) {
+		if exports != 0 {
+			t.Errorf("focus exported %d layouts, want 0", exports)
+		}
+	})
+}
+
+func TestTerminalWriteUsesSendText(t *testing.T) {
+	f := newFakeHerdr(t)
+	b := New(f.api)
+	c, _ := recordingTerminal(t)
+	b.hubs["p"] = &hub{control: true, conn: c}
+	target := backend.BlockTarget{BlockID: b.IDs.Rex("block", "p")}
+	inputs := []string{"x", "echo hello\r", string(bytes.Repeat([]byte("abc\r"), 1024))}
+	for _, data := range inputs {
+		if _, err := b.TerminalWrite(t.Context(), nil, target, &backend.TerminalWriteParams{Data: data}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.edit(func(s *fakeState) {
+		if len(s.sentTexts) != 3 {
+			t.Errorf("got %d pane.send_text calls, want 3", len(s.sentTexts))
+			return
+		}
+		for i, data := range inputs {
+			if s.sentTexts[i]["text"] != data {
+				t.Errorf("wrong text for write %d", i)
+			}
+		}
+	})
+}
+
+// An export can race a split or close. A mismatched cached tree must
+// never choose a pane for a subsequent focus command.
+func TestFocusAfterRacedExport(t *testing.T) {
+	f := newFakeHerdr(t)
+	f.edit(func(s *fakeState) {
+		s.addWorkspace("w", "one")
+		s.addTab("w", "t", "a", "b")
+		s.layouts["t"] = row("a", "gone")
+		s.layouts["t"].Focused = "a"
+	})
+	b, conn := newRexBridge(t, f)
+	b.watching.Store(true)
+	f.edit(func(s *fakeState) {
+		s.layouts["t"] = row("a", "b")
+		s.layouts["t"].Focused = "a"
+	})
+	sid := b.IDs.Rex("session", "w")
+	call(t, conn, "session.focus_next_pane", backend.P{"session_id": sid, "wrap": true}, nil)
+	at, err := b.FocusPlace(t.Context(), sid)
+	if err != nil || at.BlockID != b.IDs.Rex("block", "b") {
+		t.Fatalf("focus = %+v, %v, want b", at, err)
+	}
+}
+
+func TestRefreshReusesUnchangedSessions(t *testing.T) {
+	f := twoWorkspaceHerdr(t)
+	b, conn := newRexBridge(t, f)
+	b.watching.Store(true)
+	sid := b.IDs.Rex("session", "w1")
+	call(t, conn, "session.attach", backend.P{"session_id": sid}, nil)
+	drain(t, conn)
+	old := b.reusable
+	if old == nil {
+		t.Fatal("no model after initial refresh")
+	}
+	f.edit(func(s *fakeState) {
+		s.snap.Panes[0].AgentStatus = "working"
+		s.snap.Workspaces[0].AgentStatus = "working"
+	})
+	if err := b.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(drain(t, conn)); !slices.Equal(got, []string{"block_event/program_status_changed"}) {
+		t.Fatalf("status-only events = %v", got)
+	}
+	if b.reusable != old || b.snapshot().Panes[0].AgentStatus != "working" {
+		t.Fatal("status-only update must publish the snapshot and keep the model")
+	}
+
+	f.edit(func(s *fakeState) { s.snap.Workspaces[1].Label = "new" })
+	if err := b.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if b.reusable == nil || b.reusable.Sessions[1].Label != "new" || old.Sessions[1].Label != "w2" {
+		t.Fatal("rename did not produce a new immutable session")
+	}
+	if &b.reusable.Session(sid).Windows[0] != &old.Session(sid).Windows[0] {
+		t.Fatal("renaming w2 rebuilt w1's window")
+	}
+	list, err := b.SessionList(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list.Sessions[1].Label = "caller edit"
+	again, err := b.SessionList(t.Context(), nil)
+	if err != nil || again.Sessions[1].Label != "new" {
+		t.Fatalf("cached list after caller edit = %+v, %v", again, err)
+	}
+}
+
+func TestRefreshCoversOnlyEventsBeforeSnapshot(t *testing.T) {
+	f := twoWorkspaceHerdr(t)
+	b := New(f.api)
+	reads := 0
+	f.edit(func(s *fakeState) {
+		s.failMethod = func(method string, _ map[string]any) string {
+			if method == "session.snapshot" {
+				reads++
+				if reads == 1 {
+					// This change arrives while the first request is in flight.
+					b.requestRefresh()
+				}
+			}
+			return ""
+		}
+	})
+	for range 100 {
+		b.requestRefresh()
+	}
+	if len(b.kick) != 1 {
+		t.Fatal("expected one pending refresh for the burst")
+	}
+	<-b.kick
+	first := time.Duration(b.stale.Load())
+	if err := b.refreshAfter(t.Context(), first); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.kick) != 1 {
+		t.Fatal("missing refresh for the in-flight change")
+	}
+	f.edit(func(s *fakeState) { s.snap.Workspaces[1].Label = "later" })
+	for _, when := range []time.Duration{first, time.Duration(b.stale.Load())} {
+		if err := b.refreshAfter(t.Context(), when); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.edit(func(*fakeState) {
+		if reads != 2 || b.snapshot().Workspaces[1].Label != "later" {
+			t.Errorf("got %d reads and label %q, want 2 and later", reads, b.snapshot().Workspaces[1].Label)
+		}
+	})
+}
+
+func TestRefreshRetriesRacedExport(t *testing.T) {
+	f := newFakeHerdr(t)
+	f.edit(func(s *fakeState) {
+		s.addWorkspace("w", "one")
+		s.addTab("w", "t", "a", "b")
+		s.layouts["t"] = row("a", "gone")
+		s.layouts["t"].Focused = "a"
+	})
+	b, _ := newRexBridge(t, f)
+	f.edit(func(s *fakeState) {
+		s.layouts["t"] = row("a", "b")
+		s.layouts["t"].Focused = "a"
+	})
+	if err := b.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := leaves(b.indexed().roots["t"], nil); !slices.Equal(got, []string{"a", "b"}) {
+		t.Errorf("leaves after retry = %v, want a and b", got)
+	}
+}
+
+func TestFocusPlaceRejectsUnknownSessionBeforeLookup(t *testing.T) {
+	b := New(t.TempDir() + "/absent.sock")
+	_, err := b.FocusPlace(t.Context(), "unknown")
+	if e, ok := err.(*rex.Error); !ok || e.Code != rex.CodeSessionNotFound {
+		t.Fatalf("unknown session = %v, want session_not_found", err)
+	}
+}
+
+func TestNativeRevisionWithoutVisibleChanges(t *testing.T) {
+	f := twoWorkspaceHerdr(t)
+	b, _ := newRexBridge(t, f)
+	sid := b.IDs.Rex("session", "w1")
+	for _, tc := range []struct {
+		name string
+		edit func(*fakeState)
+		bump bool
+	}{
+		{"native focus", func(s *fakeState) { s.snap.Panes[0].Focused = true }, true},
+		{"native focus cleared", func(s *fakeState) { s.snap.Panes[0].Focused = false }, true},
+		{"agent", func(s *fakeState) { s.snap.Panes[0].Agent = "claude" }, false},
+		{"metadata", func(s *fakeState) { s.snap.Panes[0].Tokens = map[string]string{"source": "abc"} }, true},
+		{"unchanged metadata", func(s *fakeState) {}, false},
+		{"updated metadata", func(s *fakeState) { s.snap.Panes[0].Tokens["source"] = "xyz" }, true},
+	} {
+		before := b.track.Rev(sid)
+		f.edit(tc.edit)
+		if err := b.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if after := b.track.Rev(sid); (after > before) != tc.bump {
+			t.Fatalf("%s: revision %d -> %d, want bump=%v", tc.name, before, after, tc.bump)
+		}
+	}
+}
+
+func TestKeyInputTransport(t *testing.T) {
+	f := newFakeHerdr(t)
+	b := New(f.api)
+	c, _ := recordingTerminal(t)
+	b.hubs["p"] = &hub{control: true, conn: c}
+	markers := "\x1b[200~hello\x1b[201~"
+	bulk := string(bytes.Repeat([]byte("a"), 65))
+	for _, text := range []string{markers, bulk} {
+		if err := b.sendKey(t.Context(), "p", backend.P{"text": text}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.sendKey(t.Context(), "p", backend.P{"text": "z"}); err == nil {
+		t.Error("expected the direct input error")
+	}
+	f.edit(func(s *fakeState) {
+		if len(s.sentTexts) != 2 || s.sentTexts[0]["text"] != markers || s.sentTexts[1]["text"] != bulk {
+			t.Errorf("unexpected fallback or retry: %v", s.sentTexts)
+		}
+	})
+}

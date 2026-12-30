@@ -49,6 +49,19 @@ func (b *Backend) sendKey(ctx context.Context, pane string, k backend.P) error {
 	text := k.Str("text")
 	chord := mods["ctrl"] || mods["alt"]
 	if text != "" && !chord {
+		// Short keystrokes can use an existing controlling attach. Keep
+		// paste markers literal and use send_text for bulk writes and
+		// TerminalWrite, where Herdr renders the echo sooner.
+		const maxKeyBytes = 64
+		if len(text) <= maxKeyBytes && !strings.Contains(text, pasteStart) {
+			if h := b.hub(pane); h != nil && h.control {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				// Never retry on another transport: the key may have arrived.
+				return h.conn.Input([]byte(text))
+			}
+		}
 		return b.call(ctx, "pane.send_text", map[string]any{"pane_id": pane, "text": text}, nil)
 	}
 	if raw, ok := rawKeys[name]; ok && !chord {
@@ -92,7 +105,7 @@ func (b *Backend) focusedPane(ctx context.Context, sessionID string) (string, er
 	}
 	for _, w := range s.Workspaces {
 		if w.ID == wid && w.ActiveTabID != "" {
-			l, err := b.H.Layout(ctx, w.ActiveTabID)
+			l, err := b.navigationTree(ctx, s, w.ActiveTabID)
 			if err != nil {
 				return "", err
 			}

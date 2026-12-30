@@ -98,14 +98,17 @@ func (r *byteRing) write(p []byte) {
 
 // readChunk returns a copy of up to maxLen bytes starting at offset.
 // Caller must ensure r.oldest() <= offset <= r.total.
-func (r *byteRing) readChunk(offset uint64, maxLen int) []byte {
+func (r *byteRing) readChunk(dst []byte, offset uint64, maxLen int) []byte {
 	if offset >= r.total || maxLen <= 0 {
 		return nil
 	}
 	avail := r.total - offset
 	n := int(min(avail, uint64(maxLen)))
 	skip := int(offset - r.oldest())
-	out := make([]byte, n)
+	if cap(dst) < n {
+		dst = make([]byte, n)
+	}
+	out := dst[:n]
 	if len(r.buf) < r.cap {
 		copy(out, r.buf[skip:skip+n])
 		return out
@@ -187,13 +190,23 @@ func newResumableStream(s *Server, token [16]byte, nonce uint64, principal, clie
 		streamCancel: streamCancel,
 		token:        token,
 		ring:         newByteRing(s.bufCap()),
-		notify:       make(chan struct{}),
 	}
 }
 
+// Only allocate a broadcast channel when a reader is caught up or a
+// producer needs space. Both check their condition under rs.mu.
+func (rs *resumableStream) waitLocked() <-chan struct{} {
+	if rs.notify == nil {
+		rs.notify = make(chan struct{})
+	}
+	return rs.notify
+}
+
 func (rs *resumableStream) wakeLocked() {
-	close(rs.notify)
-	rs.notify = make(chan struct{})
+	if rs.notify != nil {
+		close(rs.notify)
+		rs.notify = nil
+	}
 }
 
 func (rs *resumableStream) stopGraceLocked() {
@@ -241,7 +254,7 @@ func (rs *resumableStream) send(ctx context.Context, p []byte) error {
 		}
 		n := min(len(p), chunkLimit)
 		if rs.ring.total-rs.active.cursor+uint64(n) > uint64(rs.ring.cap) {
-			ch := rs.notify
+			ch := rs.waitLocked()
 			rs.mu.Unlock()
 			select {
 			case <-ch:
@@ -368,6 +381,8 @@ func (rs *resumableStream) detachConn(sess *connSession, normalClose bool) {
 // serveConn pumps frames from rs.ring starting at sess.cursor to sess.conn and
 // reads control/close frames from the client until the connection ends.
 func (rs *resumableStream) serveConn(sess *connSession) {
+	// Private to this writer: a RESUME can replace it during a socket write.
+	var chunk []byte
 	readDone := make(chan struct{})
 	go func() {
 		defer close(readDone)
@@ -414,7 +429,7 @@ func (rs *resumableStream) serveConn(sess *connSession) {
 			return
 		}
 		if sess.cursor < rs.ring.total {
-			chunk := rs.ring.readChunk(sess.cursor, termstream.MaxFrame)
+			chunk = rs.ring.readChunk(chunk, sess.cursor, termstream.MaxFrame)
 			rs.mu.Unlock()
 
 			wctx, wcancel := context.WithTimeout(sess.ctx, 5*time.Second)
@@ -445,7 +460,7 @@ func (rs *resumableStream) serveConn(sess *connSession) {
 			sess.conn.Close(websocket.StatusCode(code), reason)
 			return
 		}
-		ch := rs.notify
+		ch := rs.waitLocked()
 		rs.mu.Unlock()
 
 		select {

@@ -68,11 +68,11 @@ func step(i, d, n int, wrap bool) int {
 // focusPane moves focus through the active window's blocks in layout order.
 func focusPane(d int) handler {
 	return func(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
-		ws, tab, _, err := b.activeTab(ctx, p.Str("session_id"))
+		ws, tab, s, err := b.activeTab(ctx, p.Str("session_id"))
 		if err != nil {
 			return nil, err
 		}
-		l, err := b.H.Layout(ctx, tab)
+		l, err := b.navigationTree(ctx, s, tab)
 		if err != nil {
 			return nil, err
 		}
@@ -135,7 +135,7 @@ func hFocusDirection(ctx context.Context, b *Backend, c *rexsvr.Client, p backen
 	if err != nil {
 		return nil, err
 	}
-	l, err := b.H.Layout(ctx, tab)
+	l, err := b.navigationTree(ctx, s, tab)
 	if err != nil {
 		return nil, err
 	}
@@ -148,9 +148,15 @@ func hFocusDirection(ctx context.Context, b *Backend, c *rexsvr.Client, p backen
 		return nil, err
 	}
 	if r.Focus.Changed {
-		if after, err := b.H.Layout(ctx, tab); err == nil && after.Focused != "" && after.Focused != l.Focused {
-			if err := b.reconcileFocusMove(ctx, tab, after.Focused, l); err != nil {
-				return nil, err
+		// Without floats the refresh below reconciles native zoom itself.
+		b.mu.Lock()
+		dual := len(b.floats[tab]) != 0 || b.zoomedFromFloat[tab]
+		b.mu.Unlock()
+		if dual {
+			if after, err := b.H.Layout(ctx, tab); err == nil && after.Focused != "" && after.Focused != l.Focused {
+				if err := b.reconcileFocusMove(ctx, tab, after.Focused, l); err != nil {
+					return nil, err
+				}
 			}
 		}
 	} else if wrap, _ := p["wrap"].(bool); wrap {

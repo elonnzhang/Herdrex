@@ -277,3 +277,20 @@ func TestNewWithBackendMiddlewareLoggerAndPrincipal(t *testing.T) {
 		t.Fatalf("Logger output missing server.status trace: %s", logBuf.String())
 	}
 }
+
+func TestResponseWireOrder(t *testing.T) {
+	for _, tc := range []struct {
+		payload any
+		want    string
+	}{
+		{struct{}{}, `{"type":"response","id":"abc","seq":7,"payload":{}}`},
+		{&api.SessionListResult{Sessions: []api.SessionInfo{}}, `{"type":"response","id":"abc","seq":7,"payload":{"sessions":[]}}`},
+		{map[string]any{"count": 3, "type": "total"}, `{"type":"response","id":"abc","seq":7,"payload":{"type":"total","count":3}}`},
+		{[]any{map[string]any{"a": "b", "id": 4}}, `{"type":"response","id":"abc","seq":7,"payload":[{"id":4,"a":"b"}]}`},
+	} {
+		got, err := (response{Type: "response", ID: "abc", Seq: 7, Payload: tc.payload}).encode()
+		if err != nil || string(got) != tc.want {
+			t.Errorf("response = %s, %v, want %s", got, err, tc.want)
+		}
+	}
+}

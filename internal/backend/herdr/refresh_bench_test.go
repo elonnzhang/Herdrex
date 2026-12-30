@@ -27,7 +27,7 @@ func BenchmarkModelLocked(b *testing.B) {
 			defer h.mu.Unlock()
 			b.ReportAllocs()
 			for b.Loop() {
-				m := h.modelLocked(indexSnapshot(snap), trees)
+				m := h.modelLocked(h.indexSnapshot(snap, trees, nil), nil)
 				if len(m.Sessions) != n {
 					b.Fatal("missing sessions")
 				}
@@ -49,7 +49,7 @@ func BenchmarkWorkspace(b *testing.B) {
 					s.addWorkspace(w, w)
 					s.addTab(w, w+":t1", w+":p1")
 				}
-				h.snap = indexSnapshot(&s.snap)
+				h.snap = h.indexSnapshot(&s.snap, s.layouts, nil)
 				for tab, root := range s.layouts {
 					h.layoutCache[tab] = tree{root: root}
 				}

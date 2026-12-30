@@ -171,11 +171,9 @@ func (b *Backend) viewerPane(ctx context.Context, t backend.BlockTarget) (jsonap
 	if err != nil {
 		return jsonapi.Pane{}, err
 	}
-	if s := b.snapshot(); s != nil {
-		for _, p := range s.Panes {
-			if p.ID == pane {
-				return p, nil
-			}
+	if s := b.indexed(); s != nil {
+		if p := s.byPane[pane]; p != nil {
+			return *p, nil
 		}
 	}
 	return b.pane(ctx, pane)

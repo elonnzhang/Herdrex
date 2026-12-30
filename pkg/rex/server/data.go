@@ -253,7 +253,7 @@ func (s *Server) trackLive(rctx context.Context, token [16]byte, tk ticket) (con
 	}
 	ls := &resumableStream{
 		server: s, clientID: clientID, sessionID: tk.req.SessionID, token: token,
-		streamCtx: ctx, streamCancel: cancel, notify: make(chan struct{}),
+		streamCtx: ctx, streamCancel: cancel,
 	}
 	if !s.registerStream(tk, func() { s.streams[token] = ls }) {
 		cancel()

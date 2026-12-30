@@ -182,8 +182,7 @@ func checkObject(raw json.RawMessage) error {
 	if isNull(raw) {
 		return nil
 	}
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(raw, &fields) != nil {
+	if bytes.TrimSpace(raw)[0] != '{' || !json.Valid(raw) {
 		return badRequest("the payload must be an object")
 	}
 	return nil

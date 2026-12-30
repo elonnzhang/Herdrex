@@ -96,7 +96,7 @@ show.
 | `Foreground` | ps or pane process | hc foreground | the last pane.process_info read; see below |
 | `Ancestors` | `Procs`, up to pane_pid | `Procs`, up to the terminal's pid | `Procs`, up to shell_pid |
 | `Status` | OSC 7501 reports herdrex keeps | hc status | nil; see below |
-| `Hidden` | "" | "" | the workspace's snapshot, without agent fields and directories |
+| `Hidden` | "" | "" | a counter for native changes, excluding agent fields and directories |
 
 ## How the odd parts map in
 
@@ -108,23 +108,27 @@ docks into its parent's place (`AutoDockedPane`), the unpruned layout that
 sizes the window (`FullLayout`), and each pane's own tmux window stay in
 tmux's native index, which the operations use to address tmux.
 
-**Herdr's layout.** Herdr owns the layout, and its snapshot gives only pane
-rectangles. The tree needs `layout.export` for each tab. A refresh keeps each
-tab's tree with the snapshot layout (rectangles, focus, zoom) it was read
-for, and asks Herdr again only for a tab whose snapshot layout changed. A
-tab whose export fails keeps its last tree. So the first refresh exports
-every tab, and a later one only the tabs whose rectangles, focus or zoom
-changed; Herdr's bridge exported none at refresh.
-`session.view` still reads every tree of its session fresh, as before. A
-window's blocks are its tiled panes in the snapshot's order, then its
-floating ones, and its `Focus` is the pane the snapshot names focused, or
-none.
+**Herdr's layout.** The snapshot gives pane rectangles. A refresh reads
+the split trees it needs with up to four concurrent `layout.export` calls.
+A change in focus alone can reuse an unzoomed tree with the same pane
+rectangles. If the export disagrees with its snapshot on focus, zoom or
+pane membership, the next refresh retries it. A transient error keeps the
+last tree. A missing tab is left out.
 
-**Herdr's revisions.** Herdr's bridge gave a session a new revision when
-anything in its snapshot changed, such as Herdr's own focus flags, even when
-the view stayed the same. `Hidden` carries the snapshot, so it still does,
-except for directories: when only a pane's directory changes, native Rex
-sends pwd_changed and no session_view_changed, and so does Herdr.
+`session.view` still reads every tree of its session fresh. A window's
+blocks are its tiled panes in snapshot order, then its floating ones.
+Its `Focus` is the pane the snapshot names focused, or none.
+
+**Herdr's revisions.** Each refresh compares the workspace, tabs, pane
+metadata and layout with the previous snapshot. The workspace's `Hidden`
+counter advances on changes to those fields, including native focus flags
+that Rex leaves out of the view. Directory and agent changes have their
+own events and leave the counter alone.
+
+The bridge reuses immutable sessions when their model inputs are unchanged.
+An agent report alone can reuse the whole model and still send a status
+event. Changes to foreground processes and local revision bumps invalidate
+the cached model. Floating layers and dual zoom also require rebuilding it.
 
 **hc's machines.** One hc backend may show several machines. Each block's
 `Pwd` names its own machine, remote session labels keep their `@machine/`

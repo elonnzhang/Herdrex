@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/elonnzhang/herdrex/internal/backend"
@@ -56,15 +57,11 @@ func (b *Backend) status() *backend.ServerStatusResult {
 }
 
 func (b *Backend) sessions(ctx context.Context) ([]backend.SessionInfo, error) {
-	s, err := b.current(ctx)
+	s, err := b.currentIndex(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := []backend.SessionInfo{}
-	for _, w := range s.Workspaces {
-		out = append(out, backend.SessionInfo{SessionID: b.IDs.Rex("session", w.ID), Label: w.Label})
-	}
-	return out, nil
+	return slices.Clone(s.sessions), nil
 }
 
 func (b *Backend) view(ctx context.Context, sessionID string) (*backend.View, error) {
@@ -89,16 +86,20 @@ func (b *Backend) view(ctx context.Context, sessionID string) (*backend.View, er
 	}
 	// The snapshot may be the last refresh's, and Herdr may have closed a
 	// tab or changed its panes since; the next refresh reports that.
-	trees := map[string]*jsonapi.LayoutNode{}
-	for _, t := range ws.tabs {
-		l, err := b.H.Layout(ctx, t.ID)
+	tabs := make([]string, len(ws.tabs))
+	for i, t := range ws.tabs {
+		tabs[i] = t.ID
+	}
+	trees := make(map[string]*jsonapi.LayoutNode, len(tabs))
+	for i, result := range b.exports(ctx, tabs) {
+		l, err := result.root, result.err
 		if he := (*jsonapi.Error)(nil); errors.As(err, &he) && he.Code == "layout_not_found" {
 			continue
 		}
 		if err != nil {
 			return nil, err
 		}
-		trees[t.ID] = l
+		trees[tabs[i]] = l
 	}
 	b.mu.Lock()
 	session := b.sessionLocked(s, ws, trees)
@@ -113,47 +114,20 @@ func (b *Backend) view(ctx context.Context, sessionID string) (*backend.View, er
 // FocusPlace reads from the snapshot alone what the view gives as the active
 // window and its focused block, without the view's layout.export per window.
 func (b *Backend) FocusPlace(ctx context.Context, sessionID string) (rexsvr.Place, error) {
-	wid, err := b.herdrID(sessionID, "session")
+	if !b.watching.Load() {
+		// Reject unknown IDs before an on-demand refresh contacts Herdr.
+		if _, err := b.herdrID(sessionID, "session"); err != nil {
+			return rexsvr.Place{}, err
+		}
+	}
+	s, err := b.currentIndex(ctx)
 	if err != nil {
 		return rexsvr.Place{}, err
 	}
-	s, err := b.current(ctx)
-	if err != nil {
-		return rexsvr.Place{}, err
+	if at, ok := s.places[sessionID]; ok {
+		return at, nil
 	}
-	ws := workspace(s, wid)
-	if ws == nil {
-		return rexsvr.Place{}, rex.NewError("session_not_found", "unknown session "+sessionID, 404)
-	}
-	at := rexsvr.Place{SessionID: sessionID}
-	tab, pane := focusOf(s, ws)
-	if tab != "" {
-		at.WindowID = b.IDs.Rex("window", tab)
-	}
-	if pane != "" {
-		at.BlockID = b.IDs.Rex("block", pane)
-	}
-	return at, nil
-}
-
-// focusOf is the workspace's active tab, when the snapshot holds it in the
-// workspace, and that tab's focused pane, when it is one of the tab's.
-func focusOf(s *jsonapi.Snapshot, ws *jsonapi.Workspace) (tab, pane string) {
-	if ws.ActiveTabID == "" || !tabIn(s, ws.ActiveTabID, ws.ID) {
-		return "", ""
-	}
-	for _, l := range s.Layouts {
-		if l.TabID != ws.ActiveTabID {
-			continue
-		}
-		for _, p := range s.Panes {
-			if p.ID == l.FocusedPaneID && p.TabID == ws.ActiveTabID {
-				return ws.ActiveTabID, p.ID
-			}
-		}
-		return ws.ActiveTabID, ""
-	}
-	return ws.ActiveTabID, ""
+	return rexsvr.Place{}, rex.NewError(rex.CodeSessionNotFound, "unknown session "+sessionID, 404)
 }
 
 // agree keeps the tab's panes that both the snapshot and the layout hold,
@@ -234,8 +208,8 @@ func (b *Backend) attach(ctx context.Context, c *rexsvr.Client, ids []string) ([
 	return out, nil
 }
 
-func hAttachAll(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
-	scope := p.Str("event_scope")
+func (b *Backend) SessionAttachAll(ctx context.Context, c *rexsvr.Client, p *backend.SessionAttachAllParams) (*backend.SessionAttachAllResult, error) {
+	scope := p.EventScope
 	if scope != "all" && scope != "session" {
 		return nil, rex.NewError(rex.CodeBadRequest, `event_scope must be "all" or "session"`, 400)
 	}
@@ -246,7 +220,7 @@ func hAttachAll(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) 
 	if err := b.Srv.AttachAll(c, scope); err != nil {
 		return nil, err
 	}
-	return map[string]any{"sessions": ss}, nil
+	return &backend.SessionAttachAllResult{Sessions: ss}, nil
 }
 
 func (b *Backend) SessionAttach(ctx context.Context, c *rexsvr.Client, p *backend.SessionAttachParams) (*backend.SessionAttachResult, error) {
@@ -313,9 +287,12 @@ func (b *Backend) SessionBootstrap(ctx context.Context, c *rexsvr.Client, p *bac
 	return out, nil
 }
 
-func hList(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (any, error) {
+func (b *Backend) SessionList(ctx context.Context, _ *rexsvr.Client) (*backend.SessionListResult, error) {
 	ss, err := b.sessions(ctx)
-	return map[string]any{"sessions": ss}, err
+	if err != nil {
+		return nil, err
+	}
+	return &backend.SessionListResult{Sessions: ss}, nil
 }
 
 func (b *Backend) ServerStatus(context.Context, *rexsvr.Client) (*backend.ServerStatusResult, error) {

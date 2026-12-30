@@ -58,9 +58,11 @@ func (b *Backend) BlockSize(ctx context.Context, t backend.BlockTarget) (backend
 	if err != nil {
 		return backend.Size{}, err
 	}
-	s := b.layoutSize(ctx, pane)
+	var s term.Size
 	if h := b.hub(pane); h != nil {
 		s = h.current()
+	} else {
+		s = b.layoutSize(ctx, pane)
 	}
 	return backend.Size{Cols: s.Cols, Rows: s.Rows, CellWidthPx: s.CellWidthPx, CellHeightPx: s.CellHeightPx}, nil
 }

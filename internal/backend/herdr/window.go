@@ -2,15 +2,18 @@ package herdr
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log"
-	"reflect"
+	"maps"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/pkg/herdr/jsonapi"
 	"github.com/elonnzhang/herdrex/pkg/rex"
+	rexsvr "github.com/elonnzhang/herdrex/pkg/rex/server"
 )
 
 // The Rex view of Herdr state:
@@ -168,70 +171,144 @@ func tabWindow(ids *backend.IDs, t jsonapi.Tab, panes []jsonapi.Pane, l *jsonapi
 // floats, zoom and owners.
 type snapshotIndex struct {
 	*jsonapi.Snapshot
-	byID    map[string]*workspaceData
-	byTab   map[string][]jsonapi.Pane
-	focused map[string]string
+	byID     map[string]*workspaceData
+	byTab    map[string][]jsonapi.Pane
+	byPane   map[string]*jsonapi.Pane
+	sessions []backend.SessionInfo
+	places   map[string]rexsvr.Place
+	focused  map[string]string
+	roots    map[string]*jsonapi.LayoutNode // exports used for this refresh
 }
 
 type workspaceData struct {
-	ws     jsonapi.Workspace
-	tabs   []jsonapi.Tab
-	hidden string
+	ws         jsonapi.Workspace
+	tabs       []jsonapi.Tab
+	generation uint64 // native revision, separate from the Rex view revision
+	panes      []int  // indices in Snapshot.Panes, in native order
+	layouts    []jsonapi.TabLayout
+	unchanged  bool
 }
 
-func indexSnapshot(s *jsonapi.Snapshot) *snapshotIndex {
-	// Hidden includes native focus and layout changes, but excludes agent
-	// and directory changes, which have their own events. Normalize copies
-	// for this signature only, keeping the original panes for the blocks.
-	type signature struct {
-		W jsonapi.Workspace
-		T []jsonapi.Tab
-		P []jsonapi.Pane
-		L []jsonapi.TabLayout
+// compareWorkspace tracks two kinds of changes. Native focus, metadata and
+// layout changes advance Hidden even if they have no visible effect. A new
+// export or directory needs a new model but may keep the same revision.
+// Agent reports are independent of both.
+func (s *snapshotIndex) compareWorkspace(ws *workspaceData, prev *snapshotIndex) {
+	if prev == nil {
+		return
 	}
-	parts := make(map[string]*signature, len(s.Workspaces))
-	for _, ws := range s.Workspaces {
-		ws.AgentStatus = ""
-		parts[ws.ID] = &signature{W: ws}
+	old := prev.byID[ws.ws.ID]
+	if old == nil {
+		return
 	}
-	for _, tab := range s.Tabs {
-		if part := parts[tab.WorkspaceID]; part != nil {
-			part.T = append(part.T, tab)
+	ws.generation = old.generation + 1
+	a, b := old.ws, ws.ws
+	a.AgentStatus, b.AgentStatus = "", ""
+	if a != b || len(old.panes) != len(ws.panes) || !slices.Equal(old.tabs, ws.tabs) ||
+		!slices.EqualFunc(old.layouts, ws.layouts, sameLayout) {
+		return
+	}
+	reuse := true
+	for i, idx := range ws.panes {
+		p, q := s.Panes[idx], prev.Panes[old.panes[i]]
+		if p.ID != q.ID || p.TabID != q.TabID || p.Focused != q.Focused || p.Label != q.Label ||
+			p.TerminalTitle != q.TerminalTitle || !maps.Equal(p.Tokens, q.Tokens) {
+			return
+		}
+		// Recheck viewer metadata and process information on a directory change.
+		if len(p.Tokens) != 0 || pwdOf(p) != pwdOf(q) {
+			reuse = false
 		}
 	}
+	ws.generation = old.generation
+	for _, tab := range ws.tabs {
+		if s.roots[tab.ID] != prev.roots[tab.ID] {
+			return
+		}
+	}
+	ws.unchanged = reuse
+}
+
+func (b *Backend) indexSnapshot(s *jsonapi.Snapshot, trees map[string]*jsonapi.LayoutNode, prev *snapshotIndex) *snapshotIndex {
+	byID := make(map[string]*workspaceData, len(s.Workspaces))
+	for _, ws := range s.Workspaces {
+		byID[ws.ID] = &workspaceData{ws: ws}
+	}
+	for _, tab := range s.Tabs {
+		if ws := byID[tab.WorkspaceID]; ws != nil {
+			ws.tabs = append(ws.tabs, tab)
+		}
+	}
+	byPane := make(map[string]*jsonapi.Pane, len(s.Panes))
 	byTab := make(map[string][]jsonapi.Pane, len(s.Tabs))
 	for i := range s.Panes {
 		p := &s.Panes[i]
+		byPane[p.ID] = p
 		byTab[p.TabID] = append(byTab[p.TabID], *p)
-		if part := parts[p.WorkspaceID]; part != nil {
-			q := *p
-			q.AgentStatus, q.Agent, q.DisplayAgent = "", "", ""
-			q.CWD, q.ForegroundCWD = "", ""
-			part.P = append(part.P, q)
+		if ws := byID[p.WorkspaceID]; ws != nil {
+			ws.panes = append(ws.panes, i)
 		}
 	}
 	focused := make(map[string]string, len(s.Layouts))
 	for _, l := range s.Layouts {
-		if part := parts[l.WorkspaceID]; part != nil {
-			part.L = append(part.L, l)
+		if ws := byID[l.WorkspaceID]; ws != nil {
+			ws.layouts = append(ws.layouts, l)
 		}
 		focused[l.TabID] = l.FocusedPaneID
 	}
-	byID := make(map[string]*workspaceData, len(parts))
+	index := &snapshotIndex{Snapshot: s, byID: byID, byTab: byTab, focused: focused, byPane: byPane, roots: trees}
+	sessions := make([]backend.SessionInfo, 0, len(s.Workspaces))
+	places := make(map[string]rexsvr.Place, len(s.Workspaces))
 	for _, ws := range s.Workspaces {
-		part := parts[ws.ID]
-		raw, _ := json.Marshal(part)
-		byID[ws.ID] = &workspaceData{ws: ws, tabs: part.T, hidden: string(raw)}
+		data := byID[ws.ID]
+		index.compareWorkspace(data, prev)
+		sid := b.IDs.Rex("session", ws.ID)
+		sessions = append(sessions, backend.SessionInfo{SessionID: sid, Label: ws.Label})
+		at := rexsvr.Place{SessionID: sid}
+		for _, tab := range data.tabs {
+			if tab.ID != ws.ActiveTabID || tab.ID == "" {
+				continue
+			}
+			at.WindowID = b.IDs.Rex("window", tab.ID)
+			if p := byPane[focused[tab.ID]]; p != nil && p.TabID == tab.ID {
+				at.BlockID = b.IDs.Rex("block", p.ID)
+			}
+			break
+		}
+		places[sid] = at
 	}
-	return &snapshotIndex{Snapshot: s, byID: byID, byTab: byTab, focused: focused}
+	index.sessions, index.places = sessions, places
+	return index
 }
 
-// modelLocked converts the whole snapshot in Herdr's session order.
-// The caller holds b.mu.
-func (b *Backend) modelLocked(s *snapshotIndex, trees map[string]*jsonapi.LayoutNode) *backend.Model {
-	sessions := make([]backend.ModelSession, 0, len(s.Workspaces))
-	for _, ws := range s.Workspaces {
-		sessions = append(sessions, b.sessionLocked(s, s.byID[ws.ID], trees))
+// modelLocked reuses immutable sessions from the last applied model when
+// their inputs are unchanged. Returning prev also avoids rebuilding indexes
+// and diffing the model on an echo of an already applied change.
+func (b *Backend) modelLocked(s *snapshotIndex, prev *backend.Model) *backend.Model {
+	same := prev != nil && len(prev.Sessions) == len(s.sessions)
+	var sessions []backend.ModelSession
+	for i, info := range s.sessions {
+		ws := s.byID[s.Workspaces[i].ID]
+		if same && ws.unchanged && prev.Sessions[i].ID == info.SessionID {
+			continue
+		}
+		if sessions == nil {
+			sessions = make([]backend.ModelSession, len(s.sessions))
+			if same {
+				copy(sessions, prev.Sessions[:i])
+				same = false
+			}
+		}
+		if prev != nil && ws.unchanged {
+			if old := prev.Session(info.SessionID); old != nil {
+				sessions[i] = *old
+				continue
+			}
+		}
+		sessions[i] = b.sessionLocked(s, ws, s.roots)
+	}
+	if same {
+		return prev
 	}
 	return backend.NewModel(sessions)
 }
@@ -241,7 +318,7 @@ func (b *Backend) modelLocked(s *snapshotIndex, trees map[string]*jsonapi.Layout
 // The caller holds b.mu.
 func (b *Backend) sessionLocked(s *snapshotIndex, part *workspaceData, trees map[string]*jsonapi.LayoutNode) backend.ModelSession {
 	ws := part.ws
-	ms := backend.ModelSession{ID: b.IDs.Rex("session", ws.ID), Label: ws.Label, Hidden: part.hidden}
+	ms := backend.ModelSession{ID: b.IDs.Rex("session", ws.ID), Label: ws.Label, Hidden: strconv.FormatUint(part.generation, 10)}
 	for _, t := range part.tabs {
 		if trees[t.ID] == nil {
 			continue
@@ -303,6 +380,103 @@ type tree struct {
 	root *jsonapi.LayoutNode
 }
 
+func sameLayout(a, b jsonapi.TabLayout) bool {
+	return a.TabID == b.TabID && a.WorkspaceID == b.WorkspaceID && a.FocusedPaneID == b.FocusedPaneID &&
+		a.Zoomed == b.Zoomed && slices.Equal(a.Panes, b.Panes)
+}
+
+// forLayout reuses the split tree across a focus-only change. Check the
+// old export against its snapshot too: Herdr may have changed focus between
+// the two reads. Never mutate a root already in use by another reader.
+func (c tree) forLayout(l jsonapi.TabLayout) *jsonapi.LayoutNode {
+	old := c.snap
+	if c.root == nil || old.TabID == "" || old.TabID != l.TabID || old.WorkspaceID != l.WorkspaceID ||
+		old.Zoomed != l.Zoomed || !slices.Equal(old.Panes, l.Panes) {
+		return nil
+	}
+	if old.FocusedPaneID == l.FocusedPaneID {
+		return c.root
+	}
+	if l.Zoomed || len(l.Panes) == 0 || old.FocusedPaneID != c.root.Focused ||
+		c.root.Zoomed || !hasPane(c.root, l.FocusedPaneID) {
+		return nil
+	}
+	root := *c.root
+	root.Focused = l.FocusedPaneID
+	return &root
+}
+
+// navigationTree reads the split order for a freshly fetched snapshot.
+// A view, unlike navigation, must always check for tabs and panes that
+// disappeared since the snapshot.
+func (b *Backend) navigationTree(ctx context.Context, s *jsonapi.Snapshot, tab string) (*jsonapi.LayoutNode, error) {
+	for _, l := range s.Layouts {
+		if l.TabID == tab && len(l.Panes) != 0 {
+			b.mu.Lock()
+			c := b.layoutCache[tab]
+			b.mu.Unlock()
+			if root := c.forLayout(l); root != nil && root.Focused == l.FocusedPaneID && root.Zoomed == l.Zoomed {
+				return root, nil
+			}
+			break
+		}
+	}
+	return b.H.Layout(ctx, tab)
+}
+
+// An export made just after a split/close may have had the right focus
+// but a different set of panes from the snapshot it was cached against.
+func sameLeaves(root *jsonapi.LayoutNode, panes []jsonapi.LayoutPane) bool {
+	ids := leaves(root, nil)
+	if len(ids) != len(panes) {
+		return false
+	}
+	left := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		left[id] = true
+	}
+	for _, p := range panes {
+		if !left[p.PaneID] {
+			return false
+		}
+		delete(left, p.PaneID)
+	}
+	return true
+}
+
+type layoutResult struct {
+	root *jsonapi.LayoutNode
+	err  error
+}
+
+// exports bounds concurrent Herdr RPCs, especially over SSH. The results
+// remain in tab order, even when the replies arrive out of order.
+func (b *Backend) exports(ctx context.Context, tabs []string) []layoutResult {
+	out := make([]layoutResult, len(tabs))
+	read := func(i int) {
+		out[i].root, out[i].err = b.H.Layout(ctx, tabs[i])
+	}
+	if len(tabs) == 1 {
+		read(0)
+		return out
+	}
+	const workers = 4
+	var wg sync.WaitGroup
+	for start := range min(workers, len(tabs)) {
+		wg.Go(func() {
+			for i := start; i < len(tabs); i += workers {
+				if err := ctx.Err(); err != nil {
+					out[i].err = err
+					continue
+				}
+				read(i)
+			}
+		})
+	}
+	wg.Wait()
+	return out
+}
+
 // trees returns the split tree of each tab of s, asking Herdr with
 // layout.export for the tabs whose layout in the snapshot changed since it
 // last asked. A tab Herdr has closed since s is left out. When Herdr cannot
@@ -316,15 +490,16 @@ func (b *Backend) trees(ctx context.Context, s *jsonapi.Snapshot) map[string]*js
 	out := make(map[string]*jsonapi.LayoutNode, len(s.Tabs))
 	var stale []string
 	for _, t := range s.Tabs {
-		if c, ok := b.layoutCache[t.ID]; ok && reflect.DeepEqual(c.snap, layouts[t.ID]) {
-			out[t.ID] = c.root
+		if root := b.layoutCache[t.ID].forLayout(layouts[t.ID]); root != nil {
+			out[t.ID] = root
+			b.layoutCache[t.ID] = tree{layouts[t.ID], root}
 		} else {
 			stale = append(stale, t.ID)
 		}
 	}
 	b.mu.Unlock()
-	for _, tab := range stale {
-		root, err := b.H.Layout(ctx, tab)
+	for i, result := range b.exports(ctx, stale) {
+		tab, root, err := stale[i], result.root, result.err
 		if he := (*jsonapi.Error)(nil); errors.As(err, &he) && he.Code == "layout_not_found" {
 			continue
 		}
@@ -336,7 +511,13 @@ func (b *Backend) trees(ctx context.Context, s *jsonapi.Snapshot) map[string]*js
 			}
 		} else {
 			out[tab] = root
-			b.layoutCache[tab] = tree{layouts[tab], root}
+			l := layouts[tab]
+			if len(l.Panes) != 0 && (root.Focused != l.FocusedPaneID || root.Zoomed != l.Zoomed || !sameLeaves(root, l.Panes)) {
+				// Keep the export for local revision bumps, but retry on
+				// the next read even if the snapshot hasn't changed.
+				l = jsonapi.TabLayout{}
+			}
+			b.layoutCache[tab] = tree{l, root}
 		}
 		b.mu.Unlock()
 	}

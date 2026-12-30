@@ -78,6 +78,7 @@ type Backend struct {
 
 	mu              sync.Mutex
 	snap            *snapshotIndex
+	reusable        *backend.Model               // last applied model, invalidated by bridge-local changes
 	layoutCache     map[string]tree              // Herdr tab -> its split tree, for the snapshot layout it was read for
 	blockWS         map[string]string            // Rex block id -> Herdr workspace id
 	sizes           map[string]term.Size         // Rex block id -> size Common last applied
@@ -164,7 +165,7 @@ func (b *Backend) BlockFiles(context.Context, backend.BlockTarget) (backend.File
 // Calls are serialized so that two refreshes never diff against the same
 // old snapshot or apply snapshots out of order.
 func (b *Backend) Refresh(ctx context.Context) error {
-	return b.refreshAfter(ctx, -1)
+	return b.refreshAfter(ctx, b.since())
 }
 
 // since is the time since b.epoch, on the monotonic clock.
@@ -177,7 +178,7 @@ func (b *Backend) since() time.Duration { return time.Since(b.epoch) }
 func (b *Backend) refreshAfter(ctx context.Context, t time.Duration) error {
 	b.refreshMu.Lock()
 	defer b.refreshMu.Unlock()
-	if b.asked > t && t >= 0 {
+	if b.asked > t {
 		return nil
 	}
 	asked := b.since()
@@ -186,18 +187,31 @@ func (b *Backend) refreshAfter(ctx context.Context, t time.Duration) error {
 		return err
 	}
 	b.registerIDs(snap)
-	prev := b.snapshot()
+	prev := b.indexed()
 	b.readForegrounds(ctx, prev, snap)
 	trees := b.trees(ctx, snap)
-	index := indexSnapshot(snap)
+	index := b.indexSnapshot(snap, trees, prev)
 	b.asked = asked
 	b.mu.Lock()
 	b.snap = index
 	b.pruneFloats(snap)
 	b.reconcileZoomLocked(snap)
-	events := b.track.Apply(b.modelLocked(index, trees), b.exitedLocked)
+	// Floats and dual zoom are bridge state outside the native snapshot.
+	// Never reuse a model into or out of that state.
+	plain := b.plainLocked()
+	if !plain {
+		b.reusable = nil
+	}
+	m := b.modelLocked(index, b.reusable)
+	var events backend.Events
+	if m != b.reusable {
+		events = b.track.Apply(m, b.exitedLocked)
+		if plain {
+			b.reusable = m
+		}
+	}
 	b.mu.Unlock()
-	if prev == nil || !samePanes(prev, snap) {
+	if prev == nil || !samePanes(prev, index) {
 		select {
 		case b.paneSet <- struct{}{}:
 		default:
@@ -208,7 +222,7 @@ func (b *Backend) refreshAfter(ctx context.Context, t time.Duration) error {
 	}
 	events.Send(b.Srv)
 	b.sendStatusChanges(prev, snap)
-	b.forgetClosed(prev, snap)
+	b.forgetClosed(prev, index)
 	return nil
 }
 
@@ -224,11 +238,7 @@ func (b *Backend) exitedLocked(block string) (*backend.ChildExited, bool) {
 
 // forgetClosed drops what the bridge keeps for the panes and tabs of old
 // that cur no longer has.
-func (b *Backend) forgetClosed(old, cur *jsonapi.Snapshot) {
-	open := map[string]bool{}
-	for _, p := range cur.Panes {
-		open[p.ID] = true
-	}
+func (b *Backend) forgetClosed(old, cur *snapshotIndex) {
 	tabs := map[string]bool{}
 	for _, t := range cur.Tabs {
 		tabs[t.ID] = true
@@ -236,7 +246,7 @@ func (b *Backend) forgetClosed(old, cur *jsonapi.Snapshot) {
 	var closedBlocks []string
 	b.mu.Lock()
 	for _, p := range old.Panes {
-		if open[p.ID] {
+		if cur.byPane[p.ID] != nil {
 			continue
 		}
 		block := b.IDs.Rex("block", p.ID)
@@ -251,7 +261,7 @@ func (b *Backend) forgetClosed(old, cur *jsonapi.Snapshot) {
 		delete(b.wheel, p.ID)
 		delete(b.scrolled, p.ID)
 	}
-	maps.DeleteFunc(b.drags, func(k dragKey, _ *drag) bool { return !open[k.pane] })
+	maps.DeleteFunc(b.drags, func(k dragKey, _ *drag) bool { return cur.byPane[k.pane] == nil })
 	maps.DeleteFunc(b.layoutCache, func(tab string, _ tree) bool { return !tabs[tab] })
 	b.mu.Unlock()
 	for _, block := range closedBlocks {
@@ -264,6 +274,7 @@ func (b *Backend) forgetClosed(old, cur *jsonapi.Snapshot) {
 // ratios.
 func (b *Backend) bump(wid string) int {
 	b.mu.Lock()
+	b.reusable = nil
 	m := b.cachedModelLocked(wid)
 	rev, events := b.track.Bump(m, b.IDs.Rex("session", wid))
 	b.mu.Unlock()
@@ -288,6 +299,10 @@ func (b *Backend) cachedModelLocked(wid string) *backend.Model {
 	return backend.NewModel([]backend.ModelSession{b.sessionLocked(b.snap, ws, trees)})
 }
 
+func (b *Backend) plainLocked() bool {
+	return len(b.floats)+len(b.tiledZoom)+len(b.floatZoom)+len(b.zoomedFromFloat) == 0
+}
+
 // freshModel is the Rex model of a snapshot read now, with the split trees
 // that changed since they were last read.
 func (b *Backend) freshModel(ctx context.Context) (*backend.Model, error) {
@@ -296,10 +311,15 @@ func (b *Backend) freshModel(ctx context.Context) (*backend.Model, error) {
 		return nil, err
 	}
 	trees := b.trees(ctx, s)
-	index := indexSnapshot(s)
+	prev := b.indexed()
+	index := b.indexSnapshot(s, trees, prev)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.modelLocked(index, trees), nil
+	// A concurrent refresh may have replaced the model we compared with.
+	if prev == b.snap && b.plainLocked() {
+		return b.modelLocked(index, b.reusable), nil
+	}
+	return b.modelLocked(index, nil), nil
 }
 
 // Poll refreshes on an interval until ctx ends.
@@ -340,17 +360,21 @@ var watchTypes = []string{
 // since events may have been lost.
 func (b *Backend) Watch(ctx context.Context) {
 	go func() {
+		var next time.Time
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-b.kick:
 			}
-			select { // let the rest of a burst arrive
+			// Let adjacent events (including pane_exited) arrive together.
+			// Pay the longer wait only when a burst spans several reads.
+			select {
 			case <-ctx.Done():
 				return
-			case <-time.After(watchSettle):
+			case <-time.After(max(time.Millisecond, time.Until(next))):
 			}
+			next = time.Now().Add(watchInterval)
 			select {
 			case <-b.kick:
 			default:
@@ -404,7 +428,14 @@ func (b *Backend) Watch(ctx context.Context) {
 
 // requestRefresh asks Watch for a refresh; requests during a burst merge.
 func (b *Backend) requestRefresh() {
-	b.stale.Store(int64(b.since())) // before the kick, so that Watch reads it after
+	// Watch and WatchStatus run concurrently. An older report must not
+	// overwrite a newer timestamp that a refresh has yet to cover.
+	now := int64(b.since())
+	for old := b.stale.Load(); old < now; old = b.stale.Load() {
+		if b.stale.CompareAndSwap(old, now) {
+			break
+		}
+	}
 	select {
 	case b.kick <- struct{}{}:
 	default:
@@ -476,24 +507,20 @@ func (b *Backend) WatchStatus(ctx context.Context) {
 }
 
 // samePanes says whether two snapshots hold the same pane IDs.
-func samePanes(a, b *jsonapi.Snapshot) bool {
+func samePanes(a, b *snapshotIndex) bool {
 	if len(a.Panes) != len(b.Panes) {
 		return false
 	}
-	ids := map[string]bool{}
-	for _, p := range a.Panes {
-		ids[p.ID] = true
-	}
 	for _, p := range b.Panes {
-		if !ids[p.ID] {
+		if a.byPane[p.ID] == nil {
 			return false
 		}
 	}
 	return true
 }
 
-// watchSettle is how long a refresh waits for the rest of an event burst.
-const watchSettle = 8 * time.Millisecond
+// watchInterval bounds the rate of event-driven refreshes in a burst.
+const watchInterval = 8 * time.Millisecond
 
 func (b *Backend) snapshot() *jsonapi.Snapshot {
 	if s := b.indexed(); s != nil {
@@ -523,10 +550,12 @@ func (b *Backend) currentIndex(ctx context.Context) (*snapshotIndex, error) {
 	return b.indexed(), nil
 }
 
-func (b *Backend) current(ctx context.Context) (*jsonapi.Snapshot, error) {
+// currentWorkspace is a best-effort read for operations that may need to
+// change the active tab.
+func (b *Backend) currentWorkspace(ctx context.Context, wid string) *jsonapi.Workspace {
 	s, err := b.currentIndex(ctx)
-	if err != nil {
-		return nil, err
+	if err != nil || s.byID[wid] == nil {
+		return nil
 	}
-	return s.Snapshot, nil
+	return &s.byID[wid].ws
 }
