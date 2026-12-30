@@ -46,6 +46,41 @@ func TestControllingTerminalInput(t *testing.T) {
 	}
 }
 
+func TestSizeByBlockChecksOnlyItsLiveView(t *testing.T) {
+	f := twoWorkspaceHerdr(t)
+	b, conn := newRexBridge(t, f)
+	b.watching.Store(true)
+	b.hubMu.Lock()
+	b.hubs["w2:p1"] = &hub{control: true, size: term.Size{Cols: 120, Rows: 30}}
+	b.hubMu.Unlock()
+	var exports []string
+	f.edit(func(s *fakeState) {
+		s.failMethod = func(method string, p map[string]any) string {
+			if method == "layout.export" {
+				exports = append(exports, p["tab_id"].(string))
+			}
+			return ""
+		}
+	})
+	p := backend.P{"block_id": b.IDs.Rex("block", "w2:p1")}
+	var size backend.TerminalSizeResult
+	call(t, conn, "com.superlogical.terminal.size", p, &size)
+	if size.Columns != 120 || size.Rows != 30 {
+		t.Fatalf("size = %+v, want 120x30", size)
+	}
+	f.edit(func(s *fakeState) {
+		if !slices.Equal(exports, []string{"w2:t1"}) {
+			t.Errorf("exported %v, want only w2:t1", exports)
+		}
+		// The tab closed since the last refresh, but the hub is still here.
+		delete(s.layouts, "w2:t1")
+	})
+	err := conn.Call(t.Context(), "com.superlogical.terminal.size", p, nil)
+	if !rex.IsErrorCode(err, rex.CodeNotFound) {
+		t.Fatalf("size after close = %v, want not_found", err)
+	}
+}
+
 func TestObserverUsesJSONInput(t *testing.T) {
 	f := newFakeHerdr(t)
 	b := New(f.api)

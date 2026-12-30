@@ -223,6 +223,54 @@ func (o *oneSession) writtenTo(block string) string {
 	return o.written[block]
 }
 
+type transientViewError struct {
+	oneSession
+	reads int
+}
+
+func (*transientViewError) BlockSessionID(string) string { return "s1" }
+
+func (o *transientViewError) SessionView(ctx context.Context, cl *server.Client, p *api.SessionViewParams) (*api.SessionViewResult, error) {
+	o.reads++
+	if o.reads == 1 {
+		return nil, os.ErrDeadlineExceeded
+	}
+	return o.oneSession.SessionView(ctx, cl, p)
+}
+
+func TestBlockSessionRetriesFailedView(t *testing.T) {
+	o := &transientViewError{}
+	o.Self = o
+	sid, err := o.resolveBlockSession(t.Context(), nil, api.BlockTarget{BlockID: "b1"})
+	if err != nil || sid != "s1" || o.reads != 2 {
+		t.Fatalf("session = %q, %v after %d reads, want s1 after 2 reads", sid, err, o.reads)
+	}
+	// A successful view that excludes the block needs no second read.
+	sid, err = o.resolveBlockSession(t.Context(), nil, api.BlockTarget{BlockID: "closed"})
+	if codeOf(err) != rex.CodeNotFound || sid != "" || o.reads != 3 {
+		t.Fatalf("closed block = %q, %v after %d total reads, want not_found after 3", sid, err, o.reads)
+	}
+}
+
+// The block moved to s1 while the backend still has its old session indexed.
+type staleBlockIndex struct{ oneSession }
+
+func (*staleBlockIndex) BlockSessionID(string) string { return "s2" }
+
+func TestBlockSessionAfterMove(t *testing.T) {
+	o := &staleBlockIndex{}
+	o.Self = o
+	target := api.BlockTarget{BlockID: "b1"}
+	sid, err := o.resolveBlockSession(t.Context(), nil, target)
+	if err != nil || sid != "s1" {
+		t.Fatalf("moved block = %q, %v, want s1", sid, err)
+	}
+	target.SessionID = "s2"
+	if _, err := o.resolveBlockSession(t.Context(), nil, target); codeOf(err) != rex.CodeNotFound {
+		t.Fatalf("explicit old session = %v, want not_found", err)
+	}
+}
+
 func TestCommonBlockValidation(t *testing.T) {
 	o, dial, _ := serveFiles(t)
 	unattached := dial()

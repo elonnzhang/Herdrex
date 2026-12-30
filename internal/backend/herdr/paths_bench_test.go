@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/elonnzhang/herdrex/internal/backend"
+	"github.com/elonnzhang/herdrex/internal/backend/bench"
 	"github.com/elonnzhang/herdrex/pkg/herdr/term"
 )
 
@@ -21,7 +22,7 @@ func BenchmarkWatched(b *testing.B) {
 					s.addTab(w, w+":t1", w+":p1")
 				}
 			})
-			h := New(f.api)
+			h := registered(f.api)
 			ctx := b.Context()
 			if err := h.Refresh(ctx); err != nil {
 				b.Fatal(err)
@@ -61,10 +62,10 @@ func BenchmarkWatched(b *testing.B) {
 					}
 				}
 			})
+			// A controlling terminal has its own PTY size, independent
+			// of the 80x24 rectangle reported by session.snapshot.
+			h.hubs[ws+":p1"] = &hub{control: true, size: term.Size{Cols: 120, Rows: 30}}
 			b.Run("AttachedSize", func(b *testing.B) {
-				// A controlling terminal has its own PTY size, independent
-				// of the 80x24 rectangle reported by session.snapshot.
-				h.hubs[ws+":p1"] = &hub{control: true, size: term.Size{Cols: 120, Rows: 30}}
 				target := backend.BlockTarget{SessionID: sid, BlockID: block}
 				for b.Loop() {
 					size, err := h.BlockSize(ctx, target)
@@ -73,6 +74,7 @@ func BenchmarkWatched(b *testing.B) {
 					}
 				}
 			})
+			bench.TerminalSize(b, h.Srv, block, 120, 30)
 		})
 	}
 }

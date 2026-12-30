@@ -220,8 +220,8 @@ func (c *Common) checkBlockExists(ctx context.Context, cl *server.Client, t api.
 }
 
 // resolveBlockSession checks that the block exists, in SessionID when it is
-// given, and returns the session it is in. Without SessionID it scans the
-// sessions for the block. An unregistered Common checks nothing.
+// given, and returns the session it is in. An unregistered Common checks
+// nothing.
 func (c *Common) resolveBlockSession(ctx context.Context, cl *server.Client, t api.BlockTarget) (string, error) {
 	if t.BlockID == "" {
 		return "", badRequest("block_id is required")
@@ -245,14 +245,40 @@ func (c *Common) resolveBlockSession(ctx context.Context, cl *server.Client, t a
 	return "", rex.NewError(rex.CodeNotFound, "block not found", 404)
 }
 
+// A blockSessionIndex names the session that held a block at the last
+// refresh. Its view may have changed since, for example after a transfer.
+type blockSessionIndex interface {
+	BlockSessionID(blockID string) string
+}
+
 // findBlockSession is the session whose view holds the block, or "".
 func (c *Common) findBlockSession(ctx context.Context, cl *server.Client, block string) string {
+	holds := func(sid string) (bool, error) {
+		v, err := c.Self.SessionView(ctx, cl, &api.SessionViewParams{SessionID: sid})
+		return err == nil && hasBlock(v, "", block), err
+	}
+	var checked string
+	if index, ok := c.Self.(blockSessionIndex); ok {
+		checked = index.BlockSessionID(block)
+	}
+	if checked != "" {
+		found, err := holds(checked)
+		if found {
+			return checked
+		}
+		if err != nil {
+			checked = "" // Let the scan retry a failed view once.
+		}
+	}
 	ss, err := c.Self.SessionList(ctx, cl)
 	if err != nil {
 		return ""
 	}
 	for _, s := range ss.Sessions {
-		if v, err := c.Self.SessionView(ctx, cl, &api.SessionViewParams{SessionID: s.SessionID}); err == nil && hasBlock(v, "", block) {
+		if s.SessionID == checked {
+			continue
+		}
+		if found, _ := holds(s.SessionID); found {
 			return s.SessionID
 		}
 	}

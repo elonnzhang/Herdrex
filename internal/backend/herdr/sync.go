@@ -205,6 +205,16 @@ func (b *Backend) processChanged(ctx context.Context, sid, block, pane string) i
 	return shell
 }
 
+// BlockSessionID returns the session of a block in the last snapshot.
+func (b *Backend) BlockSessionID(blockID string) string {
+	pane, err := b.herdrID(blockID, "block")
+	if err != nil {
+		return ""
+	}
+	sid, _ := b.paneSession(pane)
+	return sid
+}
+
 // paneSession is the Rex session of a Herdr pane, from the last snapshot.
 func (b *Backend) paneSession(pane string) (string, bool) {
 	if s := b.indexed(); s != nil {

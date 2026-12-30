@@ -425,30 +425,53 @@ func (b *Backend) modelLocked() *backend.Model {
 	host := backend.Ptr(b.IDs.HostID)
 	sessions := make([]backend.ModelSession, 0, len(w.Sessions))
 	for _, s := range w.Sessions {
-		ms := backend.ModelSession{ID: b.IDs.Rex("session", s.Key), Label: s.Label}
-		for _, win := range s.Windows {
-			ws := b.stateLocked(win.Key)
-			mw := backend.ModelWindow{View: ws.buildWindow(b.IDs, win, host)}
-			focus := ws.Focused
-			if w.ByAddr[focus] == nil || w.WinOf[focus] != win.Key {
-				focus = win.Primary
-			}
-			if focus != "" {
-				mw.Focus = b.IDs.Rex("block", focus)
-			}
+		ms := b.sessionViewLocked(s, host)
+		for i, win := range s.Windows {
+			mw := &ms.Windows[i]
+			mw.Blocks = slices.Grow(mw.Blocks, len(win.Blocks))
 			for _, blk := range win.Blocks {
 				mw.Blocks = append(mw.Blocks, b.modelBlockLocked(blk))
 			}
-			ms.Windows = append(ms.Windows, mw)
-		}
-		if ak := b.active[s.Key]; ak != "" && w.ByWin[ak] != nil && w.ByWin[ak].SessionKey == s.Key {
-			ms.ActiveWindow = b.IDs.Rex("window", ak)
-		} else if len(ms.Windows) > 0 {
-			ms.ActiveWindow = ms.Windows[0].ID()
 		}
 		sessions = append(sessions, ms)
 	}
 	return backend.NewModel(sessions)
+}
+
+// View and Bump only need one session's windows. Look it up again under
+// b.mu in case a refresh replaced the world since the request began.
+func (b *Backend) viewModelLocked(sk string) *backend.Model {
+	if b.world == nil || b.world.BySess[sk] == nil {
+		return backend.NewModel(nil)
+	}
+	s := b.sessionViewLocked(b.world.BySess[sk], backend.Ptr(b.IDs.HostID))
+	return backend.NewModel([]backend.ModelSession{s})
+}
+
+// sessionViewLocked builds the windows shared by a view and a full refresh.
+// Only the full model needs terminal state such as processes and status.
+func (b *Backend) sessionViewLocked(s *ResolvedSession, host *string) backend.ModelSession {
+	w := b.world
+	ms := backend.ModelSession{ID: b.IDs.Rex("session", s.Key), Label: s.Label}
+	ms.Windows = slices.Grow(ms.Windows, len(s.Windows))
+	for _, win := range s.Windows {
+		ws := b.stateLocked(win.Key)
+		mw := backend.ModelWindow{View: ws.buildWindow(b.IDs, win, host)}
+		focus := ws.Focused
+		if w.ByAddr[focus] == nil || w.WinOf[focus] != win.Key {
+			focus = win.Primary
+		}
+		if focus != "" {
+			mw.Focus = b.IDs.Rex("block", focus)
+		}
+		ms.Windows = append(ms.Windows, mw)
+	}
+	if ak := b.active[s.Key]; ak != "" && w.ByWin[ak] != nil && w.ByWin[ak].SessionKey == s.Key {
+		ms.ActiveWindow = b.IDs.Rex("window", ak)
+	} else if len(ms.Windows) > 0 {
+		ms.ActiveWindow = ms.Windows[0].ID()
+	}
+	return ms
 }
 
 // modelBlockLocked is a pane's terminal state as Rex reports it. b.mu must

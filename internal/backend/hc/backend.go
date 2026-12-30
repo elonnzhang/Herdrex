@@ -241,6 +241,15 @@ func (b *Backend) markBornLocked(sessKey, winKey, addr string) {
 	}
 }
 
+// BlockSessionID returns the session of a block in the last snapshot.
+func (b *Backend) BlockSessionID(blockID string) string {
+	addr, err := b.hcID(blockID, "block")
+	if err != nil {
+		return ""
+	}
+	return b.sessionIDForAddr(addr)
+}
+
 func (b *Backend) sessionIDForAddr(addr string) string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -610,7 +619,7 @@ func (b *Backend) reconcileLayoutsLocked(w *World, asked time.Duration) {
 // show, and tells the clients.
 func (b *Backend) bump(sk string) int64 {
 	b.mu.Lock()
-	rev, events := b.track.Bump(b.modelLocked(), b.IDs.Rex("session", sk))
+	rev, events := b.track.Bump(b.viewModelLocked(sk), b.IDs.Rex("session", sk))
 	b.mu.Unlock()
 	events.Send(b.Srv)
 	return rev
@@ -883,11 +892,12 @@ func (b *Backend) SessionList(ctx context.Context, _ *server.Client) (*backend.S
 }
 
 func (b *Backend) view(ctx context.Context, sid string) (*backend.View, error) {
-	if _, _, _, err := b.session(ctx, sid); err != nil {
+	sk, _, _, err := b.session(ctx, sid)
+	if err != nil {
 		return nil, err
 	}
 	b.mu.Lock()
-	m := b.modelLocked()
+	m := b.viewModelLocked(sk)
 	b.mu.Unlock()
 	v, ok := b.track.View(m, sid)
 	if !ok {
