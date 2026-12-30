@@ -1,6 +1,9 @@
 package backend
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
 
 // Each server is a Rex host of its own: the same native ids on two
 // servers give different Rex ids, and the same server always gives the same.
@@ -31,6 +34,31 @@ func TestPublishedIDsStayStable(t *testing.T) {
 	} {
 		if got := ids.Rex(kind, "w1"); got != want {
 			t.Errorf("published %s ID = %s, want %s", kind, got, want)
+		}
+	}
+}
+
+// The forward table is only a memo of ids that are computed from the host
+// and native id again after it is dropped, so it is bounded.
+func TestIDsBoundForwardCache(t *testing.T) {
+	ids := NewIDs("/tmp/a/herdr.sock")
+	want := make([]string, maxForward+1000)
+	for i := range want {
+		want[i] = ids.Rex("block", fmt.Sprintf("p%d", i))
+	}
+	ids.mu.RLock()
+	n := len(ids.forward)
+	ids.mu.RUnlock()
+	if n > maxForward {
+		t.Fatalf("forward table holds %d ids after %d lookups, want at most %d", n, len(want), maxForward)
+	}
+	for i, id := range want {
+		native := fmt.Sprintf("p%d", i)
+		if got := ids.Rex("block", native); got != id {
+			t.Fatalf("id of %s = %s after eviction, want %s", native, got, id)
+		}
+		if got, ok := ids.Native(id); !ok || got != native {
+			t.Fatalf("Native(%s) = %q, %v, want %q", id, got, ok, native)
 		}
 	}
 }

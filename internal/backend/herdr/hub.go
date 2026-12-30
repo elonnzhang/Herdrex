@@ -435,6 +435,16 @@ func (h *hub) current() term.Size {
 	return h.size
 }
 
+// ended reports whether the hub's connection has finished.
+func (h *hub) ended() bool {
+	select {
+	case <-h.done:
+		return true
+	default:
+		return false
+	}
+}
+
 func (b *Backend) hub(pane string) *hub {
 	b.hubMu.Lock()
 	defer b.hubMu.Unlock()

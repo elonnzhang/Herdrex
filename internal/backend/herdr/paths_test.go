@@ -326,7 +326,7 @@ func TestNativeRevisionWithoutVisibleChanges(t *testing.T) {
 func TestKeyInputTransport(t *testing.T) {
 	f := newFakeHerdr(t)
 	b := New(f.api)
-	c, _ := recordingTerminal(t)
+	c, sent := recordingTerminal(t)
 	b.hubs["p"] = &hub{control: true, conn: c}
 	markers := "\x1b[200~hello\x1b[201~"
 	bulk := string(bytes.Repeat([]byte("a"), 65))
@@ -335,15 +335,46 @@ func TestKeyInputTransport(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := b.sendKey(t.Context(), "p", backend.P{"text": "z"}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-sent:
+		if !bytes.Equal(got, []byte{1, 1, 'z'}) {
+			t.Fatalf("direct input = %x, want z", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no direct input for z")
+	}
 	if err := c.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.sendKey(t.Context(), "p", backend.P{"text": "z"}); err == nil {
-		t.Error("expected the direct input error")
+	// Nothing of the key reached the closed connection, so it goes by
+	// pane.send_text instead.
+	if err := b.sendKey(t.Context(), "p", backend.P{"text": "y"}); err != nil {
+		t.Fatal(err)
 	}
 	f.edit(func(s *fakeState) {
-		if len(s.sentTexts) != 2 || s.sentTexts[0]["text"] != markers || s.sentTexts[1]["text"] != bulk {
+		if len(s.sentTexts) != 3 || s.sentTexts[0]["text"] != markers || s.sentTexts[1]["text"] != bulk || s.sentTexts[2]["text"] != "y" {
 			t.Errorf("unexpected fallback or retry: %v", s.sentTexts)
+		}
+	})
+}
+
+// A hub whose connection has already ended is not asked for the key: it
+// goes by pane.send_text straight away.
+func TestKeyInputSkipsEndedHub(t *testing.T) {
+	f := newFakeHerdr(t)
+	b := New(f.api)
+	done := make(chan struct{})
+	close(done)
+	b.hubs["p"] = &hub{control: true, conn: nil, done: done}
+	if err := b.sendKey(t.Context(), "p", backend.P{"text": "z"}); err != nil {
+		t.Fatal(err)
+	}
+	f.edit(func(s *fakeState) {
+		if len(s.sentTexts) != 1 || s.sentTexts[0]["text"] != "z" {
+			t.Errorf("sent texts = %v, want z", s.sentTexts)
 		}
 	})
 }

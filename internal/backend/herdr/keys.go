@@ -2,10 +2,12 @@ package herdr
 
 import (
 	"context"
+	"errors"
 	"regexp"
 	"strings"
 
 	"github.com/elonnzhang/herdrex/internal/backend"
+	"github.com/elonnzhang/herdrex/pkg/herdr/term"
 	rexsvr "github.com/elonnzhang/herdrex/pkg/rex/server"
 )
 
@@ -54,12 +56,17 @@ func (b *Backend) sendKey(ctx context.Context, pane string, k backend.P) error {
 		// TerminalWrite, where Herdr renders the echo sooner.
 		const maxKeyBytes = 64
 		if len(text) <= maxKeyBytes && !strings.Contains(text, pasteStart) {
-			if h := b.hub(pane); h != nil && h.control {
+			if h := b.hub(pane); h != nil && h.control && !h.ended() {
 				if err := ctx.Err(); err != nil {
 					return err
 				}
-				// Never retry on another transport: the key may have arrived.
-				return h.conn.Input([]byte(text))
+				err := h.conn.Input([]byte(text))
+				// Never retry a key that may have arrived; only a write that
+				// sent none of the message falls through to pane.send_text.
+				var we *term.WriteError
+				if err == nil || !errors.As(err, &we) || we.Written > 0 {
+					return err
+				}
 			}
 		}
 		return b.call(ctx, "pane.send_text", map[string]any{"pane_id": pane, "text": text}, nil)

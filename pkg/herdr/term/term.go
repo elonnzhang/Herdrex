@@ -238,34 +238,54 @@ func (c *Conn) Observe(target string) error {
 // over Herdr's limit, such as the 2 MiB a terminal.drop pastes, still
 // arrives.
 func (c *Conn) Input(b []byte) error {
+	sent := 0 // payload bytes of the frames already written
+	send := func(piece []byte) error {
+		n, err := c.inputFrame(piece)
+		if err == nil {
+			sent += n
+			return nil
+		}
+		var we *WriteError
+		if errors.As(err, &we) && sent > 0 {
+			return &WriteError{Written: sent + we.Written, Err: we.Err}
+		}
+		return err
+	}
 	if len(b) <= MaxInput {
-		return c.input(b)
+		return send(b)
 	}
 	if text, ok := cutPaste(b); ok {
 		room := MaxInput - len(pasteStart) - len(pasteEnd)
 		for len(text) > room {
 			n := cutRune(text, room)
-			if err := c.input(onePaste(text[:n])); err != nil {
+			if err := send(onePaste(text[:n])); err != nil {
 				return err
 			}
 			text = text[n:]
 		}
-		return c.input(onePaste(text))
+		return send(onePaste(text))
 	}
 	for len(b) > MaxInput {
 		n := cutRune(b, MaxInput)
-		if err := c.input(b[:n]); err != nil {
+		if err := send(b[:n]); err != nil {
 			return err
 		}
 		b = b[n:]
 	}
-	return c.input(b)
+	return send(b)
 }
 
 // input sends one Input message.
 func (c *Conn) input(b []byte) error {
+	_, err := c.inputFrame(b)
+	return err
+}
+
+// inputFrame sends one Input message and returns the length of its payload.
+func (c *Conn) inputFrame(b []byte) (int, error) {
 	var e wire.Enc
-	return c.send(*e.U(cInput).Bytes(b))
+	frame := *e.U(cInput).Bytes(b)
+	return len(frame), c.send(frame)
 }
 
 // cutPaste cuts the text out of b when b is exactly one bracketed paste, as
@@ -456,6 +476,21 @@ func (c *Conn) Detach() error {
 // client going away.
 func (c *Conn) Close() error { return c.c.Close() }
 
+// WriteError reports a send that failed. Written is the number of bytes of
+// the message's payload that were written: 0 means Herdr cannot have
+// received the message, so another transport may carry it.
+type WriteError struct {
+	Written int
+	Err     error
+}
+
+func (e *WriteError) Error() string { return e.Err.Error() }
+
+func (e *WriteError) Unwrap() error { return e.Err }
+
+// frameHeader is the length prefix of a frame, which is not payload.
+const frameHeader = 4
+
 func (c *Conn) send(e wire.Enc) error {
 	if len(e) > wire.MaxGraphicsFrame { // Herdr's limit for client frames after the hello
 		return tooLarge("message", len(e), wire.MaxGraphicsFrame)
@@ -463,13 +498,19 @@ func (c *Conn) send(e wire.Enc) error {
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
 	c.c.SetWriteDeadline(time.Now().Add(writeTimeout))
-	err := wire.WriteFrame(c.c, e)
-	if errors.Is(err, os.ErrDeadlineExceeded) {
-		// Part of the frame may be out, so nothing more can be sent.
-		c.c.Close()
-		return fmt.Errorf("herdr: write did not finish in %v, connection closed: %w", writeTimeout, err)
+	n, err := wire.WriteFrame(c.c, e)
+	if err == nil {
+		return nil
 	}
-	return err
+	if n > 0 && n < frameHeader+len(e) {
+		// Part of the frame is out, so nothing more can be sent.
+		c.c.Close()
+	}
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		c.c.Close()
+		err = fmt.Errorf("herdr: write did not finish in %v, connection closed: %w", writeTimeout, err)
+	}
+	return &WriteError{Written: max(0, n-frameHeader), Err: err}
 }
 
 func tooLarge(what string, n, limit int) error {

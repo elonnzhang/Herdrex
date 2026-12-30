@@ -147,8 +147,8 @@ func TestDoneRejectsTrailingBytes(t *testing.T) {
 
 func TestFrames(t *testing.T) {
 	var buf bytes.Buffer
-	if err := WriteFrame(&buf, []byte{9, 8, 7}); err != nil {
-		t.Fatal(err)
+	if n, err := WriteFrame(&buf, []byte{9, 8, 7}); err != nil || n != 7 {
+		t.Fatalf("WriteFrame = %d, %v, want 7 bytes", n, err)
 	}
 	if want := []byte{3, 0, 0, 0, 9, 8, 7}; !bytes.Equal(buf.Bytes(), want) {
 		t.Fatalf("frame = % x", buf.Bytes())

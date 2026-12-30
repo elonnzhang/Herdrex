@@ -24,6 +24,10 @@ type IDs struct {
 
 type objectID struct{ kind, native string }
 
+// maxForward bounds the forward table. It is pure memo: an id it drops is
+// computed again from the host and native id, and rev still answers Native.
+const maxForward = 1 << 14
+
 // NewIDs gives the ids of the server named host, such as the absolute path
 // of its socket.
 func NewIDs(host string) *IDs {
@@ -44,6 +48,9 @@ func (i *IDs) Rex(kind, native string) string {
 	id = kind + ":" + uuid.NewSHA1(i.host, []byte(kind+"/"+native)).String()
 	i.mu.Lock()
 	i.rev[id] = native
+	if len(i.forward) >= maxForward {
+		clear(i.forward)
+	}
 	i.forward[key] = id
 	i.mu.Unlock()
 	return id

@@ -166,6 +166,54 @@ func TestOpenItemsRecordsFocusHistoryOnHerdr(t *testing.T) {
 	}
 }
 
+// A viewer pane keeps its session across unchanged refreshes, and turning
+// viewers off turns the block back into a shell.
+func TestRefreshReusesViewerSessions(t *testing.T) {
+	f := newFakeHerdr(t)
+	f.edit(func(s *fakeState) {
+		s.addWorkspace("w1", "one")
+		s.addTab("w1", "w1:t1", "w1:p1")
+		s.snap.Panes[0].Tokens = viewerTokens("aaaaaaaaaaaa")
+	})
+	b := registered(f.api)
+	b.ViewerProgram = []string{"/usr/local/bin/herdrex", "view"}
+	b.ViewerDir = viewerDir(t)
+	if err := b.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	sid := b.IDs.Rex("session", "w1")
+	old := b.reusable
+	if old == nil {
+		t.Fatal("no model after initial refresh")
+	}
+	if k := old.Session(sid).Windows[0].Blocks[0].Kind; k.Creator != rex.ViewerCreator {
+		t.Fatalf("block kind = %+v, want a viewer", k)
+	}
+	if err := b.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if b.reusable != old {
+		t.Fatal("unchanged viewer session was rebuilt")
+	}
+	b.ViewerProgram = nil
+	if err := b.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if b.reusable == old {
+		t.Fatal("turning viewers off kept the viewer model")
+	}
+	if k := b.reusable.Session(sid).Windows[0].Blocks[0].Kind; k.Creator != "" {
+		t.Fatalf("block kind after turning viewers off = %+v, want the zero shell kind", k)
+	}
+	shell := b.reusable
+	if err := b.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if b.reusable != shell {
+		t.Fatal("unchanged shell session was rebuilt")
+	}
+}
+
 // session.open_items leaves the viewer its items' names and detected types
 // beside the control socket: the shown item's type comes from its name, and
 // the caller's mime never counts.

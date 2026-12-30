@@ -52,7 +52,8 @@ func (c *Conn) send(e wire.Enc) error {
 	}
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
-	return wire.WriteFrame(c.nc, e)
+	_, err := wire.WriteFrame(c.nc, e)
+	return err
 }
 
 // PaneInput sends input events to a pane, which must be in the tab this

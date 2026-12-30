@@ -784,3 +784,80 @@ func TestLive(t *testing.T) {
 	}
 	c.shutdown("detach", "detached")
 }
+
+// failingConn accepts up to limit bytes of one Write before failing, or all
+// of them when limit is -1, and records whether it was closed.
+type failingConn struct {
+	net.Conn
+	ok     int // Writes that succeed whole before limit and err apply
+	limit  int
+	err    error
+	closed bool
+}
+
+func (f *failingConn) Write(p []byte) (int, error) {
+	if f.ok > 0 {
+		f.ok--
+		return len(p), nil
+	}
+	n := len(p)
+	if f.limit >= 0 && n > f.limit {
+		n = f.limit
+	}
+	return n, f.err
+}
+
+func (f *failingConn) SetWriteDeadline(time.Time) error { return nil }
+
+func (f *failingConn) Close() error {
+	f.closed = true
+	return nil
+}
+
+// A failed send says how many payload bytes were written, so a caller can
+// tell a message that never left from one that may have arrived.
+func TestWriteErrorReportsWritten(t *testing.T) {
+	text := []byte("hello")
+	var e wire.Enc
+	payload := len(wire.Frame(*e.U(cInput).Bytes(text))) - frameHeader
+	boom := errors.New("boom")
+	for _, tc := range []struct {
+		name    string
+		limit   int
+		err     error
+		written int
+		closed  bool
+	}{
+		{"nothing written", 0, boom, 0, false},
+		{"partial header", 2, boom, 0, true},
+		{"partial payload", frameHeader + 3, boom, 3, true},
+		{"whole frame", -1, boom, payload, false},
+		{"deadline", 0, os.ErrDeadlineExceeded, 0, true},
+	} {
+		fc := &failingConn{limit: tc.limit, err: tc.err}
+		err := (&Conn{c: fc}).Input(text)
+		var we *WriteError
+		if !errors.As(err, &we) {
+			t.Errorf("%s: err = %v, want a *WriteError", tc.name, err)
+			continue
+		}
+		if we.Written != tc.written || fc.closed != tc.closed {
+			t.Errorf("%s: Written = %d, closed = %v, want %d and %v", tc.name, we.Written, fc.closed, tc.written, tc.closed)
+		}
+		if !errors.Is(err, tc.err) {
+			t.Errorf("%s: err %v does not wrap %v", tc.name, err, tc.err)
+		}
+	}
+}
+
+// A failure on a later frame of a split input still reports the bytes of
+// the frames already written.
+func TestInputSplitsReportWritten(t *testing.T) {
+	big := bytes.Repeat([]byte("a"), MaxInput+1)
+	fc := &failingConn{ok: 1, limit: 0, err: errors.New("boom")}
+	err := (&Conn{c: fc}).Input(big)
+	var we *WriteError
+	if !errors.As(err, &we) || we.Written == 0 {
+		t.Fatalf("err = %v, want a *WriteError with bytes written", err)
+	}
+}

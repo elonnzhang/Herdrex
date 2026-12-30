@@ -47,10 +47,10 @@ func Frame(payload []byte) []byte {
 	return append(b, payload...)
 }
 
-// WriteFrame writes payload with its length prefix in one Write.
-func WriteFrame(w io.Writer, payload []byte) error {
-	_, err := w.Write(Frame(payload))
-	return err
+// WriteFrame writes payload with its length prefix in one Write. It returns
+// the number of frame bytes written, including the 4-byte length prefix.
+func WriteFrame(w io.Writer, payload []byte) (int, error) {
+	return w.Write(Frame(payload))
 }
 
 // ReadFrame reads one frame and returns its payload. A length above max is an

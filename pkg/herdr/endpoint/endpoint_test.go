@@ -145,7 +145,7 @@ func (f *fake) readHello() map[string]any {
 }
 
 func (f *fake) sendRaw(p []byte) {
-	if err := wire.WriteFrame(f.nc, p); err != nil {
+	if _, err := wire.WriteFrame(f.nc, p); err != nil {
 		f.fail("write: %v", err)
 	}
 }

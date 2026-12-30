@@ -178,6 +178,7 @@ type snapshotIndex struct {
 	places   map[string]rexsvr.Place
 	focused  map[string]string
 	roots    map[string]*jsonapi.LayoutNode // exports used for this refresh
+	viewers  bool                           // whether panes can be viewer blocks this refresh
 }
 
 type workspaceData struct {
@@ -215,8 +216,9 @@ func (s *snapshotIndex) compareWorkspace(ws *workspaceData, prev *snapshotIndex)
 			p.TerminalTitle != q.TerminalTitle || !maps.Equal(p.Tokens, q.Tokens) {
 			return
 		}
-		// Recheck viewer metadata and process information on a directory change.
-		if len(p.Tokens) != 0 || pwdOf(p) != pwdOf(q) {
+		// A directory change needs the process read again; a change in
+		// whether viewers are enabled changes a viewer pane's kind.
+		if pwdOf(p) != pwdOf(q) || s.viewers != prev.viewers {
 			reuse = false
 		}
 	}
@@ -256,7 +258,8 @@ func (b *Backend) indexSnapshot(s *jsonapi.Snapshot, trees map[string]*jsonapi.L
 		}
 		focused[l.TabID] = l.FocusedPaneID
 	}
-	index := &snapshotIndex{Snapshot: s, byID: byID, byTab: byTab, focused: focused, byPane: byPane, roots: trees}
+	index := &snapshotIndex{Snapshot: s, byID: byID, byTab: byTab, focused: focused, byPane: byPane, roots: trees,
+		viewers: b.ViewersEnabled()}
 	sessions := make([]backend.SessionInfo, 0, len(s.Workspaces))
 	places := make(map[string]rexsvr.Place, len(s.Workspaces))
 	for _, ws := range s.Workspaces {

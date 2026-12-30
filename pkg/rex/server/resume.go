@@ -96,7 +96,10 @@ func (r *byteRing) write(p []byte) {
 	r.head = (r.head + len(p)) % r.cap
 }
 
-// readChunk returns a copy of up to maxLen bytes starting at offset.
+// readChunk copies up to maxLen bytes starting at offset into dst,
+// allocating a new buffer when dst has insufficient capacity.
+// The returned slice may share dst's backing array and is valid until
+// that storage is reused or modified.
 // Caller must ensure r.oldest() <= offset <= r.total.
 func (r *byteRing) readChunk(dst []byte, offset uint64, maxLen int) []byte {
 	if offset >= r.total || maxLen <= 0 {
