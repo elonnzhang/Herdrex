@@ -59,3 +59,37 @@ func TestViewBetweenRefreshes(t *testing.T) {
 		t.Error("session.view hid a layout.export failure")
 	}
 }
+
+func TestWorkspaceRevisionAfterRefresh(t *testing.T) {
+	f := twoWorkspaceHerdr(t)
+	b, _ := newRexBridge(t, f)
+	b.watching.Store(true)
+	one, two := b.IDs.Rex("session", "w1"), b.IDs.Rex("session", "w2")
+	second := b.track.Rev(two)
+	first := b.bump("w1")
+	if first == 0 || b.track.Rev(two) != second {
+		t.Fatalf("bump w1 = %d, w2 revision = %d, want %d", first, b.track.Rev(two), second)
+	}
+	f.edit(func(s *fakeState) {
+		s.snap.Panes[0].CWD = "/tmp/work"
+		s.snap.Panes[0].AgentStatus = "working"
+		s.addTab("w2", "w2:t2", "w2:p2")
+		s.snap.Workspaces[1].ActiveTabID = "w2:t2"
+	})
+	if err := b.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if b.track.Rev(one) != int64(first) || b.track.Rev(two) <= second {
+		t.Fatal("only the workspace with a new tab should get a new revision")
+	}
+	v, err := b.view(t.Context(), two)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(v.Windows) != 2 || backend.Val(v.ActiveWindowID) != b.IDs.Rex("window", "w2:t2") || backend.Val(v.Windows[0].WindowID) != b.IDs.Rex("window", "w2:t1") {
+		t.Fatalf("wrong workspace after refresh: %+v", v)
+	}
+	if b.snapshot().Panes[0].CWD != "/tmp/work" {
+		t.Fatal("signature normalization changed the snapshot")
+	}
+}

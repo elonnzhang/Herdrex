@@ -23,7 +23,6 @@ type Tracker struct {
 	revs    map[string]int64  // session id -> its view's revision
 	nextRev int64
 	active  map[string]string // session id -> the window last announced active
-	order   []string          // the session order last announced
 	procs   map[string]proc   // block id -> the process last reported
 	killed  map[string]bool   // sessions destroyed on request, until they go
 }
@@ -146,7 +145,6 @@ func (t *Tracker) Apply(m *Model, exited func(block string) (*ChildExited, bool)
 	}
 	t.sigs, t.model = sigs, m
 	if prev == nil {
-		t.order = sessionIDs(m)
 		for _, s := range m.Sessions {
 			t.active[s.ID] = s.ActiveWindow
 			for _, w := range s.Windows {
@@ -193,7 +191,7 @@ func (t *Tracker) Apply(m *Model, exited func(block string) (*ChildExited, bool)
 		}
 		es.top(func(srv *server.Server) { EmitSessionDestroyed(srv, sid) })
 	}
-	t.movesLocked(&es, m)
+	sessionMoves(&es, prev, m)
 	t.blockDiffsLocked(&es, prev, m)
 	for _, s := range changed {
 		t.sessionDiffLocked(&es, prev.Session(s.ID), s, m, exited)
@@ -230,14 +228,6 @@ func blockClosed(b *ModelBlock, reason string) BlockClosed {
 	return BlockClosed{BlockID: b.ID, CreatorName: k.Creator, Flavor: k.Flavor, Label: b.Label, Reason: reason}
 }
 
-func sessionIDs(m *Model) []string {
-	out := make([]string, len(m.Sessions))
-	for i, s := range m.Sessions {
-		out[i] = s.ID
-	}
-	return out
-}
-
 // createdLocked adds the events that introduce a block to a session: its
 // block_created, its process and, when known, its title, directory and
 // program status. A block that comes from another session reports its
@@ -271,24 +261,28 @@ func ownerOf(fg *Child) *TerminalProgramStatusResultRecordOwner {
 	return &TerminalProgramStatusResultRecordOwner{PID: fg.PID, Name: fg.Name}
 }
 
-// movesLocked adds a session_moved for each session that left the longest
-// run of sessions that kept their order, each just before its successor.
-func (t *Tracker) movesLocked(es *Events, m *Model) {
-	ids := sessionIDs(m)
-	old := t.order
-	t.order = ids
-	if len(old) == 0 {
+// sessionMoves emits moves for the sessions outside the longest subsequence
+// that kept its order. Created and destroyed sessions have their own events.
+func sessionMoves(es *Events, prev, m *Model) {
+	if slices.EqualFunc(prev.Sessions, m.Sessions, func(a, b ModelSession) bool { return a.ID == b.ID }) {
 		return
 	}
-	pos := make(map[string]int, len(old))
-	for i, sid := range old {
-		pos[sid] = i
-	}
-	var seq []string
-	for _, sid := range ids {
-		if _, ok := pos[sid]; ok {
-			seq = append(seq, sid)
+	pos := prev.sessions
+	seq := make([]string, 0, min(len(pos), len(m.Sessions)))
+	ordered := true
+	last := -1
+	for i := range m.Sessions {
+		id := m.Sessions[i].ID
+		if at, ok := pos[id]; ok {
+			seq = append(seq, id)
+			if at < last {
+				ordered = false
+			}
+			last = at
 		}
+	}
+	if ordered {
+		return
 	}
 	keep := LongestRising(seq, pos)
 	for i, sid := range slices.Backward(seq) {

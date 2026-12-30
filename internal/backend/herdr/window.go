@@ -2,6 +2,7 @@ package herdr
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log"
 	"reflect"
@@ -122,8 +123,9 @@ func tabWindow(ids *backend.IDs, t jsonapi.Tab, panes []jsonapi.Pane, l *jsonapi
 			continue
 		}
 		blk := paneBlock(ids, p, kindOf(p))
-		byPane[p.ID] = blk
-		if !floating[p.ID] {
+		if floating[p.ID] {
+			byPane[p.ID] = blk
+		} else {
 			blocks = append(blocks, blk)
 		}
 	}
@@ -161,61 +163,121 @@ func tabWindow(ids *backend.IDs, t jsonapi.Tab, panes []jsonapi.Pane, l *jsonapi
 	return w
 }
 
-// modelLocked converts snapshot s, with the split tree of each tab that
-// trees holds and the floats and zooms herdrex keeps, to the Rex model. A
-// tab trees lacks is left out. A window's blocks are its tiled panes in the
-// snapshot's order, then its floating ones back to front; its focus is the
-// pane the snapshot names focused, or none. b.mu must be held.
-func (b *Backend) modelLocked(s *jsonapi.Snapshot, trees map[string]*jsonapi.LayoutNode) *backend.Model {
-	focused := map[string]string{}
+// snapshotIndex is immutable and published with its snapshot. Only native
+// state is indexed: a view still reads live layouts and applies the current
+// floats, zoom and owners.
+type snapshotIndex struct {
+	*jsonapi.Snapshot
+	byID    map[string]*workspaceData
+	byTab   map[string][]jsonapi.Pane
+	focused map[string]string
+}
+
+type workspaceData struct {
+	ws     jsonapi.Workspace
+	tabs   []jsonapi.Tab
+	hidden string
+}
+
+func indexSnapshot(s *jsonapi.Snapshot) *snapshotIndex {
+	// Hidden includes native focus and layout changes, but excludes agent
+	// and directory changes, which have their own events. Normalize copies
+	// for this signature only, keeping the original panes for the blocks.
+	type signature struct {
+		W jsonapi.Workspace
+		T []jsonapi.Tab
+		P []jsonapi.Pane
+		L []jsonapi.TabLayout
+	}
+	parts := make(map[string]*signature, len(s.Workspaces))
+	for _, ws := range s.Workspaces {
+		ws.AgentStatus = ""
+		parts[ws.ID] = &signature{W: ws}
+	}
+	for _, tab := range s.Tabs {
+		if part := parts[tab.WorkspaceID]; part != nil {
+			part.T = append(part.T, tab)
+		}
+	}
+	byTab := make(map[string][]jsonapi.Pane, len(s.Tabs))
+	for i := range s.Panes {
+		p := &s.Panes[i]
+		byTab[p.TabID] = append(byTab[p.TabID], *p)
+		if part := parts[p.WorkspaceID]; part != nil {
+			q := *p
+			q.AgentStatus, q.Agent, q.DisplayAgent = "", "", ""
+			q.CWD, q.ForegroundCWD = "", ""
+			part.P = append(part.P, q)
+		}
+	}
+	focused := make(map[string]string, len(s.Layouts))
 	for _, l := range s.Layouts {
+		if part := parts[l.WorkspaceID]; part != nil {
+			part.L = append(part.L, l)
+		}
 		focused[l.TabID] = l.FocusedPaneID
 	}
-	hidden := signatures(s)
+	byID := make(map[string]*workspaceData, len(parts))
+	for _, ws := range s.Workspaces {
+		part := parts[ws.ID]
+		raw, _ := json.Marshal(part)
+		byID[ws.ID] = &workspaceData{ws: ws, tabs: part.T, hidden: string(raw)}
+	}
+	return &snapshotIndex{Snapshot: s, byID: byID, byTab: byTab, focused: focused}
+}
+
+// modelLocked converts the whole snapshot in Herdr's session order.
+// The caller holds b.mu.
+func (b *Backend) modelLocked(s *snapshotIndex, trees map[string]*jsonapi.LayoutNode) *backend.Model {
 	sessions := make([]backend.ModelSession, 0, len(s.Workspaces))
 	for _, ws := range s.Workspaces {
-		ms := backend.ModelSession{ID: b.IDs.Rex("session", ws.ID), Label: ws.Label, Hidden: hidden[ws.ID]}
-		for _, t := range s.Tabs {
-			if t.WorkspaceID != ws.ID || trees[t.ID] == nil {
-				continue
-			}
-			panes, l := agree(t.ID, s.Panes, trees[t.ID])
-			if l == nil {
-				continue
-			}
-			floats := b.floats[t.ID]
-			mw := backend.ModelWindow{View: tabWindow(b.IDs, t, panes, l, floats, b.kindOf)}
-			b.applyWindowZoomLocked(&mw.View, t.ID, panes, l, floats)
-			floating := map[string]bool{}
-			for _, f := range floats {
-				floating[f.PaneID] = true
-			}
-			inTab := map[string]jsonapi.Pane{}
-			for _, p := range s.Panes {
-				if p.TabID != t.ID {
-					continue
-				}
-				inTab[p.ID] = p
-				if !floating[p.ID] {
-					mw.Blocks = append(mw.Blocks, b.modelBlockLocked(p))
-				}
-			}
-			for _, f := range floats {
-				if p, ok := inTab[f.PaneID]; ok {
-					mw.Blocks = append(mw.Blocks, b.modelBlockLocked(p))
-				}
-			}
-			if p, ok := inTab[focused[t.ID]]; ok {
-				mw.Focus = b.IDs.Rex("block", p.ID)
-			}
-			if t.ID == ws.ActiveTabID {
-				ms.ActiveWindow = mw.ID()
-			}
-			ms.Windows = append(ms.Windows, mw)
-		}
-		sessions = append(sessions, ms)
+		sessions = append(sessions, b.sessionLocked(s, s.byID[ws.ID], trees))
 	}
 	return backend.NewModel(sessions)
+}
+
+// sessionLocked builds one session, omitting tabs without a tree. A window's
+// tiled blocks come in snapshot order, then floats back to front.
+// The caller holds b.mu.
+func (b *Backend) sessionLocked(s *snapshotIndex, part *workspaceData, trees map[string]*jsonapi.LayoutNode) backend.ModelSession {
+	ws := part.ws
+	ms := backend.ModelSession{ID: b.IDs.Rex("session", ws.ID), Label: ws.Label, Hidden: part.hidden}
+	for _, t := range part.tabs {
+		if trees[t.ID] == nil {
+			continue
+		}
+		panes, l := agree(t.ID, s.byTab[t.ID], trees[t.ID])
+		if l == nil {
+			continue
+		}
+		floats := b.floats[t.ID]
+		mw := backend.ModelWindow{View: tabWindow(b.IDs, t, panes, l, floats, b.kindOf)}
+		b.applyWindowZoomLocked(&mw.View, t.ID, panes, l, floats)
+		floating := map[string]bool{}
+		for _, f := range floats {
+			floating[f.PaneID] = true
+		}
+		inTab := map[string]jsonapi.Pane{}
+		for _, p := range s.byTab[t.ID] {
+			inTab[p.ID] = p
+			if !floating[p.ID] {
+				mw.Blocks = append(mw.Blocks, b.modelBlockLocked(p))
+			}
+		}
+		for _, f := range floats {
+			if p, ok := inTab[f.PaneID]; ok {
+				mw.Blocks = append(mw.Blocks, b.modelBlockLocked(p))
+			}
+		}
+		if p, ok := inTab[s.focused[t.ID]]; ok {
+			mw.Focus = b.IDs.Rex("block", p.ID)
+		}
+		if t.ID == ws.ActiveTabID {
+			ms.ActiveWindow = mw.ID()
+		}
+		ms.Windows = append(ms.Windows, mw)
+	}
+	return ms
 }
 
 // modelBlockLocked is a pane's terminal state as Rex reports it. Its

@@ -2,28 +2,39 @@ package backend
 
 import (
 	"slices"
+	"sort"
 )
 
 // LongestRising is the longest run of seq, in order, whose positions in pos
 // rise: the items a reorder can leave where they are.
 func LongestRising(seq []string, pos map[string]int) map[string]bool {
-	n := len(seq)
-	length, prev := make([]int, n), make([]int, n)
-	best := -1
-	for i := range seq {
-		length[i], prev[i] = 1, -1
-		for j := range i {
-			if pos[seq[j]] < pos[seq[i]] && length[j]+1 > length[i] {
-				length[i], prev[i] = length[j]+1, j
-			}
+	// Work backwards. heads[k] is the largest position that can start
+	// a rising sequence of length k+1 in the suffix. The heads decrease,
+	// so one binary search gives the length starting at each item.
+	length := make([]int, len(seq))
+	heads := make([]int, 0, len(seq))
+	for i, id := range slices.Backward(seq) {
+		p := pos[id]
+		k := sort.Search(len(heads), func(j int) bool { return heads[j] <= p })
+		if k == len(heads) {
+			heads = append(heads, p)
+		} else {
+			heads[k] = p
 		}
-		if best < 0 || length[i] > length[best] {
-			best = i
-		}
+		length[i] = k + 1
 	}
-	keep := map[string]bool{}
-	for i := best; i >= 0; i = prev[i] {
-		keep[seq[i]] = true
+
+	// Take the first possible item at each step. Ties must keep the
+	// same sessions in place, or clients see different move events.
+	left := len(heads)
+	keep := make(map[string]bool, left)
+	var last int
+	for i, id := range seq {
+		if length[i] == left && (left == len(heads) || pos[id] > last) {
+			keep[id] = true
+			last = pos[id]
+			left--
+		}
 	}
 	return keep
 }

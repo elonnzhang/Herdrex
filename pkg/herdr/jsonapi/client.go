@@ -235,15 +235,25 @@ func readEvent(r *bufio.Reader) (Event, error) {
 }
 
 // readLine reads one line, newline included, of at most MaxReply bytes
-// before the newline.
+// before the newline. The result is valid until the next read from r.
 func readLine(r *bufio.Reader, method string) ([]byte, error) {
 	var line []byte
 	for {
 		chunk, err := r.ReadSlice('\n')
-		line = append(line, chunk...)
-		if len(bytes.TrimSuffix(line, []byte("\n"))) > MaxReply {
+		if len(line)+len(bytes.TrimSuffix(chunk, []byte("\n"))) > MaxReply {
 			return nil, fmt.Errorf("%w: %s reply exceeds %d bytes", ErrTooLarge, method, MaxReply)
 		}
+		if line == nil && err != bufio.ErrBufferFull {
+			return chunk, err
+		}
+		// Scrollback can span thousands of chunks. Double the buffer to
+		// avoid repeatedly copying most of it, leaving room for the newline.
+		if need := len(line) + len(chunk); need > cap(line) {
+			grown := make([]byte, len(line), min(max(2*cap(line), 2*len(chunk)+1), MaxReply+1))
+			copy(grown, line)
+			line = grown
+		}
+		line = append(line, chunk...)
 		if err != bufio.ErrBufferFull {
 			return line, err
 		}

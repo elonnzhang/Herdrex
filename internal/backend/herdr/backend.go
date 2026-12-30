@@ -4,7 +4,6 @@ package herdr
 
 import (
 	"context"
-	"encoding/json"
 	"log"
 	"maps"
 	"net/http"
@@ -78,7 +77,7 @@ type Backend struct {
 	track *backend.Tracker // what Rex was told: revisions, processes, the last model
 
 	mu              sync.Mutex
-	snap            *jsonapi.Snapshot
+	snap            *snapshotIndex
 	layoutCache     map[string]tree              // Herdr tab -> its split tree, for the snapshot layout it was read for
 	blockWS         map[string]string            // Rex block id -> Herdr workspace id
 	sizes           map[string]term.Size         // Rex block id -> size Common last applied
@@ -161,44 +160,6 @@ func (b *Backend) BlockFiles(context.Context, backend.BlockTarget) (backend.File
 	return b.Files, nil
 }
 
-// signatures hashes each workspace's state in the snapshot, for the model's
-// Hidden: a change the view does not show, such as Herdr's own focus flags,
-// still gives the session a new revision. Agent status, agent names and
-// directories are left out: native Rex sends pwd_changed and no
-// session_view_changed when only a directory changed.
-func signatures(s *jsonapi.Snapshot) map[string]string {
-	out := map[string]string{}
-	for _, w := range s.Workspaces {
-		part := struct {
-			W jsonapi.Workspace
-			T []jsonapi.Tab
-			P []jsonapi.Pane
-			L []jsonapi.TabLayout
-		}{W: w}
-		part.W.AgentStatus = ""
-		for _, t := range s.Tabs {
-			if t.WorkspaceID == w.ID {
-				part.T = append(part.T, t)
-			}
-		}
-		for _, p := range s.Panes {
-			if p.WorkspaceID == w.ID {
-				p.AgentStatus, p.Agent, p.DisplayAgent = "", "", ""
-				p.CWD, p.ForegroundCWD = "", ""
-				part.P = append(part.P, p)
-			}
-		}
-		for _, l := range s.Layouts {
-			if l.WorkspaceID == w.ID {
-				part.L = append(part.L, l)
-			}
-		}
-		b, _ := json.Marshal(part)
-		out[w.ID] = string(b)
-	}
-	return out
-}
-
 // Refresh reads Herdr state and emits Rex events for anything that changed.
 // Calls are serialized so that two refreshes never diff against the same
 // old snapshot or apply snapshots out of order.
@@ -228,12 +189,13 @@ func (b *Backend) refreshAfter(ctx context.Context, t time.Duration) error {
 	prev := b.snapshot()
 	b.readForegrounds(ctx, prev, snap)
 	trees := b.trees(ctx, snap)
+	index := indexSnapshot(snap)
 	b.asked = asked
 	b.mu.Lock()
-	b.snap = snap
+	b.snap = index
 	b.pruneFloats(snap)
 	b.reconcileZoomLocked(snap)
-	events := b.track.Apply(b.modelLocked(snap, trees), b.exitedLocked)
+	events := b.track.Apply(b.modelLocked(index, trees), b.exitedLocked)
 	b.mu.Unlock()
 	if prev == nil || !samePanes(prev, snap) {
 		select {
@@ -302,24 +264,28 @@ func (b *Backend) forgetClosed(old, cur *jsonapi.Snapshot) {
 // ratios.
 func (b *Backend) bump(wid string) int {
 	b.mu.Lock()
-	m := b.cachedModelLocked()
+	m := b.cachedModelLocked(wid)
 	rev, events := b.track.Bump(m, b.IDs.Rex("session", wid))
 	b.mu.Unlock()
 	events.Send(b.Srv)
 	return int(rev)
 }
 
-// cachedModelLocked is the model of the last snapshot with the split trees
-// last read. b.mu must be held.
-func (b *Backend) cachedModelLocked() *backend.Model {
+// cachedModelLocked builds just the requested workspace using the last
+// snapshot and cached split trees. The caller holds b.mu.
+func (b *Backend) cachedModelLocked(wid string) *backend.Model {
 	if b.snap == nil {
 		return backend.NewModel(nil)
 	}
-	trees := make(map[string]*jsonapi.LayoutNode, len(b.layoutCache))
-	for tab, c := range b.layoutCache {
-		trees[tab] = c.root
+	ws := b.snap.byID[wid]
+	if ws == nil {
+		return backend.NewModel(nil)
 	}
-	return b.modelLocked(b.snap, trees)
+	trees := map[string]*jsonapi.LayoutNode{}
+	for _, tab := range ws.tabs {
+		trees[tab.ID] = b.layoutCache[tab.ID].root
+	}
+	return backend.NewModel([]backend.ModelSession{b.sessionLocked(b.snap, ws, trees)})
 }
 
 // freshModel is the Rex model of a snapshot read now, with the split trees
@@ -330,9 +296,10 @@ func (b *Backend) freshModel(ctx context.Context) (*backend.Model, error) {
 		return nil, err
 	}
 	trees := b.trees(ctx, s)
+	index := indexSnapshot(s)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.modelLocked(s, trees), nil
+	return b.modelLocked(index, trees), nil
 }
 
 // Poll refreshes on an interval until ctx ends.
@@ -529,22 +496,37 @@ func samePanes(a, b *jsonapi.Snapshot) bool {
 const watchSettle = 8 * time.Millisecond
 
 func (b *Backend) snapshot() *jsonapi.Snapshot {
+	if s := b.indexed(); s != nil {
+		return s.Snapshot
+	}
+	return nil
+}
+
+func (b *Backend) indexed() *snapshotIndex {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.snap
 }
 
-// current is the snapshot that session.view and session.list read. While
+// currentIndex is the snapshot that session.view and session.list read. While
 // Watch is subscribed it is the last refresh's, which Herdr's events keep up
 // to date and which matches the revisions clients were told; a session.snapshot
 // costs Herdr about 2 ms at 120 panes. Without the subscription it refreshes
 // first, so the snapshot and the tracker stay in step.
-func (b *Backend) current(ctx context.Context) (*jsonapi.Snapshot, error) {
-	if s := b.snapshot(); s != nil && b.watching.Load() {
+func (b *Backend) currentIndex(ctx context.Context) (*snapshotIndex, error) {
+	if s := b.indexed(); s != nil && b.watching.Load() {
 		return s, nil
 	}
 	if err := b.Refresh(ctx); err != nil {
 		return nil, err
 	}
-	return b.snapshot(), nil
+	return b.indexed(), nil
+}
+
+func (b *Backend) current(ctx context.Context) (*jsonapi.Snapshot, error) {
+	s, err := b.currentIndex(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.Snapshot, nil
 }

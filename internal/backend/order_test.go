@@ -71,3 +71,38 @@ func TestStepIdx(t *testing.T) {
 		}
 	}
 }
+
+// For every ordering of six sessions, compare with exhaustive enumeration.
+// Try earlier items first so ties select the same move events as before.
+func TestLongestRisingTies(t *testing.T) {
+	ids := []string{"a", "b", "c", "d", "e", "f"}
+	pos := map[string]int{"a": 0, "b": 1, "c": 2, "d": 3, "e": 4, "f": 5}
+	var permute func(int)
+	permute = func(i int) {
+		if i < len(ids) {
+			for j := i; j < len(ids); j++ {
+				ids[i], ids[j] = ids[j], ids[i]
+				permute(i + 1)
+				ids[i], ids[j] = ids[j], ids[i]
+			}
+			return
+		}
+		var best []string
+		for mask := 1<<len(ids) - 1; mask > 0; mask-- {
+			var run []string
+			for j, id := range ids {
+				if mask&(1<<(len(ids)-1-j)) != 0 {
+					run = append(run, id)
+				}
+			}
+			if len(run) > len(best) && slices.IsSorted(run) {
+				best = run
+			}
+		}
+		got := slices.Sorted(maps.Keys(LongestRising(ids, pos)))
+		if !slices.Equal(got, best) {
+			t.Fatalf("order %v: kept %v, want %v", ids, got, best)
+		}
+	}
+	permute(0)
+}

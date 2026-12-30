@@ -73,26 +73,24 @@ func (b *Backend) view(ctx context.Context, sessionID string) (*backend.View, er
 		return nil, err
 	}
 	watching := b.watching.Load()
-	s, err := b.current(ctx)
+	s, err := b.currentIndex(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if watching && workspace(s, wid) == nil {
+	if watching && s.byID[wid] == nil {
 		if err := b.Refresh(ctx); err != nil {
 			return nil, err
 		}
-		s = b.snapshot()
+		s = b.indexed()
 	}
-	if s == nil || workspace(s, wid) == nil {
+	ws := s.byID[wid]
+	if ws == nil {
 		return nil, rex.NewError("session_not_found", "unknown session "+sessionID, 404)
 	}
 	// The snapshot may be the last refresh's, and Herdr may have closed a
 	// tab or changed its panes since; the next refresh reports that.
 	trees := map[string]*jsonapi.LayoutNode{}
-	for _, t := range s.Tabs {
-		if t.WorkspaceID != wid {
-			continue
-		}
+	for _, t := range ws.tabs {
 		l, err := b.H.Layout(ctx, t.ID)
 		if he := (*jsonapi.Error)(nil); errors.As(err, &he) && he.Code == "layout_not_found" {
 			continue
@@ -103,9 +101,9 @@ func (b *Backend) view(ctx context.Context, sessionID string) (*backend.View, er
 		trees[t.ID] = l
 	}
 	b.mu.Lock()
-	m := b.modelLocked(s, trees)
+	session := b.sessionLocked(s, ws, trees)
 	b.mu.Unlock()
-	v, _ := b.track.View(m, sessionID)
+	v, _ := b.track.View(backend.NewModel([]backend.ModelSession{session}), sessionID)
 	if v.Revision == 0 { // before the refresh that tells Rex of the workspace
 		v.Revision = b.track.NextRev()
 	}

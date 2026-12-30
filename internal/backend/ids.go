@@ -16,23 +16,35 @@ type IDs struct {
 	// hosts that report the same host id.
 	HostID string
 
-	host uuid.UUID
-	mu   sync.RWMutex
-	rev  map[string]string
+	host    uuid.UUID
+	mu      sync.RWMutex
+	rev     map[string]string
+	forward map[objectID]string
 }
+
+type objectID struct{ kind, native string }
 
 // NewIDs gives the ids of the server named host, such as the absolute path
 // of its socket.
 func NewIDs(host string) *IDs {
 	h := uuid.NewSHA1(idNamespace, []byte("host/"+host))
-	return &IDs{HostID: h.String(), host: h, rev: map[string]string{}}
+	return &IDs{HostID: h.String(), host: h, rev: map[string]string{}, forward: map[objectID]string{}}
 }
 
 // Rex returns the Rex id of the native object of a kind, such as "block".
 func (i *IDs) Rex(kind, native string) string {
-	id := kind + ":" + uuid.NewSHA1(i.host, []byte(kind+"/"+native)).String()
+	// A refresh looks up the same objects for the layout, blocks and events.
+	key := objectID{kind, native}
+	i.mu.RLock()
+	id, ok := i.forward[key]
+	i.mu.RUnlock()
+	if ok {
+		return id
+	}
+	id = kind + ":" + uuid.NewSHA1(i.host, []byte(kind+"/"+native)).String()
 	i.mu.Lock()
 	i.rev[id] = native
+	i.forward[key] = id
 	i.mu.Unlock()
 	return id
 }

@@ -20,7 +20,7 @@ import (
 // fakeHerdr serves the parts of Herdr's JSON API and direct terminal
 // protocol that the bridge uses, from state the test edits.
 type fakeHerdr struct {
-	t   *testing.T
+	t   testing.TB
 	api string // the API socket; the client socket sits beside it
 
 	mu       sync.Mutex
@@ -55,7 +55,7 @@ type fakeState struct {
 	procIDs     []string                                     // the pane of each pane.process_info call
 }
 
-func newFakeHerdr(t *testing.T) *fakeHerdr {
+func newFakeHerdr(t testing.TB) *fakeHerdr {
 	t.Helper()
 	dir, err := os.MkdirTemp("/tmp", "hxf") // Unix socket paths are short on macOS
 	if err != nil {

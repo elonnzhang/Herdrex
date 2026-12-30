@@ -1052,3 +1052,19 @@ func TestTypedErrors(t *testing.T) {
 	r, err := cl.PaneRead(ctx, PaneReadParams{PaneID: "w1:p1", Source: "visible"})
 	check("PaneRead", err, r == nil)
 }
+
+func TestReadLineBoundaries(t *testing.T) {
+	for _, size := range []int{0, 15, 16, 17, 32, 48, 4096, 8193} {
+		data := strings.Repeat("x", size) + "\n"
+		r := bufio.NewReaderSize(strings.NewReader(data+"next\npartial"), 16)
+		for _, want := range []string{data, "next\n"} {
+			got, err := readLine(r, "pane.read")
+			if err != nil || string(got) != want {
+				t.Fatalf("size %d: got %q, %v", size, got, err)
+			}
+		}
+		if got, err := readLine(r, "pane.read"); err != io.EOF || string(got) != "partial" {
+			t.Fatalf("truncated line: %q, %v", got, err)
+		}
+	}
+}
