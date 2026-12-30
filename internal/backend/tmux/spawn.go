@@ -214,6 +214,90 @@ func spawnParams(spec spawnSpec) tmuxctl.SpawnParams {
 	return p
 }
 
+func (b *Backend) rexEnvEnabled() bool { return len(b.Listeners) > 0 }
+
+func (b *Backend) rexServer() string {
+	if b.Files != nil {
+		return backend.RemoteRexServer(b.Listeners)
+	}
+	return backend.LocalRexServer(b.Listeners)
+}
+
+func (b *Backend) spawnSession(ctx context.Context, np tmuxctl.SpawnParams) (tmuxctl.SpawnResult, error) {
+	if !b.rexEnvEnabled() {
+		return b.D.NewSession(ctx, np)
+	}
+	preSID := b.IDs.NewRex("session")
+	preBID := b.IDs.NewRex("block")
+	np.Env = backend.InjectRexEnv(np.Env, backend.RexEnv{
+		Server:     b.rexServer(),
+		SessionID:  preSID,
+		BlockID:    preBID,
+		ProgramVer: b.Version,
+	})
+	b.transferMu.Lock()
+	res, err := b.D.NewSession(ctx, np)
+	if err == nil {
+		b.IDs.Bind("session", res.SessionID, preSID)
+		b.IDs.Bind("block", res.PaneID, preBID)
+	}
+	b.transferMu.Unlock()
+	if err != nil {
+		return res, err
+	}
+	_ = b.D.SetOption(ctx, "session", res.SessionID, "@rex_session_id", preSID)
+	_ = b.D.SetOption(ctx, "pane", res.PaneID, "@rex_block_id", preBID)
+	return res, nil
+}
+
+func (b *Backend) spawnWindow(ctx context.Context, sessionID string, np tmuxctl.SpawnParams) (tmuxctl.SpawnResult, error) {
+	if !b.rexEnvEnabled() || sessionID == "" {
+		return b.D.NewWindow(ctx, np)
+	}
+	preBID := b.IDs.NewRex("block")
+	np.Env = backend.InjectRexEnv(np.Env, backend.RexEnv{
+		Server:     b.rexServer(),
+		SessionID:  sessionID,
+		BlockID:    preBID,
+		ProgramVer: b.Version,
+	})
+	b.transferMu.Lock()
+	res, err := b.D.NewWindow(ctx, np)
+	if err == nil {
+		b.IDs.Bind("block", res.PaneID, preBID)
+	}
+	b.transferMu.Unlock()
+	if err != nil {
+		return res, err
+	}
+	_ = b.D.SetOption(ctx, "pane", res.PaneID, "@rex_block_id", preBID)
+	return res, nil
+}
+
+func (b *Backend) spawnSplit(ctx context.Context, sessionID string, np tmuxctl.SpawnParams) (tmuxctl.SpawnResult, error) {
+	if !b.rexEnvEnabled() || sessionID == "" {
+		return b.D.SplitWindow(ctx, np)
+	}
+	preBID := b.IDs.NewRex("block")
+	np.Env = backend.InjectRexEnv(np.Env, backend.RexEnv{
+		Server:     b.rexServer(),
+		SessionID:  sessionID,
+		BlockID:    preBID,
+		ProgramVer: b.Version,
+	})
+	b.transferMu.Lock()
+	res, err := b.D.SplitWindow(ctx, np)
+	if err == nil {
+		b.IDs.Bind("block", res.PaneID, preBID)
+	}
+	b.transferMu.Unlock()
+	if err != nil {
+		return res, err
+	}
+	_ = b.D.SetOption(ctx, "pane", res.PaneID, "@rex_block_id", preBID)
+	return res, nil
+}
+
 // fillLayout populates a Rex layout from the pane addr, which takes the first
 // block, splitting off the others. It returns the Rex ids of the blocks in
 // layout order, the pairs of panes each split separates, and the spawn specs
@@ -221,7 +305,7 @@ func spawnParams(spec spawnSpec) tmuxctl.SpawnParams {
 // that the caller can undo them: the second pane of each pair is one it split
 // off. Every spec a failed fill made has its viewer items manifest removed
 // before it returns.
-func (b *Backend) fillLayout(ctx context.Context, c *server.Client, addr string, n backend.P, fallbackCWD string) (blocks []string, pairs [][2]string, specs []spawnSpec, err error) {
+func (b *Backend) fillLayout(ctx context.Context, c *server.Client, sessionID, addr string, n backend.P, fallbackCWD string) (blocks []string, pairs [][2]string, specs []spawnSpec, err error) {
 	defer func() {
 		if err != nil {
 			for _, spec := range specs {
@@ -268,17 +352,17 @@ func (b *Backend) fillLayout(ctx context.Context, c *server.Client, addr string,
 	p.TargetPane = addr
 	p.Horizontal = sp.Str("direction") == "horizontal"
 	p.Percent = splitPercent(ratio, "after")
-	res, err := b.D.SplitWindow(ctx, p)
+	res, err := b.spawnSplit(ctx, sessionID, p)
 	if err != nil {
 		return nil, nil, []spawnSpec{spec}, tmuxError(err)
 	}
 	pairs = [][2]string{{addr, res.PaneID}}
 	specs = []spawnSpec{spec}
-	first, p1, s1, ferr := b.fillLayout(ctx, c, addr, sp.Obj("before"), fallbackCWD)
+	first, p1, s1, ferr := b.fillLayout(ctx, c, sessionID, addr, sp.Obj("before"), fallbackCWD)
 	if ferr != nil {
 		return first, append(pairs, p1...), append(specs, s1...), ferr
 	}
-	second, p2, s2, serr := b.fillLayout(ctx, c, res.PaneID, sp.Obj("after"), fallbackCWD)
+	second, p2, s2, serr := b.fillLayout(ctx, c, sessionID, res.PaneID, sp.Obj("after"), fallbackCWD)
 	pairs = append(pairs, p1...)
 	pairs = append(pairs, p2...)
 	specs = append(specs, s1...)

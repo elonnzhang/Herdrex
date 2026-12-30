@@ -16,7 +16,7 @@ func TestRollbackSpawnsCleansUpAfterCancelledContext(t *testing.T) {
 	if err := b.Refresh(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	addr, err := b.spawnTerminal(t.Context(), "", spawnSpec{cwd: "/tmp", argv: []string{"sh"}}, nil)
+	addr, err := b.spawnTerminal(t.Context(), "", "", spawnSpec{cwd: "/tmp", argv: []string{"sh"}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

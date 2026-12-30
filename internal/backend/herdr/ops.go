@@ -157,13 +157,12 @@ func hCreate(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (an
 	if l := p.Str("label"); l != "" {
 		params["label"] = l
 	}
+	var env map[string]any
 	if len(specs) > 0 {
 		if cwd := leafCWD(specs[0].layout); cwd != "" {
 			params["cwd"] = cwd
 		}
-		if env := b.leafEnv(specs[0].layout); len(env) > 0 {
-			params["env"] = env
-		}
+		env = b.leafEnv(specs[0].layout)
 	}
 	var r struct {
 		Workspace jsonapi.Workspace `json:"workspace"`
@@ -175,12 +174,35 @@ func hCreate(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (an
 		first = specs[0].layout
 	}
 	rootPane, err := b.madeWith(ctx, first, func() (string, error) {
+		if b.rexEnvEnabled() && !isViewerLayout(first) {
+			preSID := b.IDs.NewRex("session")
+			preBID := b.IDs.NewRex("block")
+			params["env"] = backend.InjectRexEnvAny(env, backend.RexEnv{
+				Server:     b.rexServer(),
+				SessionID:  preSID,
+				BlockID:    preBID,
+				ProgramVer: b.Version,
+			})
+			b.refreshMu.Lock()
+			err := b.call(ctx, "workspace.create", params, &r)
+			if err == nil {
+				b.IDs.Bind("session", r.Workspace.ID, preSID)
+				b.IDs.Bind("block", r.Root.ID, preBID)
+			}
+			b.refreshMu.Unlock()
+			return r.Root.ID, err
+		}
+		if len(env) > 0 {
+			params["env"] = env
+		}
 		err := b.call(ctx, "workspace.create", params, &r)
 		return r.Root.ID, err
 	})
 	if err != nil {
 		if r.Workspace.ID != "" {
 			_ = b.call(ctx, "workspace.close", map[string]any{"workspace_id": r.Workspace.ID}, nil)
+			b.IDs.Unbind("session", r.Workspace.ID)
+			b.IDs.Unbind("block", r.Root.ID)
 		}
 		return nil, err
 	}
@@ -204,6 +226,11 @@ func hCreate(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (an
 	var createdPanes, createdBlocks, allBlocks []string
 	rollback := func() {
 		_ = b.call(ctx, "workspace.close", map[string]any{"workspace_id": r.Workspace.ID}, nil)
+		b.IDs.Unbind("session", r.Workspace.ID)
+		b.IDs.Unbind("block", r.Root.ID)
+		for _, p := range createdPanes {
+			b.IDs.Unbind("block", p)
+		}
 		b.rollbackBlocks(createdBlocks)
 	}
 	if specs[0].label != "" {
@@ -212,7 +239,7 @@ func hCreate(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (an
 			return nil, err
 		}
 	}
-	blocks0, err := b.fillTracked(ctx, c, rootPane, specs[0].layout, &createdPanes, &createdBlocks)
+	blocks0, err := b.fillTracked(ctx, c, sid, rootPane, specs[0].layout, &createdPanes, &createdBlocks)
 	if err != nil {
 		rollback()
 		return nil, err
@@ -227,22 +254,22 @@ func hCreate(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (an
 		if cwd := leafCWD(spec.layout); cwd != "" {
 			tp["cwd"] = cwd
 		}
-		if env := b.leafEnv(spec.layout); len(env) > 0 {
-			tp["env"] = env
-		}
-		var tr struct {
-			Tab  jsonapi.Tab  `json:"tab"`
-			Root jsonapi.Pane `json:"root_pane"`
-		}
+		var tr tabCreateResult
 		tabRoot, err := b.madeWith(ctx, spec.layout, func() (string, error) {
-			err := b.call(ctx, "tab.create", tp, &tr)
+			tabSID := sid
+			if isViewerLayout(spec.layout) {
+				tabSID = ""
+			}
+			var err error
+			tr, err = b.createTab(ctx, tabSID, tp, b.leafEnv(spec.layout))
 			return tr.Root.ID, err
 		})
 		if err != nil {
 			rollback()
 			return nil, err
 		}
-		blocks, err := b.fillTracked(ctx, c, tabRoot, spec.layout, &createdPanes, &createdBlocks)
+		createdPanes = append(createdPanes, tabRoot)
+		blocks, err := b.fillTracked(ctx, c, sid, tabRoot, spec.layout, &createdPanes, &createdBlocks)
 		if err != nil {
 			rollback()
 			return nil, err
@@ -312,27 +339,32 @@ func hNewWindow(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) 
 	if cwd := leafCWD(layout); cwd != "" {
 		params["cwd"] = cwd
 	}
-	if env := b.leafEnv(layout); len(env) > 0 {
-		params["env"] = env
-	}
-	var r struct {
-		Tab  jsonapi.Tab  `json:"tab"`
-		Root jsonapi.Pane `json:"root_pane"`
-	}
+	sid := b.IDs.Rex("session", w)
+	var r tabCreateResult
 	root, err := b.madeWith(ctx, layout, func() (string, error) {
-		err := b.call(ctx, "tab.create", params, &r)
+		tabSID := sid
+		if isViewerLayout(layout) {
+			tabSID = ""
+		}
+		var err error
+		r, err = b.createTab(ctx, tabSID, params, b.leafEnv(layout))
 		return r.Root.ID, err
 	})
 	if err != nil {
 		if r.Tab.ID != "" {
 			_ = b.call(ctx, "tab.close", map[string]any{"tab_id": r.Tab.ID}, nil)
+			b.IDs.Unbind("block", r.Root.ID)
 		}
 		return nil, err
 	}
 	var createdPanes, createdBlocks []string
-	blocks, err := b.fillTracked(ctx, c, root, layout, &createdPanes, &createdBlocks)
+	blocks, err := b.fillTracked(ctx, c, sid, root, layout, &createdPanes, &createdBlocks)
 	if err != nil {
 		_ = b.call(ctx, "tab.close", map[string]any{"tab_id": r.Tab.ID}, nil)
+		for _, p := range createdPanes {
+			b.IDs.Unbind("block", p)
+		}
+		b.IDs.Unbind("block", r.Root.ID)
 		b.rollbackBlocks(createdBlocks)
 		return nil, err
 	}
@@ -465,6 +497,49 @@ func (b *Backend) leafEnv(n backend.P) map[string]any {
 	return env
 }
 
+func isViewerLayout(n backend.P) bool {
+	return n != nil && backend.FirstBlockNode(n).Str("flavor") == rex.ViewerFlavor
+}
+
+func (b *Backend) rexEnvEnabled() bool { return len(b.Listeners) > 0 }
+
+func (b *Backend) rexServer() string {
+	if b.Files != nil {
+		return backend.RemoteRexServer(b.Listeners)
+	}
+	return backend.LocalRexServer(b.Listeners)
+}
+
+type tabCreateResult struct {
+	Tab  jsonapi.Tab  `json:"tab"`
+	Root jsonapi.Pane `json:"root_pane"`
+}
+
+func (b *Backend) createTab(ctx context.Context, sessionID string, params, env map[string]any) (tabCreateResult, error) {
+	var r tabCreateResult
+	if b.rexEnvEnabled() && sessionID != "" {
+		preBID := b.IDs.NewRex("block")
+		params["env"] = backend.InjectRexEnvAny(env, backend.RexEnv{
+			Server:     b.rexServer(),
+			SessionID:  sessionID,
+			BlockID:    preBID,
+			ProgramVer: b.Version,
+		})
+		b.refreshMu.Lock()
+		err := b.call(ctx, "tab.create", params, &r)
+		if err == nil {
+			b.IDs.Bind("block", r.Root.ID, preBID)
+		}
+		b.refreshMu.Unlock()
+		return r, err
+	}
+	if len(env) > 0 {
+		params["env"] = env
+	}
+	err := b.call(ctx, "tab.create", params, &r)
+	return r, err
+}
+
 // rollbackBlocks drops what the backend and Common recorded for blocks
 // whose creation failed.
 func (b *Backend) rollbackBlocks(blocks []string) {
@@ -476,6 +551,9 @@ func (b *Backend) rollbackBlocks(blocks []string) {
 	}
 	b.mu.Unlock()
 	for _, id := range blocks {
+		if native, ok := b.IDs.Native(id); ok {
+			b.IDs.Unbind("block", native)
+		}
 		b.ForgetBlock(id)
 	}
 }
@@ -483,7 +561,7 @@ func (b *Backend) rollbackBlocks(blocks []string) {
 // fillTracked builds a checked layout in the space of pane, recording every
 // newly split Herdr pane in createdPanes and every touched Rex block ID in
 // createdBlocks so callers can roll back on mid-flight error.
-func (b *Backend) fillTracked(ctx context.Context, c *rexsvr.Client, pane string, n backend.P, createdPanes, createdBlocks *[]string) ([]string, error) {
+func (b *Backend) fillTracked(ctx context.Context, c *rexsvr.Client, sessionID, pane string, n backend.P, createdPanes, createdBlocks *[]string) ([]string, error) {
 	if blk := n.Obj("block"); blk != nil {
 		if l := strings.TrimSpace(blk.Str("label")); l != "" {
 			if err := b.call(ctx, "pane.rename", map[string]any{"pane_id": pane, "label": l}, nil); err != nil {
@@ -528,24 +606,29 @@ func (b *Backend) fillTracked(ctx context.Context, c *rexsvr.Client, pane string
 	if r, ok := sp["ratio"].(float64); ok {
 		ratio = r
 	}
-	other, err := b.madeWith(ctx, sp.Obj("after"), func() (string, error) {
-		return b.splitPane(ctx, pane, sp.Str("direction"), ratio, leafCWD(sp.Obj("after")), b.leafEnv(sp.Obj("after")), false)
+	after := sp.Obj("after")
+	other, err := b.madeWith(ctx, after, func() (string, error) {
+		splitSID := sessionID
+		if isViewerLayout(after) {
+			splitSID = ""
+		}
+		return b.splitPane(ctx, splitSID, pane, sp.Str("direction"), ratio, leafCWD(after), b.leafEnv(after), false)
 	})
 	if err != nil {
 		return nil, err
 	}
 	*createdPanes = append(*createdPanes, other)
-	first, err := b.fillTracked(ctx, c, pane, sp.Obj("before"), createdPanes, createdBlocks)
+	first, err := b.fillTracked(ctx, c, sessionID, pane, sp.Obj("before"), createdPanes, createdBlocks)
 	if err != nil {
 		return nil, err
 	}
-	second, err := b.fillTracked(ctx, c, other, sp.Obj("after"), createdPanes, createdBlocks)
+	second, err := b.fillTracked(ctx, c, sessionID, other, sp.Obj("after"), createdPanes, createdBlocks)
 	return append(first, second...), err
 }
 
 // splitPane puts a new pane right of (horizontal) or below (vertical) pane.
 // Herdr's ratio, like Rex's, is the share of the first part.
-func (b *Backend) splitPane(ctx context.Context, pane, direction string, ratio float64, cwd string, env map[string]any, focus bool) (string, error) {
+func (b *Backend) splitPane(ctx context.Context, sessionID, pane, direction string, ratio float64, cwd string, env map[string]any, focus bool) (string, error) {
 	dir := "down"
 	if direction == "horizontal" {
 		dir = "right"
@@ -554,11 +637,27 @@ func (b *Backend) splitPane(ctx context.Context, pane, direction string, ratio f
 	if cwd != "" {
 		params["cwd"] = cwd
 	}
-	if len(env) > 0 {
-		params["env"] = env
-	}
 	var r struct {
 		Pane jsonapi.Pane `json:"pane"`
+	}
+	if b.rexEnvEnabled() && sessionID != "" {
+		preBID := b.IDs.NewRex("block")
+		params["env"] = backend.InjectRexEnvAny(env, backend.RexEnv{
+			Server:     b.rexServer(),
+			SessionID:  sessionID,
+			BlockID:    preBID,
+			ProgramVer: b.Version,
+		})
+		b.refreshMu.Lock()
+		err := b.call(ctx, "pane.split", params, &r)
+		if err == nil {
+			b.IDs.Bind("block", r.Pane.ID, preBID)
+		}
+		b.refreshMu.Unlock()
+		return r.Pane.ID, err
+	}
+	if len(env) > 0 {
+		params["env"] = env
 	}
 	err := b.call(ctx, "pane.split", params, &r)
 	return r.Pane.ID, err
@@ -702,8 +801,13 @@ func hNewSplit(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (
 		w := b.currentWorkspace(ctx, anchor.WorkspaceID)
 		needTabFocus = w != nil && w.ActiveTabID != anchor.TabID
 	}
+	sid := b.IDs.Rex("session", anchor.WorkspaceID)
 	pane, err := b.madeWith(ctx, layout, func() (string, error) {
-		return b.splitPane(ctx, anchor.ID, p.Str("direction"), ratio, leafCWD(layout), b.leafEnv(layout), focus)
+		splitSID := sid
+		if isViewerLayout(layout) {
+			splitSID = ""
+		}
+		return b.splitPane(ctx, splitSID, anchor.ID, p.Str("direction"), ratio, leafCWD(layout), b.leafEnv(layout), focus)
 	})
 	if err != nil {
 		return nil, err
@@ -713,6 +817,7 @@ func hNewSplit(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (
 	rollback := func() {
 		for _, p := range slices.Backward(createdPanes) {
 			_ = b.call(ctx, "pane.close", map[string]any{"pane_id": p}, nil)
+			b.IDs.Unbind("block", p)
 		}
 		b.rollbackBlocks(createdBlocks)
 	}
@@ -726,7 +831,7 @@ func hNewSplit(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (
 			return nil, err
 		}
 	}
-	blocks, err := b.fillTracked(ctx, c, pane, layout, &createdPanes, &createdBlocks)
+	blocks, err := b.fillTracked(ctx, c, sid, pane, layout, &createdPanes, &createdBlocks)
 	if err != nil {
 		rollback()
 		return nil, err
@@ -1291,7 +1396,7 @@ func (b *Backend) swapPanesCrossTab(ctx context.Context, tabA, a string, layoutA
 
 	// Both tabs hold a single pane: split a temporary pane in tabA so neither
 	// tab closes while its pane moves out.
-	tmp, err := b.splitPane(ctx, a, "horizontal", 0.5, "", nil, false)
+	tmp, err := b.splitPane(ctx, "", a, "horizontal", 0.5, "", nil, false)
 	if err != nil {
 		return err
 	}

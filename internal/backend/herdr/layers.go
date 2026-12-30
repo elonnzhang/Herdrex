@@ -591,8 +591,13 @@ func hNewLayer(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (
 		reZoom()
 		return nil, rex.NewError("conflict", "window has no blocks", 409)
 	}
+	sid := b.IDs.Rex("session", ws)
 	pane, err := b.madeWith(ctx, layout, func() (string, error) {
-		return b.splitPane(ctx, anchor, "horizontal", 0.5, cwd, b.leafEnv(layout), false)
+		splitSID := sid
+		if isViewerLayout(layout) {
+			splitSID = ""
+		}
+		return b.splitPane(ctx, splitSID, anchor, "horizontal", 0.5, cwd, b.leafEnv(layout), false)
 	})
 	if err != nil {
 		reZoom()
@@ -611,12 +616,14 @@ func hNewLayer(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (
 		b.unfloat(tab, pane)
 		for _, p := range slices.Backward(createdPanes) {
 			_ = b.call(ctx, "pane.close", map[string]any{"pane_id": p}, nil)
+			b.IDs.Unbind("block", p)
 		}
 		_ = b.call(ctx, "pane.close", map[string]any{"pane_id": pane}, nil)
+		b.IDs.Unbind("block", pane)
 		b.rollbackBlocks(createdBlocks)
 		reZoom()
 	}
-	blocks, err := b.fillTracked(ctx, c, pane, layout, &createdPanes, &createdBlocks)
+	blocks, err := b.fillTracked(ctx, c, sid, pane, layout, &createdPanes, &createdBlocks)
 	if err != nil {
 		rollback()
 		return nil, err

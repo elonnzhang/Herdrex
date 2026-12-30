@@ -54,6 +54,7 @@ func (b *Backend) forgetClosed(prev, cur *World) {
 	}
 	var deadBlocks []string
 	var deadAddrs []string
+	var deadSess []string
 	var movedAddrs []string
 	b.mu.Lock()
 	for addr := range prev.ByAddr {
@@ -71,12 +72,21 @@ func (b *Backend) forgetClosed(prev, cur *World) {
 		delete(b.statuses, addr)
 		delete(b.foregrounds, addr)
 	}
+	for sk := range prev.BySess {
+		if cur.BySess[sk] == nil {
+			deadSess = append(deadSess, sk)
+		}
+	}
 	b.mu.Unlock()
 	for _, addr := range movedAddrs {
 		b.evictMonitor(addr)
 	}
 	for _, addr := range deadAddrs {
 		b.notifyPane(addr, notice{kind: noticeClosed})
+		b.IDs.Unbind("block", addr)
+	}
+	for _, sk := range deadSess {
+		b.IDs.Unbind("session", sk)
 	}
 	for _, block := range deadBlocks {
 		b.ForgetBlock(block)

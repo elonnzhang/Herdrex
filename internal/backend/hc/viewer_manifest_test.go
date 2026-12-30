@@ -63,7 +63,7 @@ func TestFailedViewerSpawnRemovesItemsFile(t *testing.T) {
 	bad := hcctl.NewSocketClient(filepath.Join(filepath.Dir(r.b.ViewerDir), "missing.sock"))
 	defer func() { _ = bad.Close() }()
 	r.b.HC = bad
-	_, _, err := r.b.spawnTerminalFull(t.Context(), "", spec, nil)
+	_, _, err := r.b.spawnTerminalFull(t.Context(), "", "", spec, nil)
 	r.b.HC = oldHC
 	if err == nil {
 		t.Fatal("spawning a viewer with unreachable hc succeeded")

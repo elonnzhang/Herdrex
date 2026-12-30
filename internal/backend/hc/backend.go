@@ -458,6 +458,18 @@ func (b *Backend) refreshAfter(ctx context.Context, t time.Duration) error {
 	}
 	world := Resolve(list.Terminals, machines, b.ScopeMachine, b.homeDir(), localGit, b.viewerSocket)
 	b.asked = asked
+	for _, s := range world.Sessions {
+		for _, win := range s.Windows {
+			for _, blk := range win.Blocks {
+				if bid := blk.Terminal.Labels["rex.block_id"]; bid != "" {
+					b.IDs.Bind("block", blk.Addr, bid)
+				}
+				if sid := blk.Terminal.Labels["rex.session_id"]; sid != "" {
+					b.IDs.Bind("session", s.Key, sid)
+				}
+			}
+		}
+	}
 
 	exits := b.exits(ctx, prev, world)
 	// Read each new local process's paths and ancestors before the lock, so

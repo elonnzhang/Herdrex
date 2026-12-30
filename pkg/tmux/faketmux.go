@@ -852,7 +852,7 @@ func (f *FakeServer) Snapshot(context.Context) (Snapshot, error) {
 	defer f.mu.Unlock()
 	snap := Snapshot{Host: f.Host, SessionOrder: parseSessionOrder(f.serverOpts["@rex_session_order"])}
 	for _, s := range f.sessions {
-		snap.Sessions = append(snap.Sessions, Session{ID: s.id, Name: s.name, Created: s.created, RexLabel: s.opts["@rex_session_label"], RexSyncedName: s.opts["@rex_synced_name"]})
+		snap.Sessions = append(snap.Sessions, Session{ID: s.id, Name: s.name, Created: s.created, RexLabel: s.opts["@rex_session_label"], RexSyncedName: s.opts["@rex_synced_name"], RexSessionID: s.opts["@rex_session_id"]})
 		for i, wid := range s.windows {
 			w := f.windows[wid]
 			full := cellGeom{0, 0, w.w, w.h}
@@ -870,7 +870,7 @@ func (f *FakeServer) Snapshot(context.Context) (Snapshot, error) {
 					ID: pid, SessionID: s.id, WindowID: w.id, Index: pi, Active: w.active == pid, Width: g.w, Height: g.h, Left: g.x, Top: g.y,
 					Title: p.title, CurrentPath: p.cwd, StartCommand: strings.Join(p.argv, " "), PID: p.pid, CurrentCommand: p.command,
 					AlternateOn: p.capture.AlternateOn, BracketPaste: p.capture.BracketPaste, MouseAny: p.capture.MouseAny,
-					RexLabel: p.opts["@rex_label"], FloatParent: p.opts["@rex_float_parent"], FloatLayer: p.opts["@rex_float_layer"],
+					RexLabel: p.opts["@rex_label"], RexBlockID: p.opts["@rex_block_id"], FloatParent: p.opts["@rex_float_parent"], FloatLayer: p.opts["@rex_float_layer"],
 					FloatBounds: p.opts["@rex_float_bounds"], FloatMinimized: p.opts["@rex_float_min"] == "1", FloatZ: z,
 					TTY: fakeTTY(pid),
 				})

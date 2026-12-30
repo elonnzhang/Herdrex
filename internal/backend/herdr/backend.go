@@ -256,7 +256,13 @@ func (b *Backend) forgetClosed(old, cur *snapshotIndex) {
 	for _, t := range cur.Tabs {
 		tabs[t.ID] = true
 	}
+	workspaces := map[string]bool{}
+	for _, w := range cur.Workspaces {
+		workspaces[w.ID] = true
+	}
 	var closedBlocks []string
+	var closedPanes []string
+	var closedWS []string
 	b.mu.Lock()
 	for _, p := range old.Panes {
 		if cur.byPane[p.ID] != nil {
@@ -264,6 +270,7 @@ func (b *Backend) forgetClosed(old, cur *snapshotIndex) {
 		}
 		block := b.IDs.Rex("block", p.ID)
 		closedBlocks = append(closedBlocks, block)
+		closedPanes = append(closedPanes, p.ID)
 		delete(b.fgs, block)
 		delete(b.ancestors, block)
 		delete(b.themes, block)
@@ -274,9 +281,20 @@ func (b *Backend) forgetClosed(old, cur *snapshotIndex) {
 		delete(b.wheel, p.ID)
 		delete(b.scrolled, p.ID)
 	}
+	for _, w := range old.Workspaces {
+		if !workspaces[w.ID] {
+			closedWS = append(closedWS, w.ID)
+		}
+	}
 	maps.DeleteFunc(b.drags, func(k dragKey, _ *drag) bool { return cur.byPane[k.pane] == nil })
 	maps.DeleteFunc(b.layoutCache, func(tab string, _ tree) bool { return !tabs[tab] })
 	b.mu.Unlock()
+	for _, p := range closedPanes {
+		b.IDs.Unbind("block", p)
+	}
+	for _, w := range closedWS {
+		b.IDs.Unbind("session", w)
+	}
 	for _, block := range closedBlocks {
 		b.ForgetBlock(block)
 	}

@@ -177,6 +177,8 @@ func (b *Backend) sendStatusChanges(prev, cur *World) {
 func (b *Backend) forgetClosed(prev, cur *World) {
 	docChanged := false
 	var deadBlocks []string
+	var deadAddrs []string
+	var deadSess []string
 	b.mu.Lock()
 	for addr := range prev.ByAddr {
 		if cur.ByAddr[addr] != nil {
@@ -184,6 +186,7 @@ func (b *Backend) forgetClosed(prev, cur *World) {
 		}
 		block := b.IDs.Rex("block", addr)
 		deadBlocks = append(deadBlocks, block)
+		deadAddrs = append(deadAddrs, addr)
 		delete(b.themes, block)
 		delete(b.sizes, block)
 		delete(b.statuses, addr)
@@ -192,6 +195,7 @@ func (b *Backend) forgetClosed(prev, cur *World) {
 		if cur.BySess[sk] != nil {
 			continue
 		}
+		deadSess = append(deadSess, sk)
 		if _, had := b.winOrd[sk]; had {
 			delete(b.winOrd, sk)
 			docChanged = true
@@ -206,6 +210,12 @@ func (b *Backend) forgetClosed(prev, cur *World) {
 		}
 	}
 	b.mu.Unlock()
+	for _, addr := range deadAddrs {
+		b.IDs.Unbind("block", addr)
+	}
+	for _, sk := range deadSess {
+		b.IDs.Unbind("session", sk)
+	}
 	for _, block := range deadBlocks {
 		b.ForgetBlock(block)
 	}

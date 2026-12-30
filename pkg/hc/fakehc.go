@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -41,6 +42,7 @@ type fakeViewer struct {
 
 type fakeTerm struct {
 	term          Terminal
+	env           map[string]string
 	outliveParent bool
 	noNotify      bool
 	history       []string
@@ -259,6 +261,17 @@ func (fs *FakeServer) UpdateTerminal(addr string, fn func(*Terminal)) {
 	if ft != nil {
 		fs.emitEvent("terminal.updated", addr)
 	}
+}
+
+// TermEnv returns a copy of the environment map passed to terminal.run for addr.
+func (fs *FakeServer) TermEnv(addr string) map[string]string {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	ft := fs.terms[addr]
+	if ft == nil {
+		return nil
+	}
+	return maps.Clone(ft.env)
 }
 
 // WriteOutput sends live VT bytes to all attached viewers of addr.
@@ -725,6 +738,7 @@ func (fs *FakeServer) handleRPC(fc *fakeConn, payload []byte) {
 		}
 		fs.terms[addr] = &fakeTerm{
 			term:          t,
+			env:           maps.Clone(p.Env),
 			outliveParent: p.OutliveParent,
 			noNotify:      p.NoNotify,
 			cols:          cols,

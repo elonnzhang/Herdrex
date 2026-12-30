@@ -26,6 +26,7 @@ type Session struct {
 	Attached      int
 	RexLabel      string // @rex_session_label
 	RexSyncedName string // @rex_synced_name: the name RexLabel was set for
+	RexSessionID  string // @rex_session_id
 }
 
 // Window is a tmux window.
@@ -69,6 +70,7 @@ type Pane struct {
 	MouseAll       bool
 	InMode         bool
 	RexLabel       string // @rex_label
+	RexBlockID     string // @rex_block_id
 	FloatParent    string // @rex_float_parent
 	FloatLayer     string // @rex_float_layer
 	FloatBounds    string // @rex_float_bounds

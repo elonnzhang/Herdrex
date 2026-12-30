@@ -219,8 +219,17 @@ func (b *Backend) defaultCWD(machine string) string {
 	return home
 }
 
-func (b *Backend) spawnTerminal(ctx context.Context, machine string, spec spawnSpec, labels map[string]string) (string, error) {
-	addr, _, err := b.spawnTerminalFull(ctx, machine, spec, labels)
+func (b *Backend) rexEnvEnabled() bool { return len(b.Listeners) > 0 }
+
+func (b *Backend) rexServer(machine string) string {
+	if b.Files != nil || machine != "" {
+		return backend.RemoteRexServer(b.Listeners)
+	}
+	return backend.LocalRexServer(b.Listeners)
+}
+
+func (b *Backend) spawnTerminal(ctx context.Context, machine, sessionID string, spec spawnSpec, labels map[string]string) (string, error) {
+	addr, _, err := b.spawnTerminalFull(ctx, machine, sessionID, spec, labels)
 	return addr, err
 }
 
@@ -259,7 +268,7 @@ func (b *Backend) killSpawned(ctx context.Context, addr string) {
 	}
 }
 
-func (b *Backend) spawnTerminalFull(ctx context.Context, machine string, spec spawnSpec, labels map[string]string) (addr, cwd string, err error) {
+func (b *Backend) spawnTerminalFull(ctx context.Context, machine, sessionID string, spec spawnSpec, labels map[string]string) (addr, cwd string, err error) {
 	if err := b.checkViewerMachine(spec, machine); err != nil {
 		removeViewerItems(spec)
 		return "", "", err
@@ -279,13 +288,29 @@ func (b *Backend) spawnTerminalFull(ctx context.Context, machine string, spec sp
 	if spec.size != nil {
 		initSize = &hcctl.InitialSize{Cols: spec.size.Cols, Rows: spec.size.Rows}
 	}
+	runLabels := maps.Clone(labels)
+	runEnv := spec.env
+	preBlockID := ""
+	if b.rexEnvEnabled() && spec.labels[labelFlavor] != rex.ViewerFlavor {
+		preBlockID = b.IDs.NewRex("block")
+		runEnv = backend.InjectRexEnv(runEnv, backend.RexEnv{
+			Server:     b.rexServer(machine),
+			SessionID:  sessionID,
+			BlockID:    preBlockID,
+			ProgramVer: b.Version,
+		})
+		if runLabels == nil {
+			runLabels = map[string]string{}
+		}
+		runLabels["rex.block_id"] = preBlockID
+	}
 	p := hcctl.RunParams{
 		On:       machine,
 		CWD:      runCWD,
 		Argv:     spec.argv,
 		Line:     spec.line,
-		Env:      spec.env,
-		Labels:   labels,
+		Env:      runEnv,
+		Labels:   runLabels,
 		NoParent: true,
 		NoNotify: true,
 		Wait:     false,
@@ -303,10 +328,14 @@ func (b *Backend) spawnTerminalFull(ctx context.Context, machine string, spec sp
 		removeViewerItems(spec)
 		return "", "", hcError(err)
 	}
-	return cmp.Or(res.Address, res.ID), res.CWD, nil
+	addr = cmp.Or(res.Address, res.ID)
+	if preBlockID != "" {
+		b.IDs.Bind("block", addr, preBlockID)
+	}
+	return addr, res.CWD, nil
 }
 
-func (b *Backend) fillLayout(ctx context.Context, c *server.Client, machine, winKey string, baseLabels map[string]string, addr string, n backend.P, fallbackCWD string, spawned *[]string) ([]string, [][2]string, error) {
+func (b *Backend) fillLayout(ctx context.Context, c *server.Client, machine, sessionID, winKey string, baseLabels map[string]string, addr string, n backend.P, fallbackCWD string, spawned *[]string) ([]string, [][2]string, error) {
 	if blk := n.Obj("block"); blk != nil {
 		if l := strings.TrimSpace(blk.Str("label")); l != "" {
 			if err := b.HC.SetLabels(ctx, addr, "rex.label="+l); err != nil {
@@ -342,7 +371,7 @@ func (b *Backend) fillLayout(ctx context.Context, c *server.Client, machine, win
 		ratio = r
 	}
 	afterSpec := b.leafSpawnSpec(ctx, sp.Obj("after"), fallbackCWD, machine)
-	other, err := b.spawnTerminal(ctx, machine, afterSpec, baseLabels)
+	other, err := b.spawnTerminal(ctx, machine, sessionID, afterSpec, baseLabels)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -354,11 +383,11 @@ func (b *Backend) fillLayout(ctx context.Context, c *server.Client, machine, win
 	b.mu.Unlock()
 
 	pairs := [][2]string{{addr, other}}
-	first, p1, err := b.fillLayout(ctx, c, machine, winKey, baseLabels, addr, sp.Obj("before"), fallbackCWD, spawned)
+	first, p1, err := b.fillLayout(ctx, c, machine, sessionID, winKey, baseLabels, addr, sp.Obj("before"), fallbackCWD, spawned)
 	if err != nil {
 		return nil, nil, err
 	}
-	second, p2, err := b.fillLayout(ctx, c, machine, winKey, baseLabels, other, sp.Obj("after"), fallbackCWD, spawned)
+	second, p2, err := b.fillLayout(ctx, c, machine, sessionID, winKey, baseLabels, other, sp.Obj("after"), fallbackCWD, spawned)
 	pairs = append(pairs, p1...)
 	pairs = append(pairs, p2...)
 	return append(first, second...), pairs, err
@@ -446,8 +475,10 @@ func (b *Backend) rollbackSpawns(ctx context.Context, rb spawnRollback) {
 	}
 	b.mu.Unlock()
 	for _, a := range rb.addrs {
+		block := b.IDs.Rex("block", a.addr)
 		b.killSpawned(cctx, a.addr)
-		b.ForgetBlock(b.IDs.Rex("block", a.addr))
+		b.IDs.Unbind("block", a.addr)
+		b.ForgetBlock(block)
 	}
 	_ = b.Refresh(cctx)
 }
@@ -702,7 +733,7 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 	w, _ := b.current(ctx)
 	rawLabel := strings.TrimSpace(backend.Val(p.Label))
 
-	var machine, rexSessionVal, customLabel, sessKey string
+	var machine, rexSessionVal, customLabel, sessKey, boundSessionID string
 	var preSpawnAddr, preSpawnWinToken, preSpawnWinKey, preSpawnCWD string
 	var preSpawnLabels map[string]string
 	reservedKey := ""
@@ -766,7 +797,11 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 		if specs[0].label != "" {
 			initLabels["rex.window_label"] = specs[0].label
 		}
-		addr0, retCWD, err := b.spawnTerminalFull(ctx, machine, sp0, initLabels)
+		if b.rexEnvEnabled() {
+			boundSessionID = b.IDs.NewRex("session")
+			initLabels["rex.session_id"] = boundSessionID
+		}
+		addr0, retCWD, err := b.spawnTerminalFull(ctx, machine, boundSessionID, sp0, initLabels)
 		if err != nil {
 			return nil, err
 		}
@@ -787,7 +822,14 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 		b.creatingSess[sessKey]++
 		reservedKey = sessKey
 		b.mu.Unlock()
+		if boundSessionID != "" {
+			b.IDs.Bind("session", sessKey, boundSessionID)
+		}
 		if err := b.HC.SetLabels(ctx, addr0, "rex.session="+rexSessionVal, "rex.creating="); err != nil {
+			if boundSessionID != "" {
+				b.IDs.Unbind("session", sessKey)
+			}
+			b.IDs.Unbind("block", addr0)
 			b.killSpawned(ctx, addr0)
 			return nil, hcError(err)
 		}
@@ -796,6 +838,9 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 		preSpawnLabels = map[string]string{
 			"rex.session": rexSessionVal,
 			"rex.window":  preSpawnWinToken,
+		}
+		if boundSessionID != "" {
+			preSpawnLabels["rex.session_id"] = boundSessionID
 		}
 		if specs[0].label != "" {
 			preSpawnLabels["rex.window_label"] = specs[0].label
@@ -817,6 +862,9 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 				"rex.session": rexSessionVal,
 				"rex.window":  winToken,
 			}
+			if boundSessionID != "" {
+				labels["rex.session_id"] = boundSessionID
+			}
 			if customLabel != "" {
 				labels["rex.session_label"] = customLabel
 			}
@@ -826,7 +874,7 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 			sp0 := b.leafSpawnSpec(ctx, spec.layout, b.defaultCWD(machine), machine)
 			var retCWD string
 			var err error
-			addr, retCWD, err = b.spawnTerminalFull(ctx, machine, sp0, labels)
+			addr, retCWD, err = b.spawnTerminalFull(ctx, machine, sid, sp0, labels)
 			if err != nil {
 				b.rollbackSpawns(ctx, rb)
 				return nil, err
@@ -846,11 +894,14 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 		b.mu.Unlock()
 
 		var spawned []string
-		blocks, _, err := b.fillLayout(ctx, c, machine, winKey, labels, addr, spec.layout, cwd, &spawned)
+		blocks, _, err := b.fillLayout(ctx, c, machine, sid, winKey, labels, addr, spec.layout, cwd, &spawned)
 		for _, a := range spawned {
 			rb.addrs = append(rb.addrs, spawnedAddr{winKey, a})
 		}
 		if err != nil {
+			if boundSessionID != "" {
+				b.IDs.Unbind("session", sessKey)
+			}
 			b.rollbackSpawns(ctx, rb)
 			return nil, err
 		}
@@ -956,7 +1007,7 @@ func windowLabelsForExisting(win *ResolvedWindow) map[string]string {
 	return map[string]string{"rex.window": "root:" + win.Primary}
 }
 
-func sessionLabelsForNewTerminal(s *ResolvedSession, winLabels map[string]string, winLabel string) map[string]string {
+func (b *Backend) sessionLabelsForNewTerminal(s *ResolvedSession, winLabels map[string]string, winLabel string) map[string]string {
 	labels := map[string]string{}
 	suffix := sessionKeySuffix(s.Key)
 	switch {
@@ -966,6 +1017,9 @@ func sessionLabelsForNewTerminal(s *ResolvedSession, winLabels map[string]string
 		labels["rex.session"] = suffix
 	case strings.HasPrefix(suffix, "hspace:"):
 		labels["herdr.space"] = strings.TrimPrefix(suffix, "hspace:")
+	}
+	if boundSID, ok := b.IDs.Bound("session", s.Key); ok {
+		labels["rex.session_id"] = boundSID
 	}
 	if s.HasCustom {
 		labels["rex.session_label"] = s.Label
@@ -1010,9 +1064,10 @@ func (b *Backend) SessionNewWindow(ctx context.Context, c *server.Client, p *bac
 	sp0 := b.leafSpawnSpec(ctx, layout, fallbackCWD, s.Machine)
 	winToken := "w-" + shortToken()
 	winKey := s.Machine + "\x00w:" + winToken
-	labels := sessionLabelsForNewTerminal(s, map[string]string{"rex.window": winToken}, backend.Val(p.WindowLabel))
+	labels := b.sessionLabelsForNewTerminal(s, map[string]string{"rex.window": winToken}, backend.Val(p.WindowLabel))
+	sid := b.IDs.Rex("session", sk)
 
-	addr, retCWD, err := b.spawnTerminalFull(ctx, s.Machine, sp0, labels)
+	addr, retCWD, err := b.spawnTerminalFull(ctx, s.Machine, sid, sp0, labels)
 	if err != nil {
 		return nil, err
 	}
@@ -1029,7 +1084,7 @@ func (b *Backend) SessionNewWindow(ctx context.Context, c *server.Client, p *bac
 	b.mu.Unlock()
 
 	var spawned []string
-	blocks, _, err := b.fillLayout(ctx, c, s.Machine, winKey, labels, addr, layout, cmp.Or(retCWD, sp0.cwd), &spawned)
+	blocks, _, err := b.fillLayout(ctx, c, s.Machine, sid, winKey, labels, addr, layout, cmp.Or(retCWD, sp0.cwd), &spawned)
 	for _, a := range spawned {
 		rb.addrs = append(rb.addrs, spawnedAddr{winKey, a})
 	}
@@ -1265,6 +1320,11 @@ func (b *Backend) SessionTransferWindow(ctx context.Context, _ *server.Client, p
 	} else {
 		kvs = append(kvs, "rex.session_label=")
 	}
+	if boundSID, ok := b.IDs.Bound("session", toSK); ok {
+		kvs = append(kvs, "rex.session_id="+boundSID)
+	} else {
+		kvs = append(kvs, "rex.session_id=")
+	}
 	if err := b.labelAll(ctx, blockAddrs(win.Blocks), kvs...); err != nil {
 		b.requestRefresh()
 		return nil, hcError(err)
@@ -1364,8 +1424,9 @@ func (b *Backend) SessionNewSplit(ctx context.Context, c *server.Client, p *back
 		fallbackCWD = b.defaultCWD(anchor.Machine)
 	}
 	sp0 := b.leafSpawnSpec(ctx, layout, fallbackCWD, anchor.Machine)
-	labels := sessionLabelsForNewTerminal(sess, winLabels, firstLabel(win.Blocks, "rex.window_label"))
-	newAddr, retCWD, err := b.spawnTerminalFull(ctx, anchor.Machine, sp0, labels)
+	labels := b.sessionLabelsForNewTerminal(sess, winLabels, firstLabel(win.Blocks, "rex.window_label"))
+	sid := b.IDs.Rex("session", sk)
+	newAddr, retCWD, err := b.spawnTerminalFull(ctx, anchor.Machine, sid, sp0, labels)
 	if err != nil {
 		return nil, err
 	}
@@ -1386,7 +1447,7 @@ func (b *Backend) SessionNewSplit(ctx context.Context, c *server.Client, p *back
 	b.mu.Unlock()
 
 	var spawned []string
-	blocks, nestedPairs, err := b.fillLayout(ctx, c, anchor.Machine, wk, labels, newAddr, layout, cmp.Or(retCWD, sp0.cwd), &spawned)
+	blocks, nestedPairs, err := b.fillLayout(ctx, c, anchor.Machine, sid, wk, labels, newAddr, layout, cmp.Or(retCWD, sp0.cwd), &spawned)
 	for _, a := range spawned {
 		rb.addrs = append(rb.addrs, spawnedAddr{wk, a})
 	}
@@ -1395,12 +1456,11 @@ func (b *Backend) SessionNewSplit(ctx context.Context, c *server.Client, p *back
 		return nil, err
 	}
 	if winChanged {
-		b.track.NoteActive(b.IDs.Rex("session", sk), b.IDs.Rex("window", wk))
+		b.track.NoteActive(sid, b.IDs.Rex("window", wk))
 		if b.Srv != nil {
-			backend.SendSessionEvent(b.Srv, b.IDs.Rex("session", sk), backend.ActiveWindowChanged{WindowID: b.IDs.Rex("window", wk)})
+			backend.SendSessionEvent(b.Srv, sid, backend.ActiveWindowChanged{WindowID: b.IDs.Rex("window", wk)})
 		}
 	}
-	sid := b.IDs.Rex("session", sk)
 	b.settle(ctx, sk)
 	b.ClaimCreated(c, sid, blocks...)
 	b.scheduleDocSave()
@@ -2141,9 +2201,10 @@ func (b *Backend) SessionNewLayer(ctx context.Context, c *server.Client, p *back
 	if fallbackCWD == "" {
 		fallbackCWD = b.defaultCWD(s.Machine)
 	}
-	labels := sessionLabelsForNewTerminal(s, windowLabelsForExisting(win), firstLabel(win.Blocks, "rex.window_label"))
+	labels := b.sessionLabelsForNewTerminal(s, windowLabelsForExisting(win), firstLabel(win.Blocks, "rex.window_label"))
 	sp0 := b.leafSpawnSpec(ctx, layout, fallbackCWD, s.Machine)
-	addr, err := b.spawnTerminal(ctx, s.Machine, sp0, labels)
+	sid := b.IDs.Rex("session", sk)
+	addr, err := b.spawnTerminal(ctx, s.Machine, sid, sp0, labels)
 	if err != nil {
 		return nil, err
 	}
@@ -2164,7 +2225,7 @@ func (b *Backend) SessionNewLayer(ctx context.Context, c *server.Client, p *back
 	b.markBornLocked(sk, wk, addr)
 	b.mu.Unlock()
 	var spawned []string
-	blocks, _, err := b.fillLayout(ctx, c, s.Machine, wk, labels, addr, layout, sp0.cwd, &spawned)
+	blocks, _, err := b.fillLayout(ctx, c, s.Machine, sid, wk, labels, addr, layout, sp0.cwd, &spawned)
 	for _, a := range spawned {
 		rb.addrs = append(rb.addrs, spawnedAddr{wk, a})
 	}

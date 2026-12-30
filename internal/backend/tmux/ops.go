@@ -319,7 +319,7 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 		np.Width, np.Height = 0, 0
 	}
 	np.SessionName, np.WindowName = tmuxName, specs[0].label
-	res0, err := b.D.NewSession(ctx, np)
+	res0, err := b.spawnSession(ctx, np)
 	if err != nil {
 		b.removeOpenItems(sp0)
 		return nil, tmuxError(err)
@@ -330,6 +330,13 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 	var started []spawnSpec
 	rollback := func() {
 		_ = b.D.KillSession(ctx, sk)
+		b.IDs.Unbind("session", sk)
+		b.IDs.Unbind("block", res0.PaneID)
+		for _, id := range created {
+			if native, ok := b.IDs.Native(id); ok {
+				b.IDs.Unbind("block", native)
+			}
+		}
 		for _, sp := range started {
 			b.removeOpenItems(sp)
 		}
@@ -356,10 +363,13 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 	}
 	var wins []createdWin
 	var allBlocks []string
-	blocks, _, fillSpecs, err := b.fillLayout(ctx, c, res0.PaneID, specs[0].layout, sp0.cwd)
+	blocks, nested0, fillSpecs, err := b.fillLayout(ctx, c, sid, res0.PaneID, specs[0].layout, sp0.cwd)
 	started = append(started, fillSpecs...)
 	created = append(created, blocks...)
 	if err != nil {
+		for _, pair := range nested0 {
+			b.IDs.Unbind("block", pair[1])
+		}
 		rollback()
 		return nil, err
 	}
@@ -370,15 +380,19 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 		started = append(started, sp)
 		wp := spawnParams(sp)
 		wp.SessionID, wp.WindowName, wp.Detached = sk, spec.label, true
-		wres, err := b.D.NewWindow(ctx, wp)
+		wres, err := b.spawnWindow(ctx, sid, wp)
 		if err != nil {
 			rollback()
 			return nil, tmuxError(err)
 		}
-		blocks, _, fillSpecs, err := b.fillLayout(ctx, c, wres.PaneID, spec.layout, sp.cwd)
+		blocks, nested, fillSpecs, err := b.fillLayout(ctx, c, sid, wres.PaneID, spec.layout, sp.cwd)
 		started = append(started, fillSpecs...)
 		created = append(created, blocks...)
 		if err != nil {
+			for _, pair := range nested {
+				b.IDs.Unbind("block", pair[1])
+			}
+			b.IDs.Unbind("block", wres.PaneID)
 			rollback()
 			return nil, err
 		}
@@ -510,14 +524,19 @@ func (b *Backend) SessionNewWindow(ctx context.Context, c *server.Client, p *bac
 	sp0 := b.leafSpawnSpec(ctx, layout, fallbackCWD)
 	np := spawnParams(sp0)
 	np.SessionID, np.WindowName, np.Detached = sk, cleanOptionVal(backend.Val(p.WindowLabel)), !focus
-	res, err := b.D.NewWindow(ctx, np)
+	sid := b.IDs.Rex("session", sk)
+	res, err := b.spawnWindow(ctx, sid, np)
 	if err != nil {
 		b.removeOpenItems(sp0)
 		return nil, tmuxError(err)
 	}
-	blocks, _, fillSpecs, err := b.fillLayout(ctx, c, res.PaneID, layout, sp0.cwd)
+	blocks, nested, fillSpecs, err := b.fillLayout(ctx, c, sid, res.PaneID, layout, sp0.cwd)
 	if err != nil {
 		_ = b.D.KillWindow(ctx, res.WindowID)
+		for _, pair := range nested {
+			b.IDs.Unbind("block", pair[1])
+		}
+		b.IDs.Unbind("block", res.PaneID)
 		b.forgetThemes(blocks)
 		b.removeOpenItems(sp0)
 		for _, sp := range fillSpecs {
@@ -806,17 +825,20 @@ func (b *Backend) SessionNewSplit(ctx context.Context, c *server.Client, p *back
 	sp0 := b.leafSpawnSpec(ctx, layout, cmp.Or(pwdOf(anchor), b.defaultCWD()))
 	np := spawnParams(sp0)
 	np.TargetPane, np.Horizontal, np.Before, np.Percent = anchor.Addr, p.Direction == "horizontal", p.Side == "before", splitPercent(ratio, p.Side)
-	res, err := b.D.SplitWindow(ctx, np)
+	sid := b.IDs.Rex("session", sk)
+	res, err := b.spawnSplit(ctx, sid, np)
 	if err != nil {
 		b.removeOpenItems(sp0)
 		return nil, tmuxError(err)
 	}
-	blocks, nested, fillSpecs, err := b.fillLayout(ctx, c, res.PaneID, layout, sp0.cwd)
+	blocks, nested, fillSpecs, err := b.fillLayout(ctx, c, sid, res.PaneID, layout, sp0.cwd)
 	if err != nil {
 		for _, pair := range slices.Backward(nested) {
 			_ = b.D.KillPane(ctx, pair[1])
+			b.IDs.Unbind("block", pair[1])
 		}
 		_ = b.D.KillPane(ctx, res.PaneID)
+		b.IDs.Unbind("block", res.PaneID)
 		b.forgetThemes(blocks)
 		b.removeOpenItems(sp0)
 		for _, sp := range fillSpecs {
@@ -1476,7 +1498,8 @@ func (b *Backend) SessionNewLayer(ctx context.Context, c *server.Client, p *back
 	sp0 := b.leafSpawnSpec(ctx, layout, cmp.Or(fallbackCWD, b.defaultCWD()))
 	np := spawnParams(sp0)
 	np.SessionID, np.Detached = sk, true
-	res, err := b.D.NewWindow(ctx, np)
+	sid := b.IDs.Rex("session", sk)
+	res, err := b.spawnWindow(ctx, sid, np)
 	if err != nil {
 		b.removeOpenItems(sp0)
 		return nil, tmuxError(err)
@@ -1484,12 +1507,17 @@ func (b *Backend) SessionNewLayer(ctx context.Context, c *server.Client, p *back
 	lid := "layer:" + uuid.NewString()
 	if err := b.setFloat(ctx, res.PaneID, win.Key, lid, bounds, nextFloatZ(win)); err != nil {
 		_ = b.D.KillWindow(ctx, res.WindowID)
+		b.IDs.Unbind("block", res.PaneID)
 		b.removeOpenItems(sp0)
 		return nil, err
 	}
-	blocks, _, fillSpecs, err := b.fillLayout(ctx, c, res.PaneID, layout, sp0.cwd)
+	blocks, nested, fillSpecs, err := b.fillLayout(ctx, c, sid, res.PaneID, layout, sp0.cwd)
 	if err != nil {
 		_ = b.D.KillWindow(ctx, res.WindowID)
+		for _, pair := range nested {
+			b.IDs.Unbind("block", pair[1])
+		}
+		b.IDs.Unbind("block", res.PaneID)
 		b.forgetThemes(blocks)
 		b.removeOpenItems(sp0)
 		for _, sp := range fillSpecs {

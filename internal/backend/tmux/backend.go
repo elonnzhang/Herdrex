@@ -238,6 +238,16 @@ func (b *Backend) refreshAfter(ctx context.Context, t time.Duration) error {
 	if err != nil {
 		return err
 	}
+	for _, s := range snap.Sessions {
+		if s.RexSessionID != "" {
+			b.IDs.Bind("session", s.ID, s.RexSessionID)
+		}
+	}
+	for _, p := range snap.Panes {
+		if p.RexBlockID != "" {
+			b.IDs.Bind("block", p.ID, p.RexBlockID)
+		}
+	}
 	// tmux titles a pane with the host name until a program sets a title;
 	// Rex has no title then.
 	for i := range snap.Panes {

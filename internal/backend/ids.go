@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"strings"
 	"sync"
 
 	"github.com/google/uuid"
@@ -18,8 +19,9 @@ type IDs struct {
 
 	host    uuid.UUID
 	mu      sync.RWMutex
-	rev     map[string]string
-	forward map[objectID]string
+	rev     map[string]string   // rexID -> native
+	forward map[objectID]string // bounded memo cache for deterministic SHA1 ids
+	bound   map[objectID]string // explicit pre-allocated / persisted bindings
 }
 
 type objectID struct{ kind, native string }
@@ -32,7 +34,90 @@ const maxForward = 1 << 14
 // of its socket.
 func NewIDs(host string) *IDs {
 	h := uuid.NewSHA1(idNamespace, []byte("host/"+host))
-	return &IDs{HostID: h.String(), host: h, rev: map[string]string{}, forward: map[objectID]string{}}
+	return &IDs{
+		HostID:  h.String(),
+		host:    h,
+		rev:     map[string]string{},
+		forward: map[objectID]string{},
+		bound:   map[objectID]string{},
+	}
+}
+
+// ValidRexID reports whether id has the form "<kind>:<uuid>".
+func ValidRexID(kind, id string) bool {
+	if kind == "" {
+		return false
+	}
+	rest, ok := strings.CutPrefix(id, kind+":")
+	if !ok || rest == "" {
+		return false
+	}
+	_, err := uuid.Parse(rest)
+	return err == nil
+}
+
+// NewRex returns a fresh time-ordered Rex id (UUIDv7) for kind, suitable for
+// pre-allocating an id before a backend creates the underlying object.
+func (i *IDs) NewRex(kind string) string {
+	return kind + ":" + uuid.Must(uuid.NewV7()).String()
+}
+
+// Bind associates native of kind with a pre-allocated or persisted Rex id.
+// It ignores invalid ids and refuses to hijack a Rex id already bound to a
+// different native object.
+func (i *IDs) Bind(kind, native, rexID string) bool {
+	if native == "" || !ValidRexID(kind, rexID) {
+		return false
+	}
+	key := objectID{kind, native}
+	i.mu.RLock()
+	if i.bound[key] == rexID && i.rev[rexID] == native {
+		i.mu.RUnlock()
+		return true
+	}
+	i.mu.RUnlock()
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if prev, ok := i.rev[rexID]; ok && prev != native {
+		return false
+	}
+	if old, ok := i.bound[key]; ok && old != rexID {
+		if i.rev[old] == native {
+			delete(i.rev, old)
+		}
+	}
+	delete(i.forward, key)
+	i.bound[key] = rexID
+	i.rev[rexID] = native
+	return true
+}
+
+// Bound returns the explicitly bound Rex id of native, if any.
+func (i *IDs) Bound(kind, native string) (string, bool) {
+	if native == "" {
+		return "", false
+	}
+	i.mu.RLock()
+	id, ok := i.bound[objectID{kind, native}]
+	i.mu.RUnlock()
+	return id, ok
+}
+
+// Unbind removes an explicit binding for native of kind, if any.
+func (i *IDs) Unbind(kind, native string) {
+	if native == "" {
+		return
+	}
+	key := objectID{kind, native}
+	i.mu.Lock()
+	if old, ok := i.bound[key]; ok {
+		delete(i.bound, key)
+		if i.rev[old] == native {
+			delete(i.rev, old)
+		}
+	}
+	delete(i.forward, key)
+	i.mu.Unlock()
 }
 
 // Rex returns the Rex id of the native object of a kind, such as "block".
@@ -40,13 +125,22 @@ func (i *IDs) Rex(kind, native string) string {
 	// A refresh looks up the same objects for the layout, blocks and events.
 	key := objectID{kind, native}
 	i.mu.RLock()
-	id, ok := i.forward[key]
-	i.mu.RUnlock()
-	if ok {
+	if id, ok := i.bound[key]; ok {
+		i.mu.RUnlock()
 		return id
 	}
-	id = kind + ":" + uuid.NewSHA1(i.host, []byte(kind+"/"+native)).String()
+	if id, ok := i.forward[key]; ok {
+		i.mu.RUnlock()
+		return id
+	}
+	i.mu.RUnlock()
+
+	id := kind + ":" + uuid.NewSHA1(i.host, []byte(kind+"/"+native)).String()
 	i.mu.Lock()
+	if bound, ok := i.bound[key]; ok {
+		i.mu.Unlock()
+		return bound
+	}
 	i.rev[id] = native
 	if len(i.forward) >= maxForward {
 		clear(i.forward)

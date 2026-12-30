@@ -262,19 +262,19 @@ func fields(names ...string) string {
 }
 
 const (
-	sessionFields = 6
+	sessionFields = 7
 	windowFields  = 10
-	paneFields    = 31
+	paneFields    = 32
 )
 
 var (
-	sessionFormat = fields("session_id", "~session_name", "session_created", "session_attached", "~@rex_session_label", "~@rex_synced_name")
+	sessionFormat = fields("session_id", "~session_name", "session_created", "session_attached", "~@rex_session_label", "~@rex_synced_name", "~@rex_session_id")
 	windowFormat  = fields("window_id", "session_id", "window_index", "~window_name", "window_active", "window_width", "window_height",
 		"window_zoomed_flag", "~@rex_win_key", "window_layout")
 	paneFormat = fields("pane_id", "session_id", "window_id", "pane_index", "pane_active", "pane_width", "pane_height", "pane_left", "pane_top",
 		"~pane_title", "~pane_current_path", "~pane_current_command", "~pane_start_command", "pane_pid", "pane_dead", "pane_dead_status", "pane_dead_signal",
 		"alternate_on", "bracket_paste_flag", "mouse_any_flag", "mouse_sgr_flag", "mouse_button_flag", "mouse_all_flag", "pane_in_mode",
-		"~@rex_label", "~@rex_float_parent", "~@rex_float_layer", "~@rex_float_bounds", "~@rex_float_min", "~@rex_float_z", "pane_tty")
+		"~@rex_label", "~@rex_float_parent", "~@rex_float_layer", "~@rex_float_bounds", "~@rex_float_min", "~@rex_float_z", "pane_tty", "~@rex_block_id")
 )
 
 func (d *CLIDriver) Snapshot(ctx context.Context) (Snapshot, error) {
@@ -311,7 +311,7 @@ func (d *CLIDriver) Snapshot(ctx context.Context) (Snapshot, error) {
 			continue
 		}
 		c, _ := strconv.ParseInt(f[2], 10, 64)
-		snap.Sessions = append(snap.Sessions, Session{ID: f[0], Name: f[1], Created: c, Attached: atoi(f[3]), RexLabel: f[4], RexSyncedName: f[5]})
+		snap.Sessions = append(snap.Sessions, Session{ID: f[0], Name: f[1], Created: c, Attached: atoi(f[3]), RexLabel: f[4], RexSyncedName: f[5], RexSessionID: f[6]})
 	}
 	for _, l := range records(wout) {
 		f := strings.Split(l, fieldSep)
@@ -335,7 +335,7 @@ func (d *CLIDriver) Snapshot(ctx context.Context) (Snapshot, error) {
 			Dead: flag(f[14]), DeadSignal: f[16],
 			AlternateOn: flag(f[17]), BracketPaste: flag(f[18]), MouseAny: flag(f[19]), MouseSGR: flag(f[20]),
 			MouseButton: flag(f[21]), MouseAll: flag(f[22]), InMode: flag(f[23]),
-			RexLabel: f[24], FloatParent: f[25], FloatLayer: f[26], FloatBounds: f[27], FloatMinimized: f[28] == "1", FloatZ: atoi(f[29]), TTY: f[30],
+			RexLabel: f[24], RexBlockID: f[31], FloatParent: f[25], FloatLayer: f[26], FloatBounds: f[27], FloatMinimized: f[28] == "1", FloatZ: atoi(f[29]), TTY: f[30],
 		}
 		if p.Dead && f[15] != "" {
 			n := atoi(f[15])
