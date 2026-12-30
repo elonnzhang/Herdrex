@@ -77,3 +77,36 @@ func BenchmarkWorkspace(b *testing.B) {
 		})
 	}
 }
+
+// Measure the part of a rename under the backend lock, after the snapshot
+// has been read and compared. Both indexes refer to the same layout trees.
+func BenchmarkApplyRename(b *testing.B) {
+	for _, n := range []int{8, 1024} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			h := New("/tmp/bench.sock")
+			s := fakeState{layouts: map[string]*jsonapi.LayoutNode{}}
+			for i := range n {
+				w := fmt.Sprintf("w%d", i)
+				s.addWorkspace(w, w)
+				s.addTab(w, w+":t1", w+":p1")
+			}
+			h.registerIDs(&s.snap)
+			base := h.indexSnapshot(&s.snap, s.layouts, nil)
+			other := s.snap
+			other.Workspaces = append([]jsonapi.Workspace(nil), s.snap.Workspaces...)
+			other.Workspaces[n-1].Label = "renamed"
+			a := h.indexSnapshot(&other, s.layouts, base)
+			c := h.indexSnapshot(&s.snap, s.layouts, a)
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			h.applyLocked(base)
+			b.ReportAllocs()
+			for b.Loop() {
+				if events := h.applyLocked(a); len(events) != 2 {
+					b.Fatalf("got %d events, want label and view", len(events))
+				}
+				a, c = c, a
+			}
+		})
+	}
+}

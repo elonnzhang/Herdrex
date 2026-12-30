@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/pkg/herdr/jsonapi"
@@ -171,14 +172,17 @@ func tabWindow(ids *backend.IDs, t jsonapi.Tab, panes []jsonapi.Pane, l *jsonapi
 // floats, zoom and owners.
 type snapshotIndex struct {
 	*jsonapi.Snapshot
-	byID     map[string]*workspaceData
-	byTab    map[string][]jsonapi.Pane
-	byPane   map[string]*jsonapi.Pane
-	sessions []backend.SessionInfo
-	places   map[string]rexsvr.Place
-	focused  map[string]string
-	roots    map[string]*jsonapi.LayoutNode // exports used for this refresh
-	viewers  bool                           // whether panes can be viewer blocks this refresh
+	asked     time.Duration // when this refresh requested session.snapshot
+	byID      map[string]*workspaceData
+	byTab     map[string][]jsonapi.Pane
+	byPane    map[string]*jsonapi.Pane
+	sessions  []backend.SessionInfo
+	sameOrder bool             // session IDs match the previous snapshot in order
+	updates   []*workspaceData // changed workspaces in session order
+	places    map[string]rexsvr.Place
+	focused   map[string]string
+	roots     map[string]*jsonapi.LayoutNode // exports used for this refresh
+	viewers   bool                           // whether panes can be viewer blocks this refresh
 }
 
 type workspaceData struct {
@@ -231,14 +235,25 @@ func (s *snapshotIndex) compareWorkspace(ws *workspaceData, prev *snapshotIndex)
 	ws.unchanged = reuse
 }
 
+// appendIndexed borrows consecutive entries from the immutable snapshot.
+// Cap the slice at its end so that an interleaved group copies on append.
+func appendIndexed[T any](group, all []T, i int) []T {
+	if len(group) == 0 || (i >= len(group) && &group[0] == &all[i-len(group)]) {
+		return all[i-len(group) : i+1 : i+1]
+	}
+	return append(group, all[i])
+}
+
 func (b *Backend) indexSnapshot(s *jsonapi.Snapshot, trees map[string]*jsonapi.LayoutNode, prev *snapshotIndex) *snapshotIndex {
 	byID := make(map[string]*workspaceData, len(s.Workspaces))
-	for _, ws := range s.Workspaces {
-		byID[ws.ID] = &workspaceData{ws: ws}
+	workspaces := make([]workspaceData, len(s.Workspaces))
+	for i, ws := range s.Workspaces {
+		workspaces[i].ws = ws
+		byID[ws.ID] = &workspaces[i]
 	}
-	for _, tab := range s.Tabs {
+	for i, tab := range s.Tabs {
 		if ws := byID[tab.WorkspaceID]; ws != nil {
-			ws.tabs = append(ws.tabs, tab)
+			ws.tabs = appendIndexed(ws.tabs, s.Tabs, i)
 		}
 	}
 	byPane := make(map[string]*jsonapi.Pane, len(s.Panes))
@@ -246,15 +261,15 @@ func (b *Backend) indexSnapshot(s *jsonapi.Snapshot, trees map[string]*jsonapi.L
 	for i := range s.Panes {
 		p := &s.Panes[i]
 		byPane[p.ID] = p
-		byTab[p.TabID] = append(byTab[p.TabID], *p)
+		byTab[p.TabID] = appendIndexed(byTab[p.TabID], s.Panes, i)
 		if ws := byID[p.WorkspaceID]; ws != nil {
 			ws.panes = append(ws.panes, i)
 		}
 	}
 	focused := make(map[string]string, len(s.Layouts))
-	for _, l := range s.Layouts {
+	for i, l := range s.Layouts {
 		if ws := byID[l.WorkspaceID]; ws != nil {
-			ws.layouts = append(ws.layouts, l)
+			ws.layouts = appendIndexed(ws.layouts, s.Layouts, i)
 		}
 		focused[l.TabID] = l.FocusedPaneID
 	}
@@ -262,9 +277,16 @@ func (b *Backend) indexSnapshot(s *jsonapi.Snapshot, trees map[string]*jsonapi.L
 		viewers: b.ViewersEnabled()}
 	sessions := make([]backend.SessionInfo, 0, len(s.Workspaces))
 	places := make(map[string]rexsvr.Place, len(s.Workspaces))
-	for _, ws := range s.Workspaces {
+	index.sameOrder = prev != nil && len(s.Workspaces) == len(prev.Workspaces)
+	for i, ws := range s.Workspaces {
 		data := byID[ws.ID]
 		index.compareWorkspace(data, prev)
+		if index.sameOrder && ws.ID != prev.Workspaces[i].ID {
+			index.sameOrder = false
+		}
+		if index.sameOrder && !data.unchanged {
+			index.updates = append(index.updates, data)
+		}
 		sid := b.IDs.Rex("session", ws.ID)
 		sessions = append(sessions, backend.SessionInfo{SessionID: sid, Label: ws.Label})
 		at := rexsvr.Place{SessionID: sid}
@@ -288,20 +310,12 @@ func (b *Backend) indexSnapshot(s *jsonapi.Snapshot, trees map[string]*jsonapi.L
 // their inputs are unchanged. Returning prev also avoids rebuilding indexes
 // and diffing the model on an echo of an already applied change.
 func (b *Backend) modelLocked(s *snapshotIndex, prev *backend.Model) *backend.Model {
-	same := prev != nil && len(prev.Sessions) == len(s.sessions)
-	var sessions []backend.ModelSession
+	if prev != nil && s.sameOrder && len(s.updates) == 0 {
+		return prev
+	}
+	sessions := make([]backend.ModelSession, len(s.sessions))
 	for i, info := range s.sessions {
 		ws := s.byID[s.Workspaces[i].ID]
-		if same && ws.unchanged && prev.Sessions[i].ID == info.SessionID {
-			continue
-		}
-		if sessions == nil {
-			sessions = make([]backend.ModelSession, len(s.sessions))
-			if same {
-				copy(sessions, prev.Sessions[:i])
-				same = false
-			}
-		}
 		if prev != nil && ws.unchanged {
 			if old := prev.Session(info.SessionID); old != nil {
 				sessions[i] = *old
@@ -309,9 +323,6 @@ func (b *Backend) modelLocked(s *snapshotIndex, prev *backend.Model) *backend.Mo
 			}
 		}
 		sessions[i] = b.sessionLocked(s, ws, s.roots)
-	}
-	if same {
-		return prev
 	}
 	return backend.NewModel(sessions)
 }
@@ -485,7 +496,7 @@ func (b *Backend) exports(ctx context.Context, tabs []string) []layoutResult {
 // last asked. A tab Herdr has closed since s is left out. When Herdr cannot
 // say, a tab keeps the tree it last had, or is left out without one.
 func (b *Backend) trees(ctx context.Context, s *jsonapi.Snapshot) map[string]*jsonapi.LayoutNode {
-	layouts := map[string]jsonapi.TabLayout{}
+	layouts := make(map[string]jsonapi.TabLayout, len(s.Layouts))
 	for _, l := range s.Layouts {
 		layouts[l.TabID] = l
 	}

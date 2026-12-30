@@ -51,6 +51,32 @@ func (b *Backend) blockPane(ctx context.Context, sid, blockID string) (string, e
 	return pane, nil
 }
 
+// watchedSize uses the last published layout only while Watch covers it
+// and no newer event is pending. Hub attach and detach always ask Herdr
+// directly, since they set the actual PTY size.
+func (b *Backend) watchedSize(pane string) (term.Size, bool) {
+	s := b.indexed()
+	if s == nil || !b.watching.Load() || int64(s.asked) <= b.stale.Load() {
+		return term.Size{}, false
+	}
+	p := s.byPane[pane]
+	if p == nil || s.byID[p.WorkspaceID] == nil {
+		return term.Size{}, false
+	}
+	for _, l := range s.byID[p.WorkspaceID].layouts {
+		if l.TabID != p.TabID {
+			continue
+		}
+		for _, x := range l.Panes {
+			if x.PaneID == pane {
+				return term.Size{Cols: uint16(x.Rect.Width), Rows: uint16(x.Rect.Height),
+					CellWidthPx: defaultCellW, CellHeightPx: defaultCellH}, true
+			}
+		}
+	}
+	return term.Size{}, false
+}
+
 // BlockSize reports the pane's PTY size while a hub holds it, else its size
 // in Herdr's layout.
 func (b *Backend) BlockSize(ctx context.Context, t backend.BlockTarget) (backend.Size, error) {
@@ -61,6 +87,8 @@ func (b *Backend) BlockSize(ctx context.Context, t backend.BlockTarget) (backend
 	var s term.Size
 	if h := b.hub(pane); h != nil {
 		s = h.current()
+	} else if cached, ok := b.watchedSize(pane); ok {
+		s = cached
 	} else {
 		s = b.layoutSize(ctx, pane)
 	}

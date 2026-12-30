@@ -369,3 +369,38 @@ func TestTrackerProcessSamePIDNewPath(t *testing.T) {
 			`{"generation":3,"foreground":{"pid":2614,"user_id":501,"name":"btop","path":"/opt/homebrew/Cellar/btop/1.4.9/bin/btop","invoked_path":"/usr/local/bin/btop","argv0":"btop","cwd":"/w"}}`)
 	}
 }
+
+func TestTrackerApplyUpdates(t *testing.T) {
+	r := newTrackRig(t)
+	tr := NewTracker(func(string) string { return "" }, TrackerOptions{BridgeOrder: true, ChangesOnly: true})
+	first := ModelSession{ID: "s1", Label: "one", Windows: []ModelWindow{window("w1", ModelBlock{ID: "a"})}}
+	second := ModelSession{ID: "s2", Windows: []ModelWindow{window("w2", ModelBlock{ID: "b"})}}
+	old := NewModel([]ModelSession{first, second})
+	tr.Apply(old, noExit)
+	rev1, rev2 := tr.Rev("s1"), tr.Rev("s2")
+	first.Label = "renamed"
+	second.Windows = []ModelWindow{window("w2", ModelBlock{ID: "b", Pwd: "file://h/tmp"})}
+
+	// A structural change late in a batch must leave earlier revisions intact.
+	split := ModelSession{ID: "s2", Windows: []ModelWindow{window("w2", ModelBlock{ID: "other"})}}
+	if m, ev := tr.ApplyUpdates(old, []ModelSession{first, split}, noExit); m != nil || len(ev) != 0 || tr.Rev("s1") != rev1 {
+		t.Fatal("partial change before falling back to the full model")
+	}
+	next, es := tr.ApplyUpdates(old, []ModelSession{first, second}, noExit)
+	if next == nil || tr.Rev("s1") <= rev1 || tr.Rev("s2") != rev2 {
+		t.Fatal("only the rename should advance a revision")
+	}
+	var names []string
+	for _, e := range r.send(t, es) {
+		names = append(names, e.Session+"/"+e.Type)
+	}
+	checkEvents(t, "events", names, "s2/pwd_changed", "s1/session_label_changed", "s1/session_view_changed")
+	_, _, before := old.Block("b")
+	_, _, after := next.Block("b")
+	if old.Session("s1").Label != "one" || before.Pwd != "" || after.Pwd != "file://h/tmp" {
+		t.Fatal("old and new models must resolve their own block state")
+	}
+	if events := tr.Apply(NewModel([]ModelSession{first, second}), noExit); len(events) != 0 {
+		t.Fatal("full refresh repeated an incremental event")
+	}
+}

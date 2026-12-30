@@ -230,11 +230,11 @@ func (c *Common) resolveBlockSession(ctx context.Context, cl *server.Client, t a
 		return t.SessionID, nil
 	}
 	if t.SessionID != "" {
-		v, err := c.Self.SessionView(ctx, cl, &api.SessionViewParams{SessionID: t.SessionID})
+		found, err := c.sessionHasBlock(ctx, cl, t.SessionID, t.BlockID)
 		if err != nil {
 			return "", err
 		}
-		if !hasBlock(v, "", t.BlockID) {
+		if !found {
 			return "", rex.NewError(rex.CodeNotFound, "block is not in the session", 404)
 		}
 		return t.SessionID, nil
@@ -251,18 +251,28 @@ type blockSessionIndex interface {
 	BlockSessionID(blockID string) string
 }
 
+// A backend may check one block against its live layout without building
+// the entire session view. The last known session alone is insufficient.
+type blockMembership interface {
+	SessionHasBlock(ctx context.Context, sessionID, blockID string) (bool, error)
+}
+
+func (c *Common) sessionHasBlock(ctx context.Context, cl *server.Client, sid, block string) (bool, error) {
+	if check, ok := c.Self.(blockMembership); ok {
+		return check.SessionHasBlock(ctx, sid, block)
+	}
+	v, err := c.Self.SessionView(ctx, cl, &api.SessionViewParams{SessionID: sid})
+	return err == nil && hasBlock(v, "", block), err
+}
+
 // findBlockSession is the session whose view holds the block, or "".
 func (c *Common) findBlockSession(ctx context.Context, cl *server.Client, block string) string {
-	holds := func(sid string) (bool, error) {
-		v, err := c.Self.SessionView(ctx, cl, &api.SessionViewParams{SessionID: sid})
-		return err == nil && hasBlock(v, "", block), err
-	}
 	var checked string
 	if index, ok := c.Self.(blockSessionIndex); ok {
 		checked = index.BlockSessionID(block)
 	}
 	if checked != "" {
-		found, err := holds(checked)
+		found, err := c.sessionHasBlock(ctx, cl, checked, block)
 		if found {
 			return checked
 		}
@@ -278,7 +288,7 @@ func (c *Common) findBlockSession(ctx context.Context, cl *server.Client, block 
 		if s.SessionID == checked {
 			continue
 		}
-		if found, _ := holds(s.SessionID); found {
+		if found, _ := c.sessionHasBlock(ctx, cl, s.SessionID, block); found {
 			return s.SessionID
 		}
 	}

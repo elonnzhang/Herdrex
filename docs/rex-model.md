@@ -55,6 +55,10 @@ methods:
   native Rex's order. `exited` reports whether the program of a block that
   left every session exited, with the child_exited to send, or nil when the
   backend sent it already.
+- `ApplyUpdates(prev, updates, exited)` compares only the sessions supplied
+  in model order. It shares the immutable indexes when all window and block
+  IDs keep their positions. A stale base or a structural change leaves the
+  tracker untouched so the caller can use `Apply`.
 - `Bump(m, sid)` gives a session a new revision after a change the native
   side does not show, such as a zoom tmux has no room for.
 - `View(m, sid)` is `session.view`: the model's windows with each block's
@@ -119,6 +123,12 @@ last tree. A missing tab is left out.
 blocks are its tiled panes in snapshot order, then its floating ones.
 Its `Focus` is the pane the snapshot names focused, or none.
 
+For a single block, Herdr checks membership against its workspace in the
+snapshot and a fresh export of just its tab. An attached terminal reports
+its PTY size. Other size queries can use the snapshot rectangle while the
+event subscription is active and the snapshot covers the last reported
+change. Attaching and detaching still read the layout directly from Herdr.
+
 **Herdr's revisions.** Each refresh compares the workspace, tabs, pane
 metadata and layout with the previous snapshot. The workspace's `Hidden`
 counter advances on changes to those fields, including native focus flags
@@ -126,6 +136,9 @@ that Rex leaves out of the view. Directory and agent changes have their
 own events and leave the counter alone.
 
 The bridge reuses immutable sessions when their model inputs are unchanged.
+When session IDs keep their order, it tries `ApplyUpdates` for the changed
+workspaces, falling back to a full diff if a window or block moved, appeared
+or disappeared.
 An agent report alone can reuse the whole model and still send a status
 event. Changes to foreground processes and local revision bumps invalidate
 the cached model. Floating layers and dual zoom also require rebuilding it.

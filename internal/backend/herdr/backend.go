@@ -63,11 +63,9 @@ type Backend struct {
 	kick      chan struct{} // asks Watch for a refresh
 	paneSet   chan struct{} // the snapshot's panes changed: WatchStatus resubscribes
 
-	// Times since epoch, for skipping refreshes that one already made covers.
-	// asked is when the last successful refresh asked Herdr for its snapshot
-	// (guarded by refreshMu); stale is when Herdr last reported a change.
+	// stale is when Herdr last reported a change, measured since epoch
+	// like snapshotIndex.asked.
 	epoch time.Time
-	asked time.Duration
 	stale atomic.Int64
 
 	// watching is set while Watch holds an event subscription, so that the
@@ -178,7 +176,8 @@ func (b *Backend) since() time.Duration { return time.Since(b.epoch) }
 func (b *Backend) refreshAfter(ctx context.Context, t time.Duration) error {
 	b.refreshMu.Lock()
 	defer b.refreshMu.Unlock()
-	if b.asked > t {
+	prev := b.indexed()
+	if prev != nil && prev.asked > t {
 		return nil
 	}
 	asked := b.since()
@@ -187,29 +186,15 @@ func (b *Backend) refreshAfter(ctx context.Context, t time.Duration) error {
 		return err
 	}
 	b.registerIDs(snap)
-	prev := b.indexed()
 	b.readForegrounds(ctx, prev, snap)
 	trees := b.trees(ctx, snap)
 	index := b.indexSnapshot(snap, trees, prev)
-	b.asked = asked
+	index.asked = asked
 	b.mu.Lock()
 	b.snap = index
 	b.pruneFloats(snap)
 	b.reconcileZoomLocked(snap)
-	// Floats and dual zoom are bridge state outside the native snapshot.
-	// Never reuse a model into or out of that state.
-	plain := b.plainLocked()
-	if !plain {
-		b.reusable = nil
-	}
-	m := b.modelLocked(index, b.reusable)
-	var events backend.Events
-	if m != b.reusable {
-		events = b.track.Apply(m, b.exitedLocked)
-		if plain {
-			b.reusable = m
-		}
-	}
+	events := b.applyLocked(index)
 	b.mu.Unlock()
 	if prev == nil || !samePanes(prev, index) {
 		select {
@@ -226,6 +211,34 @@ func (b *Backend) refreshAfter(ctx context.Context, t time.Duration) error {
 	return nil
 }
 
+// applyLocked advances the model and the revisions together. The caller holds b.mu.
+func (b *Backend) applyLocked(index *snapshotIndex) backend.Events {
+	// Floats and dual zoom are bridge state outside the native snapshot.
+	// Never reuse a model into or out of that state.
+	plain := b.plainLocked()
+	if !plain {
+		b.reusable = nil
+	} else if b.reusable != nil && index.sameOrder {
+		if len(index.updates) == 0 {
+			return nil
+		}
+		updates := make([]backend.ModelSession, len(index.updates))
+		for i, ws := range index.updates {
+			updates[i] = b.sessionLocked(index, ws, index.roots)
+		}
+		if m, events := b.track.ApplyUpdates(b.reusable, updates, b.exitedLocked); m != nil {
+			b.reusable = m
+			return events
+		}
+	}
+	m := b.modelLocked(index, b.reusable)
+	events := b.track.Apply(m, b.exitedLocked)
+	if plain {
+		b.reusable = m
+	}
+	return events
+}
+
 // exitedLocked is Apply's exited: the pane's program exited when Herdr said
 // so with pane_exited, whose child_exited paneExited sent. b.mu must be
 // held.
@@ -239,7 +252,7 @@ func (b *Backend) exitedLocked(block string) (*backend.ChildExited, bool) {
 // forgetClosed drops what the bridge keeps for the panes and tabs of old
 // that cur no longer has.
 func (b *Backend) forgetClosed(old, cur *snapshotIndex) {
-	tabs := map[string]bool{}
+	tabs := make(map[string]bool, len(cur.Tabs))
 	for _, t := range cur.Tabs {
 		tabs[t.ID] = true
 	}

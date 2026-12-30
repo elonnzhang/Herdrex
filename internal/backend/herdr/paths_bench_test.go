@@ -62,6 +62,23 @@ func BenchmarkWatched(b *testing.B) {
 					}
 				}
 			})
+			b.Run("Rename", func(b *testing.B) {
+				label := ws
+				for b.Loop() {
+					if label == ws {
+						label = "renamed"
+					} else {
+						label = ws
+					}
+					f.edit(func(s *fakeState) { s.snap.Workspaces[n-1].Label = label })
+					if err := h.Refresh(ctx); err != nil || h.reusable.Sessions[n-1].Label != label {
+						b.Fatalf("rename: %v", err)
+					}
+				}
+			})
+			b.Run("Detached", func(b *testing.B) {
+				bench.TerminalSize(b, h.Srv, block, 80, 24)
+			})
 			// A controlling terminal has its own PTY size, independent
 			// of the 80x24 rectangle reported by session.snapshot.
 			h.hubs[ws+":p1"] = &hub{control: true, size: term.Size{Cols: 120, Rows: 30}}
@@ -75,6 +92,30 @@ func BenchmarkWatched(b *testing.B) {
 				}
 			})
 			bench.TerminalSize(b, h.Srv, block, 120, 30)
+		})
+	}
+}
+
+// A size query by block ID must check the live layout even for an
+// attached terminal. Its session may contain many unrelated tabs.
+func BenchmarkSizeByTabCount(b *testing.B) {
+	for _, n := range []int{1, 32, 512, 1024} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			f := newFakeHerdr(b)
+			f.edit(func(s *fakeState) {
+				s.addWorkspace("w", "one")
+				for i := range n {
+					s.addTab("w", fmt.Sprintf("t%d", i), fmt.Sprintf("p%d", i))
+				}
+			})
+			h := registered(f.api)
+			if err := h.Refresh(b.Context()); err != nil {
+				b.Fatal(err)
+			}
+			h.watching.Store(true)
+			pane := fmt.Sprintf("p%d", n-1)
+			h.hubs[pane] = &hub{control: true, size: term.Size{Cols: 120, Rows: 30}}
+			bench.TerminalSize(b, h.Srv, h.IDs.Rex("block", pane), 120, 30)
 		})
 	}
 }

@@ -64,25 +64,60 @@ func (b *Backend) sessions(ctx context.Context) ([]backend.SessionInfo, error) {
 	return slices.Clone(s.sessions), nil
 }
 
-func (b *Backend) view(ctx context.Context, sessionID string) (*backend.View, error) {
+func (b *Backend) viewWorkspace(ctx context.Context, sessionID string) (*snapshotIndex, *workspaceData, error) {
 	wid, err := b.herdrID(sessionID, "session")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	watching := b.watching.Load()
 	s, err := b.currentIndex(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if watching && s.byID[wid] == nil {
 		if err := b.Refresh(ctx); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		s = b.indexed()
 	}
 	ws := s.byID[wid]
 	if ws == nil {
-		return nil, rex.NewError("session_not_found", "unknown session "+sessionID, 404)
+		return nil, nil, rex.NewError("session_not_found", "unknown session "+sessionID, 404)
+	}
+	return s, ws, nil
+}
+
+// SessionHasBlock checks the same intersection as view: the snapshot
+// must put the pane in this workspace and the live tab must still show it.
+func (b *Backend) SessionHasBlock(ctx context.Context, sessionID, blockID string) (bool, error) {
+	s, ws, err := b.viewWorkspace(ctx, sessionID)
+	if err != nil {
+		return false, err
+	}
+	pane, err := b.herdrID(blockID, "block")
+	if err != nil {
+		return false, nil
+	}
+	p := s.byPane[pane]
+	if p == nil || p.WorkspaceID != ws.ws.ID {
+		return false, nil
+	}
+	for _, tab := range ws.tabs {
+		if tab.ID == p.TabID {
+			root, err := b.H.Layout(ctx, tab.ID)
+			if he := (*jsonapi.Error)(nil); errors.As(err, &he) && he.Code == "layout_not_found" {
+				return false, nil
+			}
+			return hasPane(root, pane), err
+		}
+	}
+	return false, nil
+}
+
+func (b *Backend) view(ctx context.Context, sessionID string) (*backend.View, error) {
+	s, ws, err := b.viewWorkspace(ctx, sessionID)
+	if err != nil {
+		return nil, err
 	}
 	// The snapshot may be the last refresh's, and Herdr may have closed a
 	// tab or changed its panes since; the next refresh reports that.

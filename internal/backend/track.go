@@ -192,7 +192,7 @@ func (t *Tracker) Apply(m *Model, exited func(block string) (*ChildExited, bool)
 		es.top(func(srv *server.Server) { EmitSessionDestroyed(srv, sid) })
 	}
 	sessionMoves(&es, prev, m)
-	t.blockDiffsLocked(&es, prev, m)
+	t.blockDiffsLocked(&es, prev, m.Sessions)
 	for _, s := range changed {
 		t.sessionDiffLocked(&es, prev.Session(s.ID), s, m, exited)
 	}
@@ -212,6 +212,65 @@ func (t *Tracker) Apply(m *Model, exited func(block string) (*ChildExited, bool)
 		delete(t.killed, s.ID)
 	}
 	return es
+}
+
+// ApplyUpdates replaces sessions in model order when the caller knows all
+// other sessions (including owners and processes) are unchanged. If the
+// indexes no longer apply, it returns nil without changing the tracker so
+// the caller can build a full model and use Apply.
+func (t *Tracker) ApplyUpdates(prev *Model, updates []ModelSession, exited func(string) (*ChildExited, bool)) (*Model, Events) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if prev == nil || t.model != prev {
+		return nil, nil
+	}
+	last := -1
+	for i := range updates {
+		s := &updates[i]
+		pos, ok := prev.sessions[s.ID]
+		if !ok || pos <= last || !samePositions(&prev.Sessions[pos], s) {
+			return nil, nil
+		}
+		last = pos
+	}
+
+	// The index maps are immutable. Copy only the session slice so readers
+	// of the previous model continue to see their original state.
+	next := *prev
+	next.Sessions = slices.Clone(prev.Sessions)
+	var es Events
+	t.blockDiffsLocked(&es, prev, updates)
+	for i := range updates {
+		s := &updates[i]
+		pos := prev.sessions[s.ID]
+		next.Sessions[pos] = *s
+		sig := t.sigLocked(s)
+		if t.sigs[s.ID] != sig {
+			t.sigs[s.ID] = sig
+			t.nextRevLocked(s.ID)
+			t.sessionDiffLocked(&es, &prev.Sessions[pos], s, &next, exited)
+		}
+	}
+	t.model = &next
+	return &next, es
+}
+
+func samePositions(a, b *ModelSession) bool {
+	if len(a.Windows) != len(b.Windows) {
+		return false
+	}
+	for i := range a.Windows {
+		x, y := &a.Windows[i], &b.Windows[i]
+		if x.ID() != y.ID() || len(x.Blocks) != len(y.Blocks) {
+			return false
+		}
+		for j := range x.Blocks {
+			if x.Blocks[j].ID != y.Blocks[j].ID {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // kind is what b is, a shell unless its Kind says otherwise.
@@ -301,8 +360,8 @@ func sessionMoves(es *Events, prev, m *Model) {
 // title, directory, process or size. A process counts as new when its pid,
 // name or directory is, or with ChangesOnly when they are not the ones last
 // reported; processLocked drops one already reported.
-func (t *Tracker) blockDiffsLocked(es *Events, prev, m *Model) {
-	for _, s := range m.Sessions {
+func (t *Tracker) blockDiffsLocked(es *Events, prev *Model, sessions []ModelSession) {
+	for _, s := range sessions {
 		for _, w := range s.Windows {
 			for i := range w.Blocks {
 				cb := &w.Blocks[i]

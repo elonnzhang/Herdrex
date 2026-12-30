@@ -48,6 +48,7 @@ func TestControllingTerminalInput(t *testing.T) {
 
 func TestSizeByBlockChecksOnlyItsLiveView(t *testing.T) {
 	f := twoWorkspaceHerdr(t)
+	f.edit(func(s *fakeState) { s.addTab("w2", "w2:t2", "w2:p2") })
 	b, conn := newRexBridge(t, f)
 	b.watching.Store(true)
 	b.hubMu.Lock()
@@ -72,13 +73,65 @@ func TestSizeByBlockChecksOnlyItsLiveView(t *testing.T) {
 		if !slices.Equal(exports, []string{"w2:t1"}) {
 			t.Errorf("exported %v, want only w2:t1", exports)
 		}
-		// The tab closed since the last refresh, but the hub is still here.
-		delete(s.layouts, "w2:t1")
+		// A pane can close while its tab and the hub are still here.
+		s.layouts["w2:t1"] = row("other")
 	})
 	err := conn.Call(t.Context(), "com.superlogical.terminal.size", p, nil)
 	if !rex.IsErrorCode(err, rex.CodeNotFound) {
+		t.Fatalf("size after pane closed = %v, want not_found", err)
+	}
+	f.edit(func(s *fakeState) {
+		delete(s.layouts, "w2:t1")
+	})
+	err = conn.Call(t.Context(), "com.superlogical.terminal.size", p, nil)
+	if !rex.IsErrorCode(err, rex.CodeNotFound) {
 		t.Fatalf("size after close = %v, want not_found", err)
 	}
+}
+
+func TestDetachedSizeTracksLayoutChanges(t *testing.T) {
+	f := newFakeHerdr(t)
+	f.edit(func(s *fakeState) {
+		s.addWorkspace("w", "one")
+		s.addTab("w", "t", "a", "b")
+		s.snap.Layouts[0].Panes[1].Rect.Width = 96
+	})
+	b, conn := newRexBridge(t, f)
+	b.watching.Store(true)
+	p := backend.P{"block_id": b.IDs.Rex("block", "b")}
+	reads := 0
+	f.edit(func(s *fakeState) {
+		s.failMethod = func(method string, _ map[string]any) string {
+			if method == "session.snapshot" {
+				reads++
+			}
+			return ""
+		}
+	})
+	check := func(cols int64, snapshots int) {
+		t.Helper()
+		var size backend.TerminalSizeResult
+		call(t, conn, "com.superlogical.terminal.size", p, &size)
+		if size.Columns != cols || size.Rows != 24 {
+			t.Fatalf("size = %dx%d, want %dx24", size.Columns, size.Rows, cols)
+		}
+		f.edit(func(*fakeState) {
+			if reads != snapshots {
+				t.Errorf("read %d snapshots, want %d", reads, snapshots)
+			}
+		})
+	}
+	check(96, 0)
+	f.edit(func(s *fakeState) { s.snap.Layouts[0].Panes[1].Rect.Width = 110 })
+	b.requestRefresh() // event received, snapshot not yet published
+	check(110, 1)
+	if err := b.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	check(110, 2)
+	b.watching.Store(false)
+	f.edit(func(s *fakeState) { s.snap.Layouts[0].Panes[1].Rect.Width = 120 })
+	check(120, 4) // live view and size both read Herdr without a subscription
 }
 
 func TestObserverUsesJSONInput(t *testing.T) {
@@ -119,6 +172,13 @@ func TestListBlocksSingleSnapshot(t *testing.T) {
 		if r.Blocks[i].Label != want {
 			t.Errorf("block %d = %q, want %q", i, r.Blocks[i].Label, want)
 		}
+	}
+	// The same interleaved snapshot also backs the per-tab view. Grouping
+	// a and b together must not overwrite c in either representation.
+	snap := b.indexed()
+	if snap.Panes[1].ID != "c" || snap.byTab["t2"][0].ID != "c" ||
+		len(snap.byTab["t1"]) != 2 || snap.byTab["t1"][1].ID != "b" {
+		t.Fatal("grouping panes changed the snapshot or lost a tab's panes")
 	}
 	f.edit(func(*fakeState) {
 		if reads != 1 {
