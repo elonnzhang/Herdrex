@@ -94,6 +94,11 @@ record() {
     warn "could not write $marker; herdrex update will ask for --channel"
 }
 
+# hrx is a short alias for herdrex, kept beside it as a relative symlink.
+link_alias() {
+  ln -sf herdrex "$dir/hrx"
+}
+
 restart_daemons() {
   [ "${HERDREX_NO_RESTART:-}" = "1" ] && return 0
   if "$dir/herdrex" restart --quiet-empty --dry-run >/dev/null 2>&1; then
@@ -110,6 +115,7 @@ if [ -x "$dir/herdrex" ]; then
 fi
 if [ "$installed" = "$version" ]; then
   say "herdrex $version is already installed in $dir"
+  link_alias
   record
   restart_daemons
   exit 0
@@ -140,6 +146,7 @@ chmod 755 "$tmp/herdrex"
 # Copy beside the target and rename, so a running herdrex is never half-written.
 cp "$tmp/herdrex" "$dir/.herdrex.new.$$"
 mv -f "$dir/.herdrex.new.$$" "$dir/herdrex"
+link_alias
 record
 
 say "installed herdrex $version to $dir/herdrex"

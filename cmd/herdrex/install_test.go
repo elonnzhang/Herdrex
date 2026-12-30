@@ -123,6 +123,59 @@ func TestInstallReplacesAnotherVersionThatContainsTheWanted(t *testing.T) {
 	}
 }
 
+func TestInstallLinksHrxToHerdrex(t *testing.T) {
+	root := installRoot(t)
+	dir := filepath.Join(root, "bin")
+	publish(t, root, "v0.1.1")
+	out, err := runInstall(t, root, dir, "HERDREX_VERSION=v0.1.1", "HERDREX_INSTALL_DIR="+dir)
+	if err != nil {
+		t.Fatalf("install.sh: %v\n%s", err, out)
+	}
+	alias := filepath.Join(dir, "hrx")
+	info, err := os.Lstat(alias)
+	if err != nil {
+		t.Fatalf("hrx: %v\n%s", err, out)
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("hrx is not a symlink: mode %v", info.Mode())
+	}
+	target, err := os.Readlink(alias)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if target != "herdrex" {
+		t.Errorf("hrx links to %q, want relative \"herdrex\"", target)
+	}
+	if got := versionOf(t, alias); got != "herdrex version v0.1.1" {
+		t.Errorf("hrx --version = %q, want herdrex version v0.1.1", got)
+	}
+}
+
+func TestInstallAddsHrxToExistingInstall(t *testing.T) {
+	root := installRoot(t)
+	dir := filepath.Join(root, "bin")
+	writeExe(t, filepath.Join(dir, "herdrex"), fakeHerdrex("v0.1.1"))
+	// Nothing published: the installer must answer from the existing binary.
+	out, err := runInstall(t, root, dir, "HERDREX_VERSION=v0.1.1", "HERDREX_INSTALL_DIR="+dir)
+	if err != nil {
+		t.Fatalf("install.sh: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "already installed") {
+		t.Fatalf("output %q, want it to say v0.1.1 is already installed", out)
+	}
+	alias := filepath.Join(dir, "hrx")
+	info, err := os.Lstat(alias)
+	if err != nil {
+		t.Fatalf("hrx: %v\n%s", err, out)
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("hrx is not a symlink: mode %v", info.Mode())
+	}
+	if got := versionOf(t, alias); got != "herdrex version v0.1.1" {
+		t.Errorf("hrx --version = %q, want herdrex version v0.1.1", got)
+	}
+}
+
 func TestInstallSkipsTheSameVersion(t *testing.T) {
 	root := installRoot(t)
 	dir := filepath.Join(root, "bin")
