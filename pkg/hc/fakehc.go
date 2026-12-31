@@ -87,6 +87,7 @@ type FakeServer struct {
 
 	mu        sync.Mutex
 	strictCWD bool
+	exitNext  bool
 	nextTerm  map[string]int // machine -> counter
 	nextCh    uint32
 	seq       uint64
@@ -165,7 +166,14 @@ func (fs *FakeServer) Close() error {
 	return err
 }
 
-// AddMachine registers a remote machine in machine.list.
+// ExitNextRun makes the next successfully started terminal exit before
+// terminal.run replies, as a short-lived command can.
+func (fs *FakeServer) ExitNextRun() {
+	fs.mu.Lock()
+	fs.exitNext = true
+	fs.mu.Unlock()
+}
+
 // SetStrictCWD makes terminal.run refuse a local cwd that does not exist,
 // as hc does.
 func (fs *FakeServer) SetStrictCWD(on bool) {
@@ -174,6 +182,7 @@ func (fs *FakeServer) SetStrictCWD(on bool) {
 	fs.mu.Unlock()
 }
 
+// AddMachine registers a remote machine in machine.list.
 func (fs *FakeServer) AddMachine(m Machine) {
 	fs.mu.Lock()
 	fs.machines[m.Name] = m
@@ -746,8 +755,13 @@ func (fs *FakeServer) handleRPC(fc *fakeConn, payload []byte) {
 			screen:        []byte("prompt " + addr + "\r\n"),
 		}
 		fs.order = append(fs.order, addr)
+		exit := fs.exitNext
+		fs.exitNext = false
 		fs.mu.Unlock()
 		fs.emitEvent("terminal.created", addr)
+		if exit {
+			fs.ExitTerminal(addr, 0, "")
+		}
 		sendOK(RunResult{Address: addr, ID: id, CWD: cwd})
 
 	case "terminal.kill":

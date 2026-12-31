@@ -66,6 +66,7 @@ type Backend struct {
 	track        *backend.Tracker
 	wins         map[string]*windowState    // windowKey -> sticky BSP + floats + focus
 	active       map[string]string          // sessionKey -> active windowKey
+	pendingIDs   []pendingBinding           // newly created ids awaiting a fresh terminal list
 	creatingSess map[string]int             // in-flight session.create reservations
 	emptySess    map[string]ResolvedSession // sessionKey -> a session whose last window moved away, kept with none
 	addrBorn     map[string]time.Duration   // "winKey\x00addr" -> spawn timestamp (refresh race guard)
@@ -493,12 +494,16 @@ func (b *Backend) refreshAfter(ctx context.Context, t time.Duration) error {
 	}
 	b.applyOrderingLocked(world)
 	b.reconcileLayoutsLocked(world, asked)
+	gone := b.resolvePendingLocked(world, asked)
 	b.world = world
 	events := b.track.Apply(b.modelLocked(), func(block string) (*backend.ChildExited, bool) {
 		ce, ok := exits[block]
 		return &ce, ok
 	})
 	b.mu.Unlock()
+	for _, block := range gone {
+		b.ForgetBlock(block)
+	}
 	if prev == nil {
 		return nil
 	}
@@ -508,6 +513,34 @@ func (b *Backend) refreshAfter(ctx context.Context, t time.Duration) error {
 	}
 	b.forgetClosed(prev, world)
 	return nil
+}
+
+type pendingBinding struct {
+	kind, native, id string
+	at               time.Duration
+}
+
+// A terminal that exited before its first snapshot is invisible to
+// forgetClosed. Only a list requested after publication can confirm its exit.
+func (b *Backend) resolvePendingLocked(w *World, asked time.Duration) []string {
+	var gone []string
+	b.pendingIDs = slices.DeleteFunc(b.pendingIDs, func(p pendingBinding) bool {
+		if p.at >= asked {
+			return false
+		}
+		if p.kind == "session" {
+			if w.BySess[p.native] == nil && (b.world == nil || b.world.BySess[p.native] == nil) {
+				b.IDs.UnbindIf("session", p.native, p.id)
+			}
+		} else if w.ByAddr[p.native] == nil && (b.world == nil || b.world.ByAddr[p.native] == nil) && b.IDs.UnbindIf("block", p.native, p.id) {
+			delete(b.themes, p.id)
+			delete(b.sizes, p.id)
+			delete(b.statuses, p.native)
+			gone = append(gone, p.id)
+		}
+		return true
+	})
+	return gone
 }
 
 // keepEmptyLocked adds to w each session whose last window moved to another

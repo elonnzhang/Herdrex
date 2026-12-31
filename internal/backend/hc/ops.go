@@ -268,6 +268,13 @@ func (b *Backend) killSpawned(ctx context.Context, addr string) {
 	}
 }
 
+// Release a terminal even if the request that created it was cancelled.
+func (b *Backend) abortSpawn(ctx context.Context, addr string) {
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackTimeout)
+	defer cancel()
+	b.killSpawned(cctx, addr)
+}
+
 func (b *Backend) spawnTerminalFull(ctx context.Context, machine, sessionID string, spec spawnSpec, labels map[string]string) (addr, cwd string, err error) {
 	if err := b.checkViewerMachine(spec, machine); err != nil {
 		removeViewerItems(spec)
@@ -328,8 +335,9 @@ func (b *Backend) spawnTerminalFull(ctx context.Context, machine, sessionID stri
 		return "", "", hcError(err)
 	}
 	addr = cmp.Or(res.Address, res.ID)
-	if preBlockID != "" {
-		b.IDs.Bind("block", addr, preBlockID)
+	if preBlockID != "" && !b.IDs.Bind("block", addr, preBlockID) {
+		b.abortSpawn(ctx, addr)
+		return "", "", hcError(errors.New("conflicting Rex block id"))
 	}
 	return addr, res.CWD, nil
 }
@@ -712,6 +720,32 @@ func choosePathSession(w *World, creating map[string]int, machine, proj string) 
 	}
 }
 
+// Track only published terminals (after rex.creating is cleared). A newly
+// bound session can be judged missing only after the last initial window.
+func (b *Backend) settleCreated(ctx context.Context, c *server.Client, sk, sid string, blocks []string, newSession bool) {
+	if b.rexEnvEnabled() {
+		b.mu.Lock()
+		at := b.since()
+		if newSession {
+			b.pendingIDs = append(b.pendingIDs, pendingBinding{"session", sk, sid, at})
+		}
+		for _, id := range blocks {
+			if addr, ok := b.IDs.Native(id); ok {
+				b.pendingIDs = append(b.pendingIDs, pendingBinding{"block", addr, id, at})
+			}
+		}
+		b.mu.Unlock()
+	}
+	b.settle(ctx, sk)
+	var live []string
+	for _, id := range blocks {
+		if _, ok := b.IDs.Native(id); ok {
+			live = append(live, id)
+		}
+	}
+	b.ClaimCreated(c, sid, live...)
+}
+
 func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backend.SessionCreateParams) (*backend.SessionCreateResult, error) {
 	type winSpec struct {
 		label  string
@@ -828,16 +862,14 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 		b.creatingSess[sessKey]++
 		reservedKey = sessKey
 		b.mu.Unlock()
-		if boundSessionID != "" {
-			b.IDs.Bind("session", sessKey, boundSessionID)
+		if boundSessionID != "" && !b.IDs.Bind("session", sessKey, boundSessionID) {
+			err = errors.New("conflicting Rex session id")
+		} else {
+			err = b.HC.SetLabels(ctx, addr0, "rex.session="+rexSessionVal, "rex.creating=")
 		}
-		if err := b.HC.SetLabels(ctx, addr0, "rex.session="+rexSessionVal, "rex.creating="); err != nil {
+		if err != nil {
 			b.IDs.Unbind("block", addr0)
-			// Clean up even when the request that spawned the terminal was
-			// cancelled: otherwise a hidden terminal stays alive.
-			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackTimeout)
-			b.killSpawned(cctx, addr0)
-			cancel()
+			b.abortSpawn(ctx, addr0)
 			return nil, hcError(err)
 		}
 		preSpawnAddr = addr0
@@ -909,8 +941,7 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 			b.rollbackSpawns(ctx, rb)
 			return nil, err
 		}
-		b.settle(ctx, sessKey)
-		b.ClaimCreated(c, sid, blocks...)
+		b.settleCreated(ctx, c, sessKey, sid, blocks, boundSessionID != "" && i == len(specs)-1)
 		rev := b.rev(sessKey)
 		initWins = append(initWins, backend.SessionCreateResultInitialWindow{
 			WindowID: b.IDs.Rex("window", winKey),
@@ -1097,8 +1128,7 @@ func (b *Backend) SessionNewWindow(ctx context.Context, c *server.Client, p *bac
 		b.rollbackSpawns(ctx, rb)
 		return nil, err
 	}
-	b.settle(ctx, sk)
-	b.ClaimCreated(c, p.SessionID, blocks...)
+	b.settleCreated(ctx, c, sk, p.SessionID, blocks, false)
 	b.scheduleDocSave()
 	return &backend.SessionNewWindowResult{
 		WindowID: backend.Ptr(b.IDs.Rex("window", winKey)),
@@ -1466,8 +1496,7 @@ func (b *Backend) SessionNewSplit(ctx context.Context, c *server.Client, p *back
 			backend.SendSessionEvent(b.Srv, sid, backend.ActiveWindowChanged{WindowID: b.IDs.Rex("window", wk)})
 		}
 	}
-	b.settle(ctx, sk)
-	b.ClaimCreated(c, sid, blocks...)
+	b.settleCreated(ctx, c, sk, sid, blocks, false)
 	b.scheduleDocSave()
 	rev := b.rev(sk)
 
@@ -2244,8 +2273,7 @@ func (b *Backend) SessionNewLayer(ctx context.Context, c *server.Client, p *back
 			backend.SendSessionEvent(b.Srv, p.SessionID, backend.ActiveWindowChanged{WindowID: b.IDs.Rex("window", wk)})
 		}
 	}
-	b.settle(ctx, sk)
-	b.ClaimCreated(c, p.SessionID, blocks...)
+	b.settleCreated(ctx, c, sk, p.SessionID, blocks, false)
 	b.scheduleDocSave()
 	return &backend.SessionNewLayerResult{
 		LayerID:  &lid,

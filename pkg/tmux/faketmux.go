@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -1013,19 +1014,17 @@ func (f *FakeServer) Spawned(paneID string) (cwd string, argv []string, line str
 	return p.cwd, slices.Clone(p.argv), p.line, p.env, true
 }
 
-// SessionEnv returns a copy of a session's environment.
+// SessionEnv returns a copy of the native session's environment, or nil
+// when the session does not exist.
 func (f *FakeServer) SessionEnv(sessionID string) map[string]string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	out := map[string]string{}
 	for _, s := range f.sessions {
 		if s.id == sessionID {
-			for k, v := range s.env {
-				out[k] = v
-			}
+			return maps.Clone(s.env)
 		}
 	}
-	return out
+	return nil
 }
 
 // Option reads a user option of a server, pane, window or session.

@@ -62,3 +62,24 @@ func TestIDsBoundForwardCache(t *testing.T) {
 		}
 	}
 }
+
+func TestBindInvalidatesEvictedID(t *testing.T) {
+	ids := NewIDs("/tmp/a/herdr.sock")
+	old := ids.Rex("block", "p1")
+	for i := range maxForward {
+		ids.Rex("block", fmt.Sprintf("other-%d", i))
+	}
+	if got, ok := ids.Native(old); !ok || got != "p1" {
+		t.Fatalf("eviction lost the reverse mapping for %s", old)
+	}
+	bound := ids.NewRex("block")
+	if !ids.Bind("block", "p1", bound) {
+		t.Fatal("binding p1 after eviction failed")
+	}
+	if got, ok := ids.Native(old); ok {
+		t.Errorf("replaced id %s still resolves to %q", old, got)
+	}
+	if got, ok := ids.Native(bound); !ok || got != "p1" {
+		t.Errorf("Native(%s) = (%q, %v), want (p1, true)", bound, got, ok)
+	}
+}

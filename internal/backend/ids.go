@@ -45,15 +45,24 @@ func NewIDs(host string) *IDs {
 
 // ValidRexID reports whether id has the form "<kind>:<uuid>".
 func ValidRexID(kind, id string) bool {
+	_, ok := parseRexID(kind, id)
+	return ok
+}
+
+func parseRexID(kind, id string) (uuid.UUID, bool) {
 	if kind == "" {
-		return false
+		return uuid.Nil, false
 	}
 	rest, ok := strings.CutPrefix(id, kind+":")
 	if !ok || rest == "" {
-		return false
+		return uuid.Nil, false
 	}
 	u, err := uuid.Parse(rest)
-	return err == nil && u.String() == rest
+	return u, err == nil && u.String() == rest
+}
+
+func (i *IDs) deterministicUUID(kind, native string) uuid.UUID {
+	return uuid.NewSHA1(i.host, []byte(kind+"/"+native))
 }
 
 // NewRex returns a fresh time-ordered Rex id (UUIDv7) for kind, suitable for
@@ -68,7 +77,7 @@ func (i *IDs) NewRex(kind string) string {
 // binding it again to another id fails, so a conflicting report cannot
 // redirect its id later.
 func (i *IDs) Bind(kind, native, rexID string) bool {
-	if native == "" || !ValidRexID(kind, rexID) {
+	if native == "" || rexID == "" {
 		return false
 	}
 	key := objectID{kind, native}
@@ -82,6 +91,15 @@ func (i *IDs) Bind(kind, native, rexID string) bool {
 	if alreadyBound {
 		return false
 	}
+	u, valid := parseRexID(kind, rexID)
+	if !valid {
+		return false
+	}
+	// UUIDv5 is reserved for the object's own deterministic id. A stale
+	// label can name another object before Rex has registered it in rev.
+	if u.Version() == 5 && u != i.deterministicUUID(kind, native) {
+		return false
+	}
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	if cur, ok := i.bound[key]; ok {
@@ -90,14 +108,17 @@ func (i *IDs) Bind(kind, native, rexID string) bool {
 	if prev, ok := i.rev[rexID]; ok && prev != native {
 		return false
 	}
-	// Drop the deterministic id Rex gave this native before it was bound, so
-	// that old id no longer resolves to it.
-	if fwd, ok := i.forward[key]; ok {
-		if i.rev[fwd] == native {
-			delete(i.rev, fwd)
-		}
-		delete(i.forward, key)
+	// Each forward or bound entry owns one reverse entry. Extra reverse
+	// entries can outlive the forward cache, so reconstruct an evicted id
+	// before replacing it. A fresh binding normally needs no hash.
+	old := i.forward[key]
+	if old == "" && len(i.rev) > len(i.forward)+len(i.bound) {
+		old = kind + ":" + i.deterministicUUID(kind, native).String()
 	}
+	if old != "" && i.rev[old] == native {
+		delete(i.rev, old)
+	}
+	delete(i.forward, key)
 	i.bound[key] = rexID
 	i.rev[rexID] = native
 	return true
@@ -167,7 +188,7 @@ func (i *IDs) Rex(kind, native string) string {
 	}
 	i.mu.RUnlock()
 
-	id := kind + ":" + uuid.NewSHA1(i.host, []byte(kind+"/"+native)).String()
+	id := kind + ":" + i.deterministicUUID(kind, native).String()
 	i.mu.Lock()
 	if bound, ok := i.bound[key]; ok {
 		i.mu.Unlock()

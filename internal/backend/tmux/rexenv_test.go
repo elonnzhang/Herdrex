@@ -14,6 +14,23 @@ import (
 	tmuxctl "github.com/elonnzhang/herdrex/pkg/tmux"
 )
 
+func checkNoRexSessionEnv(t *testing.T, b *Backend, fake *tmuxctl.FakeServer, sessionID string) {
+	t.Helper()
+	native, ok := b.IDs.Native(sessionID)
+	if !ok {
+		t.Fatalf("unknown Rex session %q", sessionID)
+	}
+	env := fake.SessionEnv(native)
+	if env == nil {
+		t.Fatalf("tmux session %q for %q not found", native, sessionID)
+	}
+	for _, key := range []string{"REX_SERVER", "REX_SESSION", "REX_BLOCK"} {
+		if value, present := env[key]; present {
+			t.Errorf("tmux session %s still has %s=%q", native, key, value)
+		}
+	}
+}
+
 func TestInjectRexEnvLocalAndPersist(t *testing.T) {
 	fake := tmuxctl.NewFakeServer()
 	b := New(fake, "rexenv-test")
@@ -101,9 +118,7 @@ func TestInjectRexEnvLocalAndPersist(t *testing.T) {
 	}
 	// The session environment must not keep the first pane's Rex ids: every
 	// later window, split and viewer in the session inherits it.
-	if senv := fake.SessionEnv(created.SessionID); senv["REX_SERVER"] != "" || senv["REX_SESSION"] != "" || senv["REX_BLOCK"] != "" {
-		t.Fatalf("session env = %+v, want no Rex variables", senv)
-	}
+	checkNoRexSessionEnv(t, b, fake, created.SessionID)
 
 	// 2. session.new_window, session.new_split, session.new_layer.
 	var nw backend.SessionNewWindowResult
@@ -276,9 +291,7 @@ func TestInjectRexEnvSkipsViewer(t *testing.T) {
 	if len(vargv) < len(wantHead)+1 || !slices.Equal(vargv[:len(wantHead)], wantHead) || vargv[len(wantHead)] != f.b.ViewerProgram[0] {
 		t.Fatalf("viewer argv = %q, want prefix %q then %q", vargv, wantHead, f.b.ViewerProgram[0])
 	}
-	if senv := fake.SessionEnv(created.SessionID); senv["REX_SESSION"] != "" || senv["REX_BLOCK"] != "" {
-		t.Fatalf("session env = %+v, want no Rex variables after creating the viewer", senv)
-	}
+	checkNoRexSessionEnv(t, f.b, fake, created.SessionID)
 	snap, err := fake.Snapshot(t.Context())
 	if err != nil {
 		t.Fatal(err)
