@@ -319,7 +319,7 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 		np.Width, np.Height = 0, 0
 	}
 	np.SessionName, np.WindowName = tmuxName, specs[0].label
-	res0, err := b.spawnSession(ctx, np)
+	res0, err := b.spawnSession(ctx, np, sp0.viewer)
 	if err != nil {
 		b.removeOpenItems(sp0)
 		return nil, tmuxError(err)
@@ -380,7 +380,7 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 		started = append(started, sp)
 		wp := spawnParams(sp)
 		wp.SessionID, wp.WindowName, wp.Detached = sk, spec.label, true
-		wres, err := b.spawnWindow(ctx, sid, wp)
+		wres, err := b.spawnWindow(ctx, sid, wp, sp.viewer)
 		if err != nil {
 			rollback()
 			return nil, tmuxError(err)
@@ -525,7 +525,7 @@ func (b *Backend) SessionNewWindow(ctx context.Context, c *server.Client, p *bac
 	np := spawnParams(sp0)
 	np.SessionID, np.WindowName, np.Detached = sk, cleanOptionVal(backend.Val(p.WindowLabel)), !focus
 	sid := b.IDs.Rex("session", sk)
-	res, err := b.spawnWindow(ctx, sid, np)
+	res, err := b.spawnWindow(ctx, sid, np, sp0.viewer)
 	if err != nil {
 		b.removeOpenItems(sp0)
 		return nil, tmuxError(err)
@@ -826,7 +826,7 @@ func (b *Backend) SessionNewSplit(ctx context.Context, c *server.Client, p *back
 	np := spawnParams(sp0)
 	np.TargetPane, np.Horizontal, np.Before, np.Percent = anchor.Addr, p.Direction == "horizontal", p.Side == "before", splitPercent(ratio, p.Side)
 	sid := b.IDs.Rex("session", sk)
-	res, err := b.spawnSplit(ctx, sid, np)
+	res, err := b.spawnSplit(ctx, sid, np, sp0.viewer)
 	if err != nil {
 		b.removeOpenItems(sp0)
 		return nil, tmuxError(err)
@@ -1499,7 +1499,7 @@ func (b *Backend) SessionNewLayer(ctx context.Context, c *server.Client, p *back
 	np := spawnParams(sp0)
 	np.SessionID, np.Detached = sk, true
 	sid := b.IDs.Rex("session", sk)
-	res, err := b.spawnWindow(ctx, sid, np)
+	res, err := b.spawnWindow(ctx, sid, np, sp0.viewer)
 	if err != nil {
 		b.removeOpenItems(sp0)
 		return nil, tmuxError(err)

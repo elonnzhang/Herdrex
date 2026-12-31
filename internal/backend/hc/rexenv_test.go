@@ -38,10 +38,15 @@ func TestInjectRexEnvLocalAndRemotePersist(t *testing.T) {
 			t.Fatalf("unknown block id %q", blockID)
 		}
 		env := fs.TermEnv(addr)
-		if env["TERM_PROGRAM"] != "rex" || env["TERM_PROGRAM_VERSION"] != Version ||
-			env["REX_SERVER"] != wantServer || env["REX_SESSION"] != wantSession || env["REX_BLOCK"] != blockID {
-			t.Fatalf("term %s env = %+v, want TERM_PROGRAM=rex TERM_PROGRAM_VERSION=%s REX_SERVER=%s REX_SESSION=%s REX_BLOCK=%s",
-				addr, env, Version, wantServer, wantSession, blockID)
+		if env["REX_SERVER"] != wantServer || env["REX_SESSION"] != wantSession || env["REX_BLOCK"] != blockID {
+			t.Fatalf("term %s env = %+v, want REX_SERVER=%s REX_SESSION=%s REX_BLOCK=%s",
+				addr, env, wantServer, wantSession, blockID)
+		}
+		if v, ok := env["TERM_PROGRAM"]; ok {
+			t.Fatalf("term %s env set TERM_PROGRAM=%v, want hc's own", addr, v)
+		}
+		if v, ok := env["TERM_PROGRAM_VERSION"]; ok {
+			t.Fatalf("term %s env set TERM_PROGRAM_VERSION=%v, want hc's own", addr, v)
 		}
 	}
 
@@ -130,8 +135,8 @@ func TestInjectRexEnvLocalAndRemotePersist(t *testing.T) {
 	}
 	checkTermEnv(named.InitialWindows[0].BlockIDs[0], named.SessionID, wantLocalServer)
 
-	// 4. Remote hc machine gets TERM_PROGRAM, REX_SESSION, REX_BLOCK, and the
-	// non-loopback Tailscale REX_SERVER (not 127.0.0.1).
+	// 4. Remote hc machine gets REX_SESSION, REX_BLOCK, and the non-loopback
+	// Tailscale REX_SERVER (not 127.0.0.1).
 	var remoteSess backend.SessionCreateResult
 	if err := rc.Call(ctx, "session.create", map[string]any{
 		"label": "@gpu-node/train",
@@ -202,9 +207,70 @@ func TestInjectRexEnvRemoteBridgeLoopbackOnly(t *testing.T) {
 	bid := created.InitialWindows[0].BlockIDs[0]
 	addr, _ := b.IDs.Native(bid)
 	env := fs.TermEnv(addr)
-	// Loopback-only --remote omits unreachable REX_SERVER but still sets TERM_PROGRAM, REX_SESSION, REX_BLOCK.
-	if env["REX_SERVER"] != "" || env["TERM_PROGRAM"] != "rex" || env["TERM_PROGRAM_VERSION"] != Version ||
-		env["REX_SESSION"] != created.SessionID || env["REX_BLOCK"] != bid {
+	// Loopback-only --remote omits unreachable REX_SERVER but still sets
+	// REX_SESSION and REX_BLOCK, and leaves TERM_PROGRAM alone.
+	if env["REX_SERVER"] != "" || env["REX_SESSION"] != created.SessionID || env["REX_BLOCK"] != bid {
 		t.Fatalf("--remote loopback-only env = %+v", env)
+	}
+	if v, ok := env["TERM_PROGRAM"]; ok {
+		t.Fatalf("--remote loopback-only env set TERM_PROGRAM=%v, want hc's own", v)
+	}
+}
+
+// A block whose rex.session_id label is invalid or conflicts must not hide a
+// valid label of another block in the same session.
+func TestRefreshBindsSessionFromLaterBlock(t *testing.T) {
+	fs, b, _ := startTestBackend(t, "")
+	valid := b.IDs.NewRex("session")
+	// t1 carries an invalid id; t2 the valid one.
+	fs.AddTerminal(hcctl.Terminal{Address: "t1", ID: "t1", CWD: "/tmp/s1", Labels: hcctl.Labels{
+		"rex.session": "s1", "rex.window": "w1", "rex.session_id": "invalid",
+	}})
+	fs.AddTerminal(hcctl.Terminal{Address: "t2", ID: "t2", CWD: "/tmp/s1", Labels: hcctl.Labels{
+		"rex.session": "s1", "rex.window": "w1", "rex.session_id": valid,
+	}})
+	ctx := t.Context()
+	if err := b.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	native, ok := b.IDs.Native(valid)
+	if !ok {
+		t.Fatalf("session id %s from the second block was not bound", valid)
+	}
+	if got := b.IDs.Rex("session", native); got != valid {
+		t.Fatalf("Rex(session, %s) = %q, want %q", native, got, valid)
+	}
+
+	// A label that is a valid Rex id already bound to another session fails
+	// without hiding the later valid already bound to this session.
+	b2fs, b2, _ := startTestBackend(t, "")
+	other := b2.IDs.NewRex("session")
+	mine := b2.IDs.NewRex("session")
+	// Bind `other` to a separate session key by refreshing first.
+	b2fs.AddTerminal(hcctl.Terminal{Address: "o1", ID: "o1", CWD: "/tmp/o", Labels: hcctl.Labels{
+		"rex.session": "other", "rex.window": "wo", "rex.session_id": other,
+	}})
+	if err := b2.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// The second session lists the other session's id first, then its own.
+	b2fs.AddTerminal(hcctl.Terminal{Address: "m1", ID: "m1", CWD: "/tmp/m", Labels: hcctl.Labels{
+		"rex.session": "mine", "rex.window": "wm1", "rex.session_id": other,
+	}})
+	b2fs.AddTerminal(hcctl.Terminal{Address: "m2", ID: "m2", CWD: "/tmp/m", Labels: hcctl.Labels{
+		"rex.session": "mine", "rex.window": "wm2", "rex.session_id": mine,
+	}})
+	if err := b2.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	native, ok = b2.IDs.Native(mine)
+	if !ok {
+		t.Fatalf("session id %s from the later block was not bound", mine)
+	}
+	if got := b2.IDs.Rex("session", native); got != mine {
+		t.Fatalf("Rex(session, %s) = %q, want %q", native, got, mine)
+	}
+	if got, ok := b2.IDs.Native(other); !ok || got == native {
+		t.Fatalf("Native(other) = (%q, %v), want the other session", got, ok)
 	}
 }

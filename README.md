@@ -221,6 +221,10 @@ Rex.app runs the actions on this Mac whatever session is focused, so they start 
 
 The actions use CLI helpers that work on their own too: `herdrex ls [--json]` lists the bridges running on this machine, including whether each runs as a background daemon or in the foreground (`"daemon": true|false` in JSON, `MODE` in table output; each records itself under `$XDG_STATE_HOME/herdrex/bridges`), `herdrex restart [PID... | --all]` restarts background `--daemon` bridges on the current binary, `herdrex stop PID... | --all` stops them as Ctrl+C would, and `herdrex rex hc ls [--all] | focus TERMINAL | rm TERMINAL... | prune` inspects, focuses, or cleans up terminals on a running `herdrex hc` bridge (exiting with an error if no `herdrex hc` bridge is running).
 
+## Rex environment in new terminals
+
+Terminals created through a bridge (except viewers) get `REX_SERVER`, `REX_SESSION`, and `REX_BLOCK`, so `rex` commands run in them reach the bridge without `-S`. Values set explicitly in `env` win; `TERM_PROGRAM` is left to the backend. A block's ID is pre-allocated, a session created through the bridge gets a pre-allocated ID too, and both match the IDs Rex returns and are persisted in the backend (Herdr metadata tokens, hc terminal labels, tmux user options), so they survive a bridge restart.
+
 ## Notifications
 
 When an agent in a pane is blocked or done, the bridge sends Rex.app a `desktop_notification`, which Rex.app shows as a system notification. `--notify=false` turns this off.

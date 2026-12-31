@@ -48,7 +48,7 @@ Herdr 一侧也可以组合,三种用法都能用:连已经在运行的 Herdr(�
 | tab | window |
 | pane | block |
 
-Rex 的 ID 由 Herdr 的 ID 和 Herdr socket 的绝对路径算出。同一个 socket 上的 Herdr,herdrex 重启后 ID 不变;换一个 socket 路径,Rex.app 会把它当作另一个 host。
+Rex 的 ID 由 Herdr 的 ID 和 Herdr socket 的绝对路径算出。同一个 socket 上的 Herdr,herdrex 重启后 ID 不变;换一个 socket 路径,Rex.app 会把它当作另一个 host。通过桥接新建的 workspace 和 pane 会预分配 Rex ID,作为 `REX_SESSION` / `REX_BLOCK` 注入新建的终端,并持久化在 Herdr 的 metadata token 里(见 7.3),herdrex 重启后仍是同一个 ID。
 
 ## 2. 安装
 
@@ -378,6 +378,20 @@ rex -S herdr send -s demo -b BLOCK $'htop\r'
 ```
 
 不支持的方法会明确报错,例如 `unknown method ... (code=method_not_found)`,不会假装成功。
+
+### 7.3 新建终端里的 Rex 环境变量
+
+通过桥接新建的终端(viewer 除外,三个后端都是如此)会带上三个环境变量:
+
+| 变量 | 值 |
+|---|---|
+| `REX_SERVER` | 这个终端所在的机器能连到桥接的地址:本机终端依次优先 Unix socket、回环地址、primary 监听、其他监听;`--remote` 的终端和 `hc` 远端机器上的终端用非回环地址,优先已放行的 primary 监听,否则取 Tailscale 地址(IPv4 `100.64.0.0/10` 或 IPv6 `fd7a:115c:a1e0::/48`);只有本机监听时不设 |
+| `REX_SESSION` | 终端所属会话的 Rex ID |
+| `REX_BLOCK` | 这个终端的 block 的 Rex ID |
+
+在终端里直接运行 `rex` 命令就会连到这个桥接,不用再加 `-S`。在新建参数 `env` 里显式给出的同名变量优先,桥接不会覆盖;`TERM_PROGRAM`、`TERM_PROGRAM_VERSION` 桥接不写,各后端保留自己的值。viewer 不带这些变量。
+
+`REX_BLOCK` 是创建前预分配的 block ID，`REX_SESSION` 是所属会话的 ID（会话由桥接新建时同样是预分配的）；两者都和 Rex 返回的 ID 一致，并持久化在原生状态里(Herdr 用 workspace 的 `rex_session` 和 pane 的 `rex_block` metadata token,hc 用终端标签 `rex.session_id` / `rex.block_id`,tmux 用 `@rex_session_id` / `@rex_block_id` 选项),herdrex 重启后仍指向同一个会话和 block。tmux 会把 `new-session -e` 的环境变量留在 session 环境里被后续 pane 继承,桥接创建后立即清掉本次注入的键,之后新建的 pane 不会继承第一个 pane 的值。
 
 ## 8. 后台运行
 

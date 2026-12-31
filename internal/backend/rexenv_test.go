@@ -19,6 +19,14 @@ func TestIDsBindAndUnbind(t *testing.T) {
 	if ValidRexID("block", sid) || ValidRexID("block", "block:not-a-uuid") || ValidRexID("block", "") {
 		t.Fatal("ValidRexID accepted invalid id")
 	}
+	// uuid.Parse accepts other spellings of the same UUID; ids must be the
+	// canonical lowercase hyphenated form NewRex writes.
+	raw := strings.TrimPrefix(bid, "block:")
+	for _, spelled := range []string{"block:{" + raw + "}", "block:urn:uuid:" + raw, "block:" + strings.ToUpper(raw), "block:" + strings.ReplaceAll(raw, "-", "")} {
+		if ValidRexID("block", spelled) {
+			t.Errorf("ValidRexID accepted non-canonical %q", spelled)
+		}
+	}
 
 	if !ids.Bind("session", "w1", sid) {
 		t.Fatal("Bind(session, w1) failed")
@@ -135,51 +143,134 @@ func TestRemoteRexServer(t *testing.T) {
 	if got := RemoteRexServer(tsWithLoopbackPrimary); got != "http://100.64.1.2:7388" {
 		t.Fatalf("tsWithLoopbackPrimary = %q", got)
 	}
+	// Tailscale IPv6 listeners are reachable the same way.
+	tsV6 := []Listener{
+		{Endpoint: "127.0.0.1:7388", Transport: "tcp", Primary: Ptr(true)},
+		{Endpoint: "[fd7a:115c:a1e0::1234]:7388", Transport: "tcp"},
+	}
+	if got := RemoteRexServer(tsV6); got != "http://[fd7a:115c:a1e0::1234]:7388" {
+		t.Fatalf("tsV6 = %q", got)
+	}
+	// Real --ts listeners are reported with transport tailscale.
+	tsTransport := []Listener{{Endpoint: "100.64.1.2:7388", Transport: "tailscale", Primary: Ptr(true)}}
+	if got := RemoteRexServer(tsTransport); got != "http://100.64.1.2:7388" {
+		t.Fatalf("tsTransport = %q, want http://100.64.1.2:7388", got)
+	}
+	// An IPv4-mapped Tailscale address is unmapped to its plain form.
+	tsMapped := []Listener{{Endpoint: "[::ffff:100.64.1.2]:7388", Transport: "tailscale", Primary: Ptr(true)}}
+	if got := RemoteRexServer(tsMapped); got != "http://100.64.1.2:7388" {
+		t.Fatalf("tsMapped = %q, want http://100.64.1.2:7388", got)
+	}
 }
 
 func TestInjectRexEnv(t *testing.T) {
 	orig := map[string]string{"FOO": "bar"}
 	got := InjectRexEnv(orig, RexEnv{
-		Server:     "http://127.0.0.1:7388",
-		SessionID:  "session:s1",
-		BlockID:    "block:b1",
-		ProgramVer: "herdrex/0.1",
+		Server:    "http://127.0.0.1:7388",
+		SessionID: "session:s1",
+		BlockID:   "block:b1",
 	})
-	if got["FOO"] != "bar" || got["TERM_PROGRAM"] != "rex" || got["TERM_PROGRAM_VERSION"] != "herdrex/0.1" ||
+	if got["FOO"] != "bar" ||
 		got["REX_SERVER"] != "http://127.0.0.1:7388" || got["REX_SESSION"] != "session:s1" || got["REX_BLOCK"] != "block:b1" {
 		t.Fatalf("InjectRexEnv = %+v", got)
+	}
+	// Each backend publishes its own TERM_PROGRAM; the shared env must not set it.
+	if v, ok := got["TERM_PROGRAM"]; ok {
+		t.Fatalf("InjectRexEnv set TERM_PROGRAM=%q, want left alone", v)
+	}
+	if v, ok := got["TERM_PROGRAM_VERSION"]; ok {
+		t.Fatalf("InjectRexEnv set TERM_PROGRAM_VERSION=%q, want left alone", v)
 	}
 	if _, mutated := orig["REX_SERVER"]; mutated {
 		t.Fatal("InjectRexEnv mutated caller map")
 	}
 
-	// Empty server still sets TERM_PROGRAM / REX_SESSION / REX_BLOCK without REX_SERVER.
-	noSrv := InjectRexEnv(nil, RexEnv{SessionID: "session:s1", BlockID: "block:b1", ProgramVer: "herdrex/0.1"})
-	if noSrv["TERM_PROGRAM"] != "rex" || noSrv["REX_SESSION"] != "session:s1" || noSrv["REX_BLOCK"] != "block:b1" || noSrv["REX_SERVER"] != "" {
+	// Empty server still sets REX_SESSION / REX_BLOCK without REX_SERVER.
+	noSrv := InjectRexEnv(nil, RexEnv{SessionID: "session:s1", BlockID: "block:b1"})
+	if noSrv["REX_SESSION"] != "session:s1" || noSrv["REX_BLOCK"] != "block:b1" || noSrv["REX_SERVER"] != "" || len(noSrv) != 2 {
 		t.Fatalf("noSrv = %+v", noSrv)
 	}
 
-	// Preserves explicit caller overrides.
+	// Preserves explicit caller overrides, including TERM_PROGRAM.
 	override := map[string]string{"REX_SERVER": "http://custom:1234", "TERM_PROGRAM": "custom"}
 	gotOverride := InjectRexEnv(override, RexEnv{
-		Server:     "http://127.0.0.1:7388",
-		SessionID:  "session:s1",
-		BlockID:    "block:b1",
-		ProgramVer: "herdrex/0.1",
+		Server:    "http://127.0.0.1:7388",
+		SessionID: "session:s1",
+		BlockID:   "block:b1",
 	})
 	if gotOverride["REX_SERVER"] != "http://custom:1234" || gotOverride["TERM_PROGRAM"] != "custom" ||
 		gotOverride["REX_SESSION"] != "session:s1" || gotOverride["REX_BLOCK"] != "block:b1" {
 		t.Fatalf("override = %+v", gotOverride)
 	}
+	if _, ok := gotOverride["TERM_PROGRAM_VERSION"]; ok {
+		t.Fatalf("override got TERM_PROGRAM_VERSION: %+v", gotOverride)
+	}
 
 	gotAny := InjectRexEnvAny(map[string]any{"FOO": "bar"}, RexEnv{
-		Server:     "unix:///tmp/r.sock",
-		SessionID:  "session:s2",
-		BlockID:    "block:b2",
-		ProgramVer: "herdrex/0.1",
+		Server:    "unix:///tmp/r.sock",
+		SessionID: "session:s2",
+		BlockID:   "block:b2",
 	})
-	if gotAny["FOO"] != "bar" || gotAny["TERM_PROGRAM"] != "rex" || gotAny["TERM_PROGRAM_VERSION"] != "herdrex/0.1" ||
+	if gotAny["FOO"] != "bar" ||
 		gotAny["REX_SERVER"] != "unix:///tmp/r.sock" || gotAny["REX_SESSION"] != "session:s2" || gotAny["REX_BLOCK"] != "block:b2" {
 		t.Fatalf("InjectRexEnvAny = %+v", gotAny)
+	}
+	if v, ok := gotAny["TERM_PROGRAM"]; ok {
+		t.Fatalf("InjectRexEnvAny set TERM_PROGRAM=%q, want left alone", v)
+	}
+	if v, ok := gotAny["TERM_PROGRAM_VERSION"]; ok {
+		t.Fatalf("InjectRexEnvAny set TERM_PROGRAM_VERSION=%q, want left alone", v)
+	}
+}
+
+func TestIDsBindKeepsFirstBinding(t *testing.T) {
+	ids := NewIDs("/tmp/a/herdr.sock")
+
+	// A native object keeps its first bound id; a conflicting report cannot
+	// redirect it to another id.
+	first := ids.NewRex("session")
+	second := ids.NewRex("session")
+	if !ids.Bind("session", "w1", first) {
+		t.Fatal("Bind(session, w1, first) failed")
+	}
+	if ids.Bind("session", "w1", second) {
+		t.Fatal("Bind overwrote an existing binding of the same native object")
+	}
+	if got := ids.Rex("session", "w1"); got != first {
+		t.Fatalf("Rex(session, w1) = %q, want %q", got, first)
+	}
+	if native, ok := ids.Native(first); !ok || native != "w1" {
+		t.Fatalf("Native(first) = (%q, %v), want (w1, true)", native, ok)
+	}
+	if _, ok := ids.Native(second); ok {
+		t.Fatal("Native(second) resolved an id that was never bound")
+	}
+
+	// Binding replaces the deterministic id Rex computed before it: the old
+	// deterministic id no longer resolves to the object.
+	det := ids.Rex("block", "p1")
+	bound := ids.NewRex("block")
+	if !ids.Bind("block", "p1", bound) {
+		t.Fatal("Bind(block, p1, bound) failed")
+	}
+	if got := ids.Rex("block", "p1"); got != bound {
+		t.Fatalf("Rex(block, p1) = %q, want %q", got, bound)
+	}
+	if native, ok := ids.Native(det); ok {
+		t.Fatalf("Native(%q) = %q, still resolves after Bind replaced the deterministic id", det, native)
+	}
+	if native, ok := ids.Native(bound); !ok || native != "p1" {
+		t.Fatalf("Native(bound) = (%q, %v), want (p1, true)", native, ok)
+	}
+
+	// UnbindIf removes only the expected binding.
+	if ids.UnbindIf("block", "p1", ids.NewRex("block")) {
+		t.Fatal("UnbindIf removed a binding for a different id")
+	}
+	if !ids.UnbindIf("block", "p1", bound) {
+		t.Fatal("UnbindIf did not remove the expected binding")
+	}
+	if _, ok := ids.Bound("block", "p1"); ok {
+		t.Fatal("Bound still true after UnbindIf")
 	}
 }

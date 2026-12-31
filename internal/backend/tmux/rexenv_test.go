@@ -2,6 +2,9 @@ package tmux
 
 import (
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/elonnzhang/herdrex/internal/backend"
@@ -47,10 +50,15 @@ func TestInjectRexEnvLocalAndPersist(t *testing.T) {
 		if !ok {
 			t.Fatalf("pane %s not found in fake tmux", addr)
 		}
-		if env["TERM_PROGRAM"] != "rex" || env["TERM_PROGRAM_VERSION"] != Version ||
-			env["REX_SERVER"] != wantServer || env["REX_SESSION"] != wantSession || env["REX_BLOCK"] != blockID {
-			t.Fatalf("pane %s env = %+v, want TERM_PROGRAM=rex TERM_PROGRAM_VERSION=%s REX_SERVER=%s REX_SESSION=%s REX_BLOCK=%s",
-				addr, env, Version, wantServer, wantSession, blockID)
+		if env["REX_SERVER"] != wantServer || env["REX_SESSION"] != wantSession || env["REX_BLOCK"] != blockID {
+			t.Fatalf("pane %s env = %+v, want REX_SERVER=%s REX_SESSION=%s REX_BLOCK=%s",
+				addr, env, wantServer, wantSession, blockID)
+		}
+		if v, ok := env["TERM_PROGRAM"]; ok {
+			t.Fatalf("pane %s env set TERM_PROGRAM=%v, want tmux's own", addr, v)
+		}
+		if v, ok := env["TERM_PROGRAM_VERSION"]; ok {
+			t.Fatalf("pane %s env set TERM_PROGRAM_VERSION=%v, want tmux's own", addr, v)
 		}
 	}
 
@@ -90,6 +98,11 @@ func TestInjectRexEnvLocalAndPersist(t *testing.T) {
 	_, _, _, firstEnv, _ := fake.Spawned(firstPane)
 	if firstEnv["FOO"] != "bar" {
 		t.Fatalf("FOO env = %q, want bar", firstEnv["FOO"])
+	}
+	// The session environment must not keep the first pane's Rex ids: every
+	// later window, split and viewer in the session inherits it.
+	if senv := fake.SessionEnv(created.SessionID); senv["REX_SERVER"] != "" || senv["REX_SESSION"] != "" || senv["REX_BLOCK"] != "" {
+		t.Fatalf("session env = %+v, want no Rex variables", senv)
 	}
 
 	// 2. session.new_window, session.new_split, session.new_layer.
@@ -198,10 +211,113 @@ func TestInjectRexEnvRemoteBridge(t *testing.T) {
 			bid := created.InitialWindows[0].BlockIDs[0]
 			addr, _ := b.IDs.Native(bid)
 			_, _, _, env, _ := fake.Spawned(addr)
-			if env["TERM_PROGRAM"] != "rex" || env["TERM_PROGRAM_VERSION"] != Version ||
-				env["REX_SERVER"] != tc.wantServer || env["REX_SESSION"] != created.SessionID || env["REX_BLOCK"] != bid {
+			if env["REX_SERVER"] != tc.wantServer || env["REX_SESSION"] != created.SessionID || env["REX_BLOCK"] != bid {
 				t.Fatalf("--remote tmux env = %+v, want REX_SERVER=%q REX_SESSION=%s REX_BLOCK=%s", env, tc.wantServer, created.SessionID, bid)
 			}
+			if v, ok := env["TERM_PROGRAM"]; ok {
+				t.Fatalf("--remote tmux env set TERM_PROGRAM=%v, want tmux's own", v)
+			}
 		})
+	}
+}
+
+func TestInjectRexEnvSkipsViewer(t *testing.T) {
+	fake := tmuxctl.NewFakeServer()
+	f := newFixture(t, fake, "rexenv-viewer")
+	f.b.ViewerProgram = []string{"/usr/local/bin/herdrex", "view"}
+	f.b.ViewerDir = viewerTestDir(t)
+	f.b.Listeners = []backend.Listener{{Endpoint: "127.0.0.1:7390", Transport: "tcp", Primary: backend.Ptr(true)}}
+
+	path := filepath.Join(t.TempDir(), "a.txt")
+	if err := os.WriteFile(path, []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	layout := map[string]any{"split": map[string]any{
+		"direction": "horizontal", "ratio": 0.5,
+		"before": map[string]any{"block": map[string]any{"flavor": rex.ShellFlavor}},
+		"after":  map[string]any{"block": map[string]any{"flavor": rex.ViewerFlavor, "options": map[string]any{"path": path}}},
+	}}
+	var created backend.SessionCreateResult
+	if err := f.call(t, "session.create", map[string]any{
+		"label":           "viewer",
+		"initial_windows": []any{map[string]any{"layout": layout}},
+	}, &created); err != nil {
+		t.Fatal(err)
+	}
+	shellID, viewerID := created.InitialWindows[0].BlockIDs[0], created.InitialWindows[0].BlockIDs[1]
+	shellAddr, ok := f.b.IDs.Native(shellID)
+	if !ok {
+		t.Fatalf("unknown shell block id %q", shellID)
+	}
+	viewerAddr, ok := f.b.IDs.Native(viewerID)
+	if !ok {
+		t.Fatalf("unknown viewer block id %q", viewerID)
+	}
+	if _, bound := f.b.IDs.Bound("block", shellAddr); !bound {
+		t.Fatal("shell block has no bound Rex id")
+	}
+	if _, bound := f.b.IDs.Bound("block", viewerAddr); bound {
+		t.Fatal("viewer block got a bound Rex id")
+	}
+	_, _, _, env, _ := fake.Spawned(shellAddr)
+	if env["REX_SESSION"] != created.SessionID || env["REX_BLOCK"] != shellID {
+		t.Fatalf("shell env = %+v, want REX_SESSION=%s REX_BLOCK=%s", env, created.SessionID, shellID)
+	}
+	_, vargv, _, venv, _ := fake.Spawned(viewerAddr)
+	if _, ok := venv["REX_SESSION"]; ok || venv["REX_SERVER"] != "" || venv["REX_BLOCK"] != "" {
+		t.Fatalf("viewer env = %+v, want no Rex env", venv)
+	}
+	if _, ok := venv["TERM_PROGRAM"]; ok {
+		t.Fatalf("viewer env = %+v, want no TERM_PROGRAM injection", venv)
+	}
+	// The viewer command itself drops Rex variables a session or server
+	// environment may carry.
+	wantHead := []string{"/usr/bin/env", "-u", "REX_SERVER", "-u", "REX_SESSION", "-u", "REX_BLOCK"}
+	if len(vargv) < len(wantHead)+1 || !slices.Equal(vargv[:len(wantHead)], wantHead) || vargv[len(wantHead)] != f.b.ViewerProgram[0] {
+		t.Fatalf("viewer argv = %q, want prefix %q then %q", vargv, wantHead, f.b.ViewerProgram[0])
+	}
+	if senv := fake.SessionEnv(created.SessionID); senv["REX_SESSION"] != "" || senv["REX_BLOCK"] != "" {
+		t.Fatalf("session env = %+v, want no Rex variables after creating the viewer", senv)
+	}
+	snap, err := fake.Snapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range snap.Panes {
+		if p.ID == viewerAddr && p.RexBlockID != "" {
+			t.Fatalf("viewer pane @rex_block_id = %q, want empty", p.RexBlockID)
+		}
+		if p.ID == shellAddr && p.RexBlockID != shellID {
+			t.Fatalf("shell pane @rex_block_id = %q, want %q", p.RexBlockID, shellID)
+		}
+	}
+	if got := created.InitialWindows[0].BlockIDs[1]; got == "" {
+		t.Fatal("viewer block has no Rex id")
+	}
+}
+
+// A session or pane bound at creation that vanishes before the first snapshot
+// holding it does not stay bound.
+func TestPendingBindingsClearedWhenMissing(t *testing.T) {
+	fake := tmuxctl.NewFakeServer()
+	b := New(fake, "pending-test")
+	t.Cleanup(b.Close)
+	if err := b.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	sid, bid := b.IDs.NewRex("session"), b.IDs.NewRex("block")
+	if !b.IDs.Bind("session", "$99", sid) || !b.IDs.Bind("block", "%99", bid) {
+		t.Fatal("bind failed")
+	}
+	b.noteBinding("session", "$99", sid)
+	b.noteBinding("block", "%99", bid)
+	if err := b.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := b.IDs.Bound("session", "$99"); ok {
+		t.Fatal("session binding survived missing from a snapshot requested after it")
+	}
+	if _, ok := b.IDs.Bound("block", "%99"); ok {
+		t.Fatal("block binding survived missing from a snapshot requested after it")
 	}
 }

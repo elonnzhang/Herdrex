@@ -77,6 +77,7 @@ type Backend struct {
 	sizes        map[string]backend.Size       // block id -> size Common last applied
 	zoomSizes    map[string]backend.Size       // tmux window id -> zoomed pane's last applied size
 	pending      map[string]*pendingResize     // tmux window id -> a size it is about to get
+	pendingIDs   map[string]pendingBinding     // created bindings not yet resolved by a snapshot
 	rexWant      map[string][2]int             // tmux window id -> the size Rex wants for it
 	rexUsed      map[string]time.Time          // tmux window id -> when Rex last used it
 	natives      map[string]nativeUse          // tmux window id -> how native clients use it, while one is on it
@@ -122,6 +123,7 @@ func New(d tmuxctl.Driver, serverID string) *Backend {
 		sizes:        map[string]backend.Size{},
 		zoomSizes:    map[string]backend.Size{},
 		pending:      map[string]*pendingResize{},
+		pendingIDs:   map[string]pendingBinding{},
 		rexWant:      map[string][2]int{},
 		rexUsed:      map[string]time.Time{},
 		natives:      map[string]nativeUse{},
@@ -283,8 +285,72 @@ func (b *Backend) refreshAfter(ctx context.Context, t time.Duration) error {
 	events := b.track.Apply(b.modelLocked(), func(string) (*backend.ChildExited, bool) { return &backend.ChildExited{}, true })
 	b.mu.Unlock()
 	events.Send(b.Srv)
+	b.resolvePending(snap, asked)
 	b.forgetClosed(prev, world)
 	return nil
+}
+
+// pendingBinding is a Rex id bound for a session or pane created since the
+// last snapshot, kept until a snapshot requested after the bind shows whether
+// the object survived. An object that vanishes before that snapshot never
+// appears in a previous snapshot, so forgetClosed cannot unbind it.
+type pendingBinding struct {
+	kind, native, rexID string
+	at                  time.Duration
+}
+
+// noteBinding remembers a binding until a later snapshot resolves it.
+func (b *Backend) noteBinding(kind, native, rexID string) {
+	if native == "" || rexID == "" {
+		return
+	}
+	b.mu.Lock()
+	b.pendingIDs[kind+"\x00"+native] = pendingBinding{kind: kind, native: native, rexID: rexID, at: b.since()}
+	b.mu.Unlock()
+}
+
+// resolvePending unbinds sessions and panes bound before asked that a
+// snapshot requested at asked no longer holds, and forgets the ones it does
+// hold.
+func (b *Backend) resolvePending(snap tmuxctl.Snapshot, asked time.Duration) {
+	b.mu.Lock()
+	var due []pendingBinding
+	for key, p := range b.pendingIDs {
+		if p.at < asked {
+			due = append(due, p)
+			delete(b.pendingIDs, key)
+		}
+	}
+	b.mu.Unlock()
+	if len(due) == 0 {
+		return
+	}
+	sessions := make(map[string]bool, len(snap.Sessions))
+	for _, s := range snap.Sessions {
+		sessions[s.ID] = true
+	}
+	panes := make(map[string]bool, len(snap.Panes))
+	for _, p := range snap.Panes {
+		panes[p.ID] = true
+	}
+	for _, p := range due {
+		if (p.kind == "session" && sessions[p.native]) || (p.kind == "block" && panes[p.native]) {
+			continue
+		}
+		if !b.IDs.UnbindIf(p.kind, p.native, p.rexID) {
+			continue
+		}
+		if p.kind == "block" {
+			block := p.rexID
+			b.mu.Lock()
+			delete(b.themes, block)
+			delete(b.sizes, block)
+			delete(b.statuses, p.native)
+			delete(b.foregrounds, p.native)
+			b.mu.Unlock()
+			b.ForgetBlock(block)
+		}
+	}
 }
 
 // reconcileLocked brings the per-window state and the active windows in line

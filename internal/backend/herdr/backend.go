@@ -94,6 +94,7 @@ type Backend struct {
 	tiledZoom       map[string]string            // Herdr tab -> zoomed tiled pane id
 	floatZoom       map[string]string            // Herdr tab -> zoomed floating pane id
 	zoomedFromFloat map[string]bool              // Herdr tab -> focus is in a floating layer while tiledZoom is active
+	pending         map[string]pendingBinding    // created bindings not yet resolved by a snapshot
 
 	hubMu sync.Mutex // guards hubs and turns; taken before mu
 	hubs  map[string]*hub
@@ -139,6 +140,7 @@ func New(socket string) *Backend {
 		tiledZoom:       map[string]string{},
 		floatZoom:       map[string]string{},
 		zoomedFromFloat: map[string]bool{},
+		pending:         map[string]pendingBinding{},
 		epoch:           time.Now(),
 	}
 	b.track = backend.NewTracker(b.Owner, backend.TrackerOptions{BridgeOrder: true, ChangesOnly: true})
@@ -186,6 +188,7 @@ func (b *Backend) refreshAfter(ctx context.Context, t time.Duration) error {
 		return err
 	}
 	b.registerIDs(snap)
+	b.bindRexIDs(snap)
 	b.readForegrounds(ctx, prev, snap)
 	trees := b.trees(ctx, snap)
 	index := b.indexSnapshot(snap, trees, prev)
@@ -202,6 +205,7 @@ func (b *Backend) refreshAfter(ctx context.Context, t time.Duration) error {
 		default:
 		}
 	}
+	b.resolvePending(snap, asked)
 	if prev == nil {
 		return nil
 	}

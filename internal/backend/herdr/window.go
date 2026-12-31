@@ -211,8 +211,8 @@ func (s *snapshotIndex) compareWorkspace(ws *workspaceData, prev *snapshotIndex)
 	}
 	ws.generation = old.generation + 1
 	a, b := old.ws, ws.ws
-	a.AgentStatus, b.AgentStatus = "", ""
-	if a != b || len(old.panes) != len(ws.panes) || !slices.Equal(old.tabs, ws.tabs) ||
+	if a.ID != b.ID || a.Label != b.Label || a.ActiveTabID != b.ActiveTabID || a.Focused != b.Focused ||
+		!maps.Equal(a.Tokens, b.Tokens) || len(old.panes) != len(ws.panes) || !slices.Equal(old.tabs, ws.tabs) ||
 		!slices.EqualFunc(old.layouts, ws.layouts, sameLayout) {
 		return
 	}

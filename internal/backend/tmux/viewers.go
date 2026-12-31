@@ -139,7 +139,18 @@ func (b *Backend) setKinds(w *World) {
 // viewerSpawnSpec starts herdrex view for the viewer layout block blk, with
 // a control socket of its own.
 func (b *Backend) viewerSpawnSpec(ctx context.Context, blk backend.P, cwd string) spawnSpec {
-	return spawnSpec{cwd: cwd, argv: b.ViewerArgv(ctx, blk, b.NewViewerSocket())}
+	return spawnSpec{cwd: cwd, argv: viewerEnvArgv(b.ViewerArgv(ctx, blk, b.NewViewerSocket())), viewer: true}
+}
+
+// viewerEnvArgv wraps a viewer command to drop the Rex variables a tmux
+// session or server environment may carry, so the viewer never inherits the
+// ids of the shell beside it and acts on them.
+func viewerEnvArgv(argv []string) []string {
+	if len(argv) == 0 {
+		return argv
+	}
+	head := []string{"/usr/bin/env", "-u", "REX_SERVER", "-u", "REX_SESSION", "-u", "REX_BLOCK"}
+	return append(head, argv...)
 }
 
 // BlockCreator names the creator of block t: the viewer's for a viewer, the

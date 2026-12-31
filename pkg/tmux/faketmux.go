@@ -42,6 +42,7 @@ type fakeSession struct {
 	name    string
 	created int64
 	opts    map[string]string
+	env     map[string]string // session environment, inherited by its panes
 	windows []string
 	active  string
 }
@@ -131,8 +132,23 @@ func (f *FakeServer) Ping(context.Context) (ServerInfo, error) {
 func (f *FakeServer) newPaneLocked(win *fakeWindow, p SpawnParams) *fakePane {
 	id := "%" + strconv.Itoa(f.nextPane)
 	f.nextPane++
+	// A pane inherits its session's environment; -e variables apply to this
+	// pane only (new-session puts them in the session environment before the
+	// first pane starts).
+	env := map[string]string{}
+	for _, s := range f.sessions {
+		if s.id == win.session {
+			for k, v := range s.env {
+				env[k] = v
+			}
+			break
+		}
+	}
+	for k, v := range p.Env {
+		env[k] = v
+	}
 	pane := &fakePane{
-		id: id, window: win.id, cwd: p.CWD, argv: slices.Clone(p.Argv), line: p.Line, env: p.Env, opts: map[string]string{},
+		id: id, window: win.id, cwd: p.CWD, argv: slices.Clone(p.Argv), line: p.Line, env: env, opts: map[string]string{},
 		capture: PaneCapture{Width: win.w, Height: win.h, CursorVisible: true},
 	}
 	f.panes[id] = pane
@@ -197,7 +213,11 @@ func (f *FakeServer) NewSession(_ context.Context, p SpawnParams) (SpawnResult, 
 				return
 			}
 		}
-		s := &fakeSession{id: "$" + strconv.Itoa(f.nextSess), name: name, created: int64(f.nextSess), opts: map[string]string{}}
+		env := map[string]string{}
+		for k, v := range p.Env {
+			env[k] = v
+		}
+		s := &fakeSession{id: "$" + strconv.Itoa(f.nextSess), name: name, created: int64(f.nextSess), opts: map[string]string{}, env: env}
 		f.nextSess++
 		f.sessions = append(f.sessions, s)
 		win, pane := f.newWindowLocked(s, p)
@@ -300,6 +320,20 @@ func (f *FakeServer) SetOption(_ context.Context, scope, target, key, val string
 			delete(m, key)
 		} else {
 			m[key] = val
+		}
+	})
+	return err
+}
+
+func (f *FakeServer) UnsetEnvironment(_ context.Context, sessionID string, keys ...string) error {
+	var err error
+	f.changed(func() {
+		var s *fakeSession
+		if s, err = f.sessionLocked(sessionID); err != nil {
+			return
+		}
+		for _, k := range keys {
+			delete(s.env, k)
 		}
 	})
 	return err
@@ -977,6 +1011,21 @@ func (f *FakeServer) Spawned(paneID string) (cwd string, argv []string, line str
 		return "", nil, "", nil, false
 	}
 	return p.cwd, slices.Clone(p.argv), p.line, p.env, true
+}
+
+// SessionEnv returns a copy of a session's environment.
+func (f *FakeServer) SessionEnv(sessionID string) map[string]string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := map[string]string{}
+	for _, s := range f.sessions {
+		if s.id == sessionID {
+			for k, v := range s.env {
+				out[k] = v
+			}
+		}
+	}
+	return out
 }
 
 // Option reads a user option of a server, pane, window or session.

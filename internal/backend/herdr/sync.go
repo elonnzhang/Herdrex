@@ -16,8 +16,11 @@ import (
 // foreground process, which the snapshot lacks, its agent status, and the
 // terminal events Herdr forwards.
 
-// registerIDs gives every object in the snapshot a Rex id, so ids in events
-// resolve back to Herdr, and records each block's workspace.
+// registerIDs gives every object in the snapshot its deterministic Rex id,
+// so ids in events resolve back to Herdr and a metadata token can never take
+// another object's id, and records each block's workspace. Binding the ids
+// objects report in their metadata tokens is a separate step (bindRexIDs)
+// that only ordered refreshes take.
 func (b *Backend) registerIDs(s *jsonapi.Snapshot) {
 	for _, w := range s.Workspaces {
 		b.IDs.Rex("session", w.ID)
@@ -25,10 +28,12 @@ func (b *Backend) registerIDs(s *jsonapi.Snapshot) {
 	for _, t := range s.Tabs {
 		b.IDs.Rex("window", t.ID)
 	}
+	for _, p := range s.Panes {
+		b.IDs.Rex("block", p.ID)
+	}
 	b.mu.Lock()
 	for _, p := range s.Panes {
-		block := b.IDs.Rex("block", p.ID)
-		b.blockWS[block] = p.WorkspaceID
+		b.blockWS[b.IDs.Rex("block", p.ID)] = p.WorkspaceID
 	}
 	b.mu.Unlock()
 }

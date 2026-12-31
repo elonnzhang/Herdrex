@@ -178,18 +178,23 @@ func hCreate(ctx context.Context, b *Backend, c *rexsvr.Client, p backend.P) (an
 			preSID := b.IDs.NewRex("session")
 			preBID := b.IDs.NewRex("block")
 			params["env"] = backend.InjectRexEnvAny(env, backend.RexEnv{
-				Server:     b.rexServer(),
-				SessionID:  preSID,
-				BlockID:    preBID,
-				ProgramVer: b.Version,
+				Server:    b.rexServer(),
+				SessionID: preSID,
+				BlockID:   preBID,
 			})
 			b.refreshMu.Lock()
 			err := b.call(ctx, "workspace.create", params, &r)
 			if err == nil {
 				b.IDs.Bind("session", r.Workspace.ID, preSID)
 				b.IDs.Bind("block", r.Root.ID, preBID)
+				b.noteBinding("session", r.Workspace.ID, preSID)
+				b.noteBinding("block", r.Root.ID, preBID)
 			}
 			b.refreshMu.Unlock()
+			if err == nil {
+				b.reportSessionID(ctx, r.Workspace.ID, preSID)
+				b.reportBlockID(ctx, r.Root.ID, preBID)
+			}
 			return r.Root.ID, err
 		}
 		if len(env) > 0 {
@@ -520,17 +525,20 @@ func (b *Backend) createTab(ctx context.Context, sessionID string, params, env m
 	if b.rexEnvEnabled() && sessionID != "" {
 		preBID := b.IDs.NewRex("block")
 		params["env"] = backend.InjectRexEnvAny(env, backend.RexEnv{
-			Server:     b.rexServer(),
-			SessionID:  sessionID,
-			BlockID:    preBID,
-			ProgramVer: b.Version,
+			Server:    b.rexServer(),
+			SessionID: sessionID,
+			BlockID:   preBID,
 		})
 		b.refreshMu.Lock()
 		err := b.call(ctx, "tab.create", params, &r)
 		if err == nil {
 			b.IDs.Bind("block", r.Root.ID, preBID)
+			b.noteBinding("block", r.Root.ID, preBID)
 		}
 		b.refreshMu.Unlock()
+		if err == nil {
+			b.reportBlockID(ctx, r.Root.ID, preBID)
+		}
 		return r, err
 	}
 	if len(env) > 0 {
@@ -643,17 +651,20 @@ func (b *Backend) splitPane(ctx context.Context, sessionID, pane, direction stri
 	if b.rexEnvEnabled() && sessionID != "" {
 		preBID := b.IDs.NewRex("block")
 		params["env"] = backend.InjectRexEnvAny(env, backend.RexEnv{
-			Server:     b.rexServer(),
-			SessionID:  sessionID,
-			BlockID:    preBID,
-			ProgramVer: b.Version,
+			Server:    b.rexServer(),
+			SessionID: sessionID,
+			BlockID:   preBID,
 		})
 		b.refreshMu.Lock()
 		err := b.call(ctx, "pane.split", params, &r)
 		if err == nil {
 			b.IDs.Bind("block", r.Pane.ID, preBID)
+			b.noteBinding("block", r.Pane.ID, preBID)
 		}
 		b.refreshMu.Unlock()
+		if err == nil {
+			b.reportBlockID(ctx, r.Pane.ID, preBID)
+		}
 		return r.Pane.ID, err
 	}
 	if len(env) > 0 {

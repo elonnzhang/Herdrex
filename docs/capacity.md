@@ -295,7 +295,7 @@ Herdrex 现已跟进 **Rex 1.1.0-preview.4（API revision 69）**。相对 1.0.1
 | Option 字段 | Rex（原生） | herdr | hc | tmux | 可行性 / 优先级 | 差异说明与核心难点 |
 |---|---|---|---|---|---|---|
 | `cwd` | ✅ | ✅ | ✅ | ✅ | 已完整 / — | 均支持普通路径与 `file://` URL；`hc` 在远端 `spawn_failed` 时自动退回默认目录重试 |
-| `env` | ✅ | ✅ | ✅ | ✅ | 已完整 / — | **纠偏**：**三个后端均同时支持 `{K: V}` 对象与 `["K=V"]` 列表**（`herdr` `ops.go:363` 同样兼容数组） |
+| `env` | ✅ | ✅ | ✅ | ✅ | 已完整 / — | **纠偏**：**三个后端均同时支持 `{K: V}` 对象与 `["K=V"]` 列表**（`herdr` `ops.go:363` 同样兼容数组）。桥接新建非 viewer 终端时还会自动注入 `REX_SERVER`、`REX_SESSION`、`REX_BLOCK`（调用方显式设置的键优先，`TERM_PROGRAM` 不写）；`REX_SESSION` / `REX_BLOCK` 是预分配并持久化在各后端（Herdr metadata token、hc 终端标签、tmux 用户选项）的 Rex ID，用法见 [USAGE.md](USAGE.md) 第 7.3 节 |
 | `path_prepend` | ✅ | ✅ | ✅ | ✅ | 已完整 / — | 自动拼接到 `PATH` 头部；`hc`/`tmux`/`herdr` 远端模式均自动探测或回退 POSIX PATH |
 | `initial_input` | ✅ | ✅ | ✅ | ✅ | 已完整 / — | 创建后写入初始输入，依赖内核 PTY 行规程承接 shell 启动前的早期字节 |
 | `theme` | ✅ | 🟡 | 🟡 | 🟡 | 随 `set_theme` 补 owner / P2 | 仅对 Rex viewer 数据流生效（`hc` 另传 fg/bg/cursor），不改底层复用器自身配色 |

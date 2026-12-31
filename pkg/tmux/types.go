@@ -173,6 +173,9 @@ type Driver interface {
 	// SetOption sets a user option; scope is "server", "session", "window" or
 	// "pane". An empty val unsets it. target is ignored when scope is "server".
 	SetOption(ctx context.Context, scope, target, key, val string) error
+	// UnsetEnvironment removes keys from a session's environment, so panes
+	// created in the session later do not inherit them.
+	UnsetEnvironment(ctx context.Context, sessionID string, keys ...string) error
 	NewWindow(ctx context.Context, p SpawnParams) (SpawnResult, error)
 	KillWindow(ctx context.Context, windowID string) error
 	RenameWindow(ctx context.Context, windowID, label string) error

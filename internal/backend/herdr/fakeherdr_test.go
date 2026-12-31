@@ -28,6 +28,9 @@ type fakeHerdr struct {
 	terms    chan *fakeTerm  // each terminal connection once it picked a pane
 	scrollCh []chan struct{} // open pane.scroll_changed subscriptions
 	readHold chan struct{}   // when set, the next pane.read signals it once answered, then waits on it
+	// afterResult runs without the state lock after a request is handled and
+	// before its reply is sent.
+	afterResult func(method string, params map[string]any)
 }
 
 type fakeState struct {
@@ -43,6 +46,7 @@ type fakeState struct {
 	onCommand   func(argv []string)                          // when set, runs for each pane layout.apply starts with a command, without the lock
 	applies     []map[string]any                             // the params of every layout.apply
 	metadata    []map[string]any                             // the params of every pane.report_metadata
+	wsMetadata  []map[string]any                             // the params of every workspace.report_metadata
 	tabCreates  []map[string]any                             // the params of every tab.create
 	wsCreates   []map[string]any                             // the params of every workspace.create
 	clears      []string                                     // pane IDs passed to pane.clear
@@ -151,6 +155,9 @@ func (f *fakeHerdr) answer(c net.Conn) {
 		return
 	}
 	result, code := f.result(req.Method, req.Params)
+	if f.afterResult != nil {
+		f.afterResult(req.Method, req.Params)
+	}
 	if req.Method == "pane.read" {
 		f.mu.Lock()
 		hold := f.readHold
@@ -594,6 +601,29 @@ func (f *fakeHerdr) result(method string, p map[string]any) (any, string) {
 			"workspace_id": ws, "tab_id": tab, "focused_pane_id": pane,
 			"root": map[string]any{"type": "pane", "pane_id": pane, "command": argv},
 		}}, ""
+	case "workspace.report_metadata":
+		s.wsMetadata = append(s.wsMetadata, p)
+		id, _ := p["workspace_id"].(string)
+		tokens, _ := p["tokens"].(map[string]any)
+		if src, _ := p["source"].(string); src == "" || len(tokens) == 0 {
+			return nil, "invalid_metadata_request"
+		}
+		for i := range s.snap.Workspaces {
+			if x := &s.snap.Workspaces[i]; x.ID == id {
+				for k, v := range tokens {
+					if x.Tokens == nil {
+						x.Tokens = map[string]string{}
+					}
+					if v == nil {
+						delete(x.Tokens, k)
+					} else {
+						x.Tokens[k], _ = v.(string)
+					}
+				}
+				return map[string]any{"type": "ok"}, ""
+			}
+		}
+		return nil, "workspace_not_found"
 	case "pane.report_metadata":
 		s.metadata = append(s.metadata, p)
 		id, _ := p["pane_id"].(string)

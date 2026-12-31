@@ -874,7 +874,7 @@ func TestSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := &Snapshot{
-		Workspaces: []Workspace{{ID: "w1", Label: "herdrex", ActiveTabID: "w1:t1", Focused: true, AgentStatus: "working"}},
+		Workspaces: []Workspace{{ID: "w1", Label: "herdrex", ActiveTabID: "w1:t1", Focused: true, AgentStatus: "working", Tokens: map[string]string{}}},
 		Tabs:       []Tab{{ID: "w1:t1", WorkspaceID: "w1", Label: "main", Focused: true}},
 		Panes: []Pane{
 			{ID: "w1:p1", TabID: "w1:t1", WorkspaceID: "w1", AgentStatus: "unknown", CWD: "/src", TerminalTitle: "zsh"},

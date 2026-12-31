@@ -17,7 +17,7 @@ pkg/rex/server          连接、hello、事件 seq、attach、客户端在线�
       │  每个 Rex 调用 -> 一个 server.Handler
       ▼
 internal/backend        Backend 接口（每个 Rex 调用一个 Go 方法）、Methods 表、Register 分发、
-      │                 Common（各后端共用的有状态逻辑）、Unsupported、IDs / Float / Files
+      │                 Common（各后端共用的有状态逻辑）、Unsupported、IDs / Float / Files / RexEnv
       ▼
 internal/backend/herdr  internal/backend/hc  internal/backend/tmux   具体后端：内嵌 Common，覆盖能做的方法
       │                    │                    │
@@ -202,7 +202,8 @@ Go 没有虚方法，`Common` 里调用 `c.SessionView(...)` 只会调到自己�
 
 ### 6.4 `internal/backend` 的其他共用组件
 
-- **`IDs` 与 `Float`（`ids.go`）**：`NewIDs(host)` 以固定 UUID 命名空间对 `"host/" + host` 做 SHA-1 生成 `HostID`（Rex.app 按 `host_id` 合并同一 host），再以 `HostID` 为命名空间对 `kind + "/" + native` 做 SHA-1 生成 `session:<uuid>`、`window:<uuid>`、`block:<uuid>`，并维护内存反向表 `Native(rexID)`。`Float`（`LayerID`、`PaneID`、`Bounds`、`Minimized`）是各后端共用的浮动层记录。
+- **`IDs` 与 `Float`（`ids.go`）**：`NewIDs(host)` 以固定 UUID 命名空间对 `"host/" + host` 做 SHA-1 生成 `HostID`（Rex.app 按 `host_id` 合并同一 host），再以 `HostID` 为命名空间对 `kind + "/" + native` 做 SHA-1 生成 `session:<uuid>`、`window:<uuid>`、`block:<uuid>`，并维护内存反向表 `Native(rexID)`。新建对象可以先用 `NewRex(kind)` 取一个预分配的 UUIDv7 ID，创建后经 `Bind(kind, native, rexID)` 绑定（`ValidRexID` 校验 `<kind>:<uuid>` 形式）：原生对象保留最先绑定的 ID，改绑别的 ID 会失败，已属于其他对象的 ID 不会被抢占；绑定后该对象原先的确定性 ID 失效，`UnbindIf` 只在当前绑定仍是给定 ID 时解绑，供迟到的清理使用。`Float`（`LayerID`、`PaneID`、`Bounds`、`Minimized`）是各后端共用的浮动层记录。
+- **Rex 环境变量（`rexenv.go`）**：`RexEnv` 保存 `REX_SERVER`、`REX_SESSION`、`REX_BLOCK`，`InjectRexEnv` / `InjectRexEnvAny` 把它们补进新建终端的环境变量，调用方显式设置的同名变量优先，空值不写；`TERM_PROGRAM` 不写，各后端保留自己的。`LocalRexServer` 给本机终端选 `REX_SERVER`（依次优先 Unix socket、回环地址、primary 监听、任意监听）；`RemoteRexServer` 给 `--remote` 或 hc 远端机器上的终端选非回环地址，优先已放行的 primary 监听，否则取 Tailscale 地址（`100.64.0.0/10` 或 `fd7a:115c:a1e0::/48`），都没有时为空（不注入）。
 - **Rex 模型与 `Tracker`（`model.go`、`track.go`）**：后端把原生状态转换成 `Model`，即 Rex 形状的快照：会话、窗口（视图里的窗口、图层、布局、焦点、缩放，不含 owner）和每个 block 的标题、目录、尺寸、前台进程、程序状态。`Tracker` 保存上次告诉 Rex 的状态，从新模型算出签名、revision 和会话、block 事件，并提供 `session.view`（叠加 owner）和 `Bump`。`ResolveTargets`、`CompleteTargets`（`targets.go`）和 `BootstrapTickets`（`bootstrap.go`）也只读模型。设计见 [rex-model.md](rex-model.md)。三个后端都用它。
 - **`Files`（`files.go`）**：抽象终端所在机器的文件系统（`Store`、`OpenDownload`、`ListDir`、`HomeDir`），默认实现为本机 `LocalFiles`；经 `--remote` SSH 时由 `cmd/herdrex/sshupload.go` 提供远端实现，`hc` 后端另按本机/远端机器分流。
 - **`Viewers`（`viewers.go`、`viewer_drop.go`）**：viewer block 的共用实现。后端实现 `ViewerHost`（viewer 的 socket、opener、建分屏、block 尺寸），`Viewers` 负责 socket 目录校验与清扫、经 Unix 控制 socket 转发 `open`/`drop`/30 个按键方法、接收 `drop:` 数据流（单次上限 256 MiB），并在 `block_creator.list` 与 `session.describe_block` 里按 revision 补上 viewer creator 及其 API。
@@ -222,7 +223,8 @@ Go 没有虚方法，`Common` 里调用 `c.SessionView(...)` 只会调到自己�
 三个后端共用这套骨架：
 
 - **快照、签名和 revision。** `Refresh` 读一次复用器的完整拓扑，算出每个会话视图的签名；签名变了，revision 前进，发 `session_view_changed`，有增删时发会话创建、销毁事件。`Watch` 订阅复用器的变化通知并触发 Refresh，`Poll`（5 秒）定时 Refresh 兜底，并通过 `stale` 和 `asked` 时间戳合并已在途的刷新。后端自己发起的修改调用之后 `settle`：刷新一次，如果视图没变就主动把 revision 往前推，保证调用结果里的 revision 一定新于调用前。起始 revision（`rev0` / `nextRev`）取启动时的毫秒时间戳 `time.Now().UnixMilli()`，避免重启后 revision 回退被 Rex.app 忽略。
-- **ID 命名空间。** 三个后端都用 `backend.NewIDs(host)` 映射原生 ID：Herdr 用 API socket 的绝对路径（`--remote` 下是按远端目标固定生成的本地转发路径）；hc 用 `"hc/" + coreID + "/" + scope`（`scope` 为 `"all"`、`"local"` 或远端机器名）；tmux 用 `"tmux/" + serverID`（`--remote` 下加 `host:` 前缀）。
+- **ID 命名空间。** 三个后端都用 `backend.NewIDs(host)` 映射原生 ID：Herdr 用 API socket 的绝对路径（`--remote` 下是按远端目标固定生成的本地转发路径）；hc 用 `"hc/" + coreID + "/" + scope`（`scope` 为 `"all"`、`"local"` 或远端机器名）；tmux 用 `"tmux/" + serverID`（`--remote` 下加 `host:` 前缀）。经桥接新建的会话和 block 用 `NewRex` 预分配 ID，并在原生状态里持久化：Herdr 用 workspace 的 metadata token `rex_session` 和 pane 的 `rex_block`，hc 用终端标签 `rex.session_id` / `rex.block_id`，tmux 用会话选项 `@rex_session_id` 和 pane 选项 `@rex_block_id`；刷新时读回并 `Bind`，herdrex 重启后目标程序拿到的 `REX_SESSION` / `REX_BLOCK` 仍指向同一个会话和 block。
+- **Rex 环境变量。** 三个后端新建非 viewer 终端时（包括 `new_layer`）都会注入 `REX_SERVER`、`REX_SESSION`、`REX_BLOCK`（实现见 6.4），其中会话和 block 的 ID 就是上一条里预分配并持久化的 ID；viewer 不带这些变量。
 - **数据流。** `DataSource` 为每个 block 返回一个服务函数：先送出当前屏幕（无原生快照的后端先发 `termstream.BlankSnapshot` 打底），再持续转发输出，并把客户端发来的输入写回复用器。连接的复用粒度随复用器而异。
 - **viewer。** 三个后端共用 `internal/backend/viewers.go` 的 `Viewers`：viewer 是一个跑 `herdrex view --control SOCK` 的终端（`session.open_items` 的 items 经 socket 旁的 `SOCK.items` 清单传入，短路径列表仍附在 `--` 之后），桥接经那个 Unix 控制 socket 执行 `open`、`drop` 与 30 个按键方法。viewer 只在 block 所在机器就是 Herdrex 所在机器时才有（`--remote` 和 hc 的远端机器 host 都没有），并且只在 darwin/linux 上提供（需要 OpenTTY）；其他系统（Windows、BSD 等）不宣告 viewer。
 
@@ -232,6 +234,7 @@ Go 没有虚方法，`Common` 里调用 `c.SessionView(...)` 只会调到自己�
 - **终端 hub、回滚与鼠标选区**（`hub.go`、`history.go`、`mouse.go`）：每个 pane 最多开一条 `term.Conn`，按 pane 串行起停（`turns`），慢终端只阻塞自己所在的 pane。首个连接拿到控制权（`control=true`）；若外部直连客户端已控制该 pane，自动退回只读观察（`control=false`，尺寸改动不生效）。新数据流加入已有 hub 时，先推送已缓存的回滚行，再发一次当前尺寸的 `Resize` 让 Herdr 回送完整帧。滚轮像素偏移累计满整行后转为回滚命令；左键拖拽在后端合成选区文本，大选区写入 `PutBlob` 后发 `selection_copied`。
 - **布局转换、浮动层模拟与双层缩放**（`window.go`、`convert.go`、`layers.go`）：Herdr 只有平铺布局树（`convert.go` 转为 Rex split 树）。浮动层只保存在内存 `floats` 表（按 tab 存 `[]backend.Float`），pane 本身不离开 Herdr 布局，生成 Rex 视图时将其摘出放进顶层浮动层。Rex.app 在 `float_block` 或归位后会立刻自动发一次把缺口旁分割比重置为 0.5 的 `resize_pane`；因为 Herdr 侧窗格并未移走，后端在浮动或归位后 500ms（`rebalanceWindow`）内忽略同一客户端紧接着发来的那一次 `resize_pane`，保住其余平铺窗格的宽度。平铺层缩放（`tiledZoom`）和浮动层缩放（`floatZoom`）按 tab 独立维护。
 - **焦点直读、分发与通知**（`handlers.go`、`sync.go`、`nav.go`、`events.go`）：实现 `FocusPlacer` 直接从内存 `Snapshot` 读活动 tab 和焦点 pane，省去每次焦点移动时对各窗口调 `layout.export`。`WatchStatus` 跟踪 pane 内 agent 状态，在开启 `--notify` 时于进入 `blocked` 或无人注视下进入 `done` 时发 `desktop_notification`。
+- **Rex 环境与 ID token**（`rexids.go`、`ops.go`）：create/createTab/splitPane 在 `refreshMu` 下调用后端方法并立即绑定预分配的会话/block ID，解锁后上报 metadata token：`workspace.report_metadata` 写 `rex_session`（挂在 workspace 上，随 workspace 存活，不随 pane 移动），`pane.report_metadata` 写 `rex_block`；失败重试两次（`not_found` 不重试），仍失败只记日志。刷新时先由 `registerIDs` 给快照里每个对象登记确定性 ID，再由 `bindRexIDs` 读 token 绑定，token 因而不能抢占别的对象的 ID；`fresh()` 只接受不早于请求时刻的快照，避免过期快照恢复已清理的绑定；创建后到首次刷新前就消失的对象由 `pending` 表在下一份快照里按原 ID 解绑。
 
 ### 7.2 hc（herdr-core）后端（`internal/backend/hc`、`pkg/hc`）
 
@@ -244,12 +247,14 @@ Go 没有虚方法，`Common` 里调用 `c.SessionView(...)` 只会调到自己�
 - **增量布局覆盖层与持久化**（`layout.go`、`backend.go`）：分屏比例、焦点、双层缩放、会话/窗口自定义顺序和浮动层保存在内存覆盖层中，刷新时用 `pruneTree` 自动剪除已退出终端并折叠单子分支。变更后防抖写入 `hc` 核心文档 `doc.set("herdrex")`（限定 `ScopeMachine` 时用 `"herdrex-" + ScopeMachine`，各实例互不覆盖），`Close` 时兜底同步刷盘。
 - **控制流与观察流分离**（`hub.go`、`data.go`）：`termHub` 为每个活跃终端维持一条控制流（`observe=false`，无观察者后空闲 30 秒回收），负责零延迟输入、PTY resize、鼠标模式追踪和 `OSC52Parser` 剪贴板提取；每个连入的 Rex `DataSource` 先发 `termstream.BlankSnapshot`，再各自开一条独立的 `hc` 观察流（`observe=true`）拿完整历史回放和首屏重绘，互不干扰已在看的客户端；程序退出时带真实退出码发送 `ChildExited`。
 - **按机器分流的文件操作与目标补全**（`files.go`、`target.go`）：`BlockFiles` 按 block 所在机器分流：本机终端 `<= 8 MiB` 的上传走 `hc terminal.put` 暂存，更大文件走 `Backend.Files`（本机或 `--remote` SSH 文件）；挂载在 `hc` 上的远端机器实现 `UploadLimit`（单文件上限 8 MiB），上传走 `terminal.put`，列目录和下载走 `machine.exec` 执行受控 shell 脚本（stdout 上限 8 MiB）。`target.resolve` 与 `target.complete` 由 `internal/backend` 从模型回答。
+- **Rex 环境与 ID 标签**（`ops.go`、`backend.go`）：新建非 viewer 终端时注入 `REX_SERVER` / `REX_SESSION` / `REX_BLOCK`（block ID 预分配），并给终端打上 `rex.block_id` 标签，会话已有绑定的 Rex ID 时还带上 `rex.session_id`；刷新时对每个 block 的这两个标签分别尝试 `Bind`，某个标签无效或冲突不会挡住后面的 block。`session.transfer_window` 把窗口移到别的会话时，把会话的 `rex.session_id` 一并改写到移入的终端。
 
 ### 7.3 tmux 后端（`internal/backend/tmux`、`pkg/tmux`）
 
 - **session 级 control hub 与保序尺寸流**（`hub.go`、`data.go`、`pkg/tmux/control.go`）：tmux 的 `%output` 只发给所属 session 的客户端，因此每个 tmux session 共用一条 `tmux -C` control client。数据流起流时先发 `termstream.BlankSnapshot`，再通过 `SubscribeAndCapture` 在同一条有序流里抓取当前屏幕（`PaneCapture` 历史行及主/备屏内容）并持续转发 `%output`；`%layout-change` 和 `%output` 在同一个有序的流里，数据流照这个顺序发 resize，程序按新尺寸画的内容总是落进同样大小的终端，输出同时经 `OSC52Parser` 提取剪贴板事件。
 - **布局解析与用户选项持久化**（`pkg/tmux/layout.go`、`pkg/tmux/types.go`、`topology.go`、`target.go`）：`pkg/tmux/layout.go` 把 tmux 原生布局串解析成嵌套分屏比例树。会话、窗口、pane 自定义标签和浮动层都存在 tmux 原生用户选项里（`@rex_session_label`、`@rex_win_key`、`@rex_label`）；每个浮动层是单独一个 tmux window 里的 pane，用 `@rex_float_parent`、`@rex_float_layer`、`@rex_float_bounds`、`@rex_float_min`、`@rex_float_z` 记录它浮在哪个窗口上及位置状态，因此重启后仍在，原生 tmux 客户端也能看到。`target.resolve`、`target.complete` 和 `session.bootstrap` 的数据票据由 `internal/backend` 的 `ResolveTargets`、`CompleteTargets`、`BootstrapTickets` 按模型回答。
 - **tmux 命令与输入优化**（`pkg/tmux/client.go`、`input.go`）：每起一个 `tmux` 进程要几十毫秒，走 SSH 更久。`WatchTopology` 运行期间，`CLIDriver` 的命令改由它的 control client 执行，结果从 `%begin`/`%end` 取。含换行的参数在 control mode 里放不进一行，仍起进程；命令没写进去连接就断了，也退回起进程。`kill-*` 关掉这个 client 自己的 session 时，tmux 先答完再让它退出，之后发出的命令得不到回答：只读的命令和 `kill-*` 这时再起进程跑一遍，`kill-*` 报找不到目标算已经关掉；其他命令不知道跑没跑过，照实报错。输入短的用 `send-keys -H` 一个键一个键地打，256 字节起改用 `set-buffer` 加 `paste-buffer -S -r` 粘贴：tmux 打 4 KiB 要约 30 ms，粘贴约 3 ms。粘贴和 tmux 自己的粘贴一样直接交给程序，pane 在 copy mode 里也一样；含 NUL 的输入放不进 tmux 字符串，仍然打键。
+- **Rex 环境与 ID 选项**（`spawn.go`、`viewers.go`）：新建 session/window/split 时预分配会话/block ID，注入 pane 的环境变量，并把 ID 写到 `@rex_session_id`（session）和 `@rex_block_id`（pane）选项，刷新时读回并绑定。`new-session -e` 会把环境变量留在 tmux session 环境里被后续 pane 继承，所以创建后立即用 `set-environment -u` 清掉本次注入的键（调用方显式传入的键保留）；viewer 的命令行包一层 `/usr/bin/env -u REX_SERVER -u REX_SESSION -u REX_BLOCK`，既不继承也不注入 Rex 环境。
 - **共享窗口尺寸仲裁**（`clients.go`）：herdrex 的 control client 带 `ignore-size`，只要有原生客户端 attach 在同一个窗口上，tmux 就忽略它的尺寸。`internal/backend/tmux/clients.go` 因此自己决定尺寸：`watchClients` 每 250ms 用 `list-clients` 读原生客户端的终端有没有焦点（`client_flags` 里的 `focused`，需要 tmux 3.3 及以上、开着 `focus-events`）和它最近一次按键或获得焦点的时间（`client_activity`，精确到秒），Rex 的输入和新尺寸记为 Rex 的使用时间。原生客户端的终端有焦点、5 分钟内用过、而且用得不比 Rex 早时，窗口归原生客户端：恢复窗口原来的 `window-size`，交还给 tmux 自己的规则；否则用 `resize-window` 把窗口固定到 Rex 要的尺寸，先记下原来的 `window-size`。所以切到 Rex.app 时原生终端失去焦点，窗口很快换成 Rex 的尺寸，切回去又换回来，两边都不用按键。终端不报告焦点时，它的客户端一直算有焦点，规则退回到「最后使用的一端」。最后一个原生客户端离开后，窗口回到 Rex 的尺寸；后端退出时恢复所有被改过的 `window-size`。Rex 对同一窗口的每个 block 分别发 resize，逐个生效会让三个 pane 的窗口连缩三次、其中两次是没人要的尺寸，所以 `ApplyBlockSize` 只记下尺寸，等这个窗口 20ms 内不再有新请求（最多等 60ms）再按所有 block 的最新尺寸改一次；`terminal.size` 会先把待改的尺寸生效。`size_changed` 由刷新时看到的 pane 实际尺寸发出，所以和数据流里的尺寸始终一致。
 
 ## 8. 一次调用的完整路径

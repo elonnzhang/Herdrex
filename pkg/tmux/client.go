@@ -478,6 +478,15 @@ func (d *CLIDriver) SetOption(ctx context.Context, scope, target, key, val strin
 	return err
 }
 
+func (d *CLIDriver) UnsetEnvironment(ctx context.Context, sessionID string, keys ...string) error {
+	for _, k := range keys {
+		if _, err := d.run(ctx, "set-environment", "-t", sessionID, "-u", k); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (d *CLIDriver) NewWindow(ctx context.Context, p SpawnParams) (SpawnResult, error) {
 	args := []string{"new-window", "-P", "-F", spawnFormat, "-t", p.SessionID + ":"}
 	if p.Detached {

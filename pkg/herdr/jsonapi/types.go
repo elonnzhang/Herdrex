@@ -27,6 +27,9 @@ type Workspace struct {
 	ActiveTabID string `json:"active_tab_id"` // the tab the workspace shows
 	Focused     bool   `json:"focused"`
 	AgentStatus string `json:"agent_status"`
+	// Tokens are the metadata tokens clients reported with
+	// workspace.report_metadata. Herdr forgets them when it restarts.
+	Tokens map[string]string `json:"tokens,omitempty"`
 }
 
 // Tab is one tab in a snapshot.

@@ -52,8 +52,8 @@ func ValidRexID(kind, id string) bool {
 	if !ok || rest == "" {
 		return false
 	}
-	_, err := uuid.Parse(rest)
-	return err == nil
+	u, err := uuid.Parse(rest)
+	return err == nil && u.String() == rest
 }
 
 // NewRex returns a fresh time-ordered Rex id (UUIDv7) for kind, suitable for
@@ -64,7 +64,9 @@ func (i *IDs) NewRex(kind string) string {
 
 // Bind associates native of kind with a pre-allocated or persisted Rex id.
 // It ignores invalid ids and refuses to hijack a Rex id already bound to a
-// different native object.
+// different native object. A native object keeps the first id bound to it:
+// binding it again to another id fails, so a conflicting report cannot
+// redirect its id later.
 func (i *IDs) Bind(kind, native, rexID string) bool {
 	if native == "" || !ValidRexID(kind, rexID) {
 		return false
@@ -75,18 +77,27 @@ func (i *IDs) Bind(kind, native, rexID string) bool {
 		i.mu.RUnlock()
 		return true
 	}
+	_, alreadyBound := i.bound[key]
 	i.mu.RUnlock()
+	if alreadyBound {
+		return false
+	}
 	i.mu.Lock()
 	defer i.mu.Unlock()
+	if cur, ok := i.bound[key]; ok {
+		return cur == rexID && i.rev[rexID] == native
+	}
 	if prev, ok := i.rev[rexID]; ok && prev != native {
 		return false
 	}
-	if old, ok := i.bound[key]; ok && old != rexID {
-		if i.rev[old] == native {
-			delete(i.rev, old)
+	// Drop the deterministic id Rex gave this native before it was bound, so
+	// that old id no longer resolves to it.
+	if fwd, ok := i.forward[key]; ok {
+		if i.rev[fwd] == native {
+			delete(i.rev, fwd)
 		}
+		delete(i.forward, key)
 	}
-	delete(i.forward, key)
 	i.bound[key] = rexID
 	i.rev[rexID] = native
 	return true
@@ -118,6 +129,27 @@ func (i *IDs) Unbind(kind, native string) {
 	}
 	delete(i.forward, key)
 	i.mu.Unlock()
+}
+
+// UnbindIf removes the binding of native of kind only when it is still
+// rexID, so a delayed cleanup never drops a newer binding of the same object.
+func (i *IDs) UnbindIf(kind, native, rexID string) bool {
+	if native == "" || rexID == "" {
+		return false
+	}
+	key := objectID{kind, native}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	old, ok := i.bound[key]
+	if !ok || old != rexID {
+		return false
+	}
+	delete(i.bound, key)
+	if i.rev[old] == native {
+		delete(i.rev, old)
+	}
+	delete(i.forward, key)
+	return true
 }
 
 // Rex returns the Rex id of the native object of a kind, such as "block".

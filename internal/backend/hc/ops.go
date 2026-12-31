@@ -294,10 +294,9 @@ func (b *Backend) spawnTerminalFull(ctx context.Context, machine, sessionID stri
 	if b.rexEnvEnabled() && spec.labels[labelFlavor] != rex.ViewerFlavor {
 		preBlockID = b.IDs.NewRex("block")
 		runEnv = backend.InjectRexEnv(runEnv, backend.RexEnv{
-			Server:     b.rexServer(machine),
-			SessionID:  sessionID,
-			BlockID:    preBlockID,
-			ProgramVer: b.Version,
+			Server:    b.rexServer(machine),
+			SessionID: sessionID,
+			BlockID:   preBlockID,
 		})
 		if runLabels == nil {
 			runLabels = map[string]string{}
@@ -737,7 +736,14 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 	var preSpawnAddr, preSpawnWinToken, preSpawnWinKey, preSpawnCWD string
 	var preSpawnLabels map[string]string
 	reservedKey := ""
+	created := false
 	defer func() {
+		// Release our own binding before freeing the reservation, so a
+		// concurrent create that takes over the session key cannot lose the
+		// binding it has just made.
+		if !created && boundSessionID != "" {
+			b.IDs.UnbindIf("session", sessKey, boundSessionID)
+		}
 		if reservedKey != "" {
 			b.mu.Lock()
 			if b.creatingSess[reservedKey] <= 1 {
@@ -826,11 +832,12 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 			b.IDs.Bind("session", sessKey, boundSessionID)
 		}
 		if err := b.HC.SetLabels(ctx, addr0, "rex.session="+rexSessionVal, "rex.creating="); err != nil {
-			if boundSessionID != "" {
-				b.IDs.Unbind("session", sessKey)
-			}
 			b.IDs.Unbind("block", addr0)
-			b.killSpawned(ctx, addr0)
+			// Clean up even when the request that spawned the terminal was
+			// cancelled: otherwise a hidden terminal stays alive.
+			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackTimeout)
+			b.killSpawned(cctx, addr0)
+			cancel()
 			return nil, hcError(err)
 		}
 		preSpawnAddr = addr0
@@ -899,9 +906,6 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 			rb.addrs = append(rb.addrs, spawnedAddr{winKey, a})
 		}
 		if err != nil {
-			if boundSessionID != "" {
-				b.IDs.Unbind("session", sessKey)
-			}
 			b.rollbackSpawns(ctx, rb)
 			return nil, err
 		}
@@ -914,6 +918,7 @@ func (b *Backend) SessionCreate(ctx context.Context, c *server.Client, p *backen
 			Revision: rev,
 		})
 	}
+	created = true
 	b.scheduleDocSave()
 	return &backend.SessionCreateResult{
 		SessionID:      sid,

@@ -29,13 +29,21 @@ func (b *Backend) herdrID(rexID, kind string) (string, error) {
 	return "", rex.NewError(code, "unknown "+kind+" "+rexID, 404)
 }
 
-// fresh reloads the snapshot and registers every id in it.
+// fresh reloads the snapshot and registers every id in it. A snapshot older
+// than the one a refresh already committed is stale: it registers nothing and
+// cannot revive bindings that refresh cleaned.
 func (b *Backend) fresh(ctx context.Context) (*jsonapi.Snapshot, error) {
+	asked := b.since()
 	s, err := b.H.Snapshot(ctx)
 	if err != nil {
 		return nil, err
 	}
-	b.registerIDs(s)
+	b.refreshMu.Lock()
+	if cur := b.indexed(); cur == nil || cur.asked <= asked {
+		b.registerIDs(s)
+		b.bindRexIDs(s)
+	}
+	b.refreshMu.Unlock()
 	return s, nil
 }
 

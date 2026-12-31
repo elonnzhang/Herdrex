@@ -224,6 +224,10 @@ herdrex rex uninstall
 
 这些动作调用的命令也可以单独使用:`herdrex ls [--json]` 列出本机正在运行的桥接，包含运行模式是前台还是后台 daemon（JSON 中为 `"daemon": true|false`，表格中为 `MODE` 列；每个桥接记录在 `$XDG_STATE_HOME/herdrex/bridges` 下），`herdrex restart [PID... | --all]` 用当前二进制重启后台 `--daemon` 桥接，`herdrex stop PID... | --all` 像 Ctrl+C 一样停止它们，`herdrex rex hc ls [--all] | focus TERMINAL | rm TERMINAL... | prune` 则用来查看、聚焦跳转或清理运行中 `herdrex hc` 桥接上的终端（未启动 `herdrex hc` 时直接报错提示）。
 
+## 新建终端的 Rex 环境变量
+
+通过桥接新建的终端（viewer 除外）会带上 `REX_SERVER`、`REX_SESSION`、`REX_BLOCK`，终端里直接运行 `rex` 命令就能连到桥接，不用再加 `-S`。新建时在 `env` 里显式设置的变量优先，`TERM_PROGRAM` 保留各后端自己的值。block 的 ID 是预分配的，经桥接新建的会话也有预分配的 ID，都与 Rex 返回的 ID 一致，并持久化在后端里（Herdr metadata token、hc 终端标签、tmux 用户选项），桥接重启后不变。
+
 ## 通知
 
 pane 里的 agent 需要处理(blocked)或完成(done)时,桥接给 Rex.app 发 `desktop_notification`,由 Rex.app 弹系统通知。`--notify=false` 关闭。

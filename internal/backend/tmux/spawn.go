@@ -4,10 +4,12 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"log"
 	"math"
 	"net/url"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/elonnzhang/herdrex/internal/backend"
 	"github.com/elonnzhang/herdrex/pkg/rex"
@@ -23,6 +25,7 @@ type spawnSpec struct {
 	theme        map[string]any
 	size         *backend.Size
 	initialInput string
+	viewer       bool // a herdrex view process, which gets no Rex env or ids
 }
 
 const defaultRemotePATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -223,79 +226,115 @@ func (b *Backend) rexServer() string {
 	return backend.LocalRexServer(b.Listeners)
 }
 
-func (b *Backend) spawnSession(ctx context.Context, np tmuxctl.SpawnParams) (tmuxctl.SpawnResult, error) {
-	if !b.rexEnvEnabled() {
+func (b *Backend) spawnSession(ctx context.Context, np tmuxctl.SpawnParams, viewer bool) (tmuxctl.SpawnResult, error) {
+	if !b.rexEnvEnabled() || viewer {
 		return b.D.NewSession(ctx, np)
 	}
 	preSID := b.IDs.NewRex("session")
 	preBID := b.IDs.NewRex("block")
+	origEnv := np.Env
 	np.Env = backend.InjectRexEnv(np.Env, backend.RexEnv{
-		Server:     b.rexServer(),
-		SessionID:  preSID,
-		BlockID:    preBID,
-		ProgramVer: b.Version,
+		Server:    b.rexServer(),
+		SessionID: preSID,
+		BlockID:   preBID,
 	})
 	b.transferMu.Lock()
 	res, err := b.D.NewSession(ctx, np)
 	if err == nil {
 		b.IDs.Bind("session", res.SessionID, preSID)
 		b.IDs.Bind("block", res.PaneID, preBID)
+		b.noteBinding("session", res.SessionID, preSID)
+		b.noteBinding("block", res.PaneID, preBID)
 	}
 	b.transferMu.Unlock()
 	if err != nil {
 		return res, err
 	}
-	_ = b.D.SetOption(ctx, "session", res.SessionID, "@rex_session_id", preSID)
-	_ = b.D.SetOption(ctx, "pane", res.PaneID, "@rex_block_id", preBID)
+	b.clearRexSessionEnv(ctx, res.SessionID, origEnv)
+	b.setRexOption(ctx, "session", res.SessionID, "@rex_session_id", preSID)
+	b.setRexOption(ctx, "pane", res.PaneID, "@rex_block_id", preBID)
 	return res, nil
 }
 
-func (b *Backend) spawnWindow(ctx context.Context, sessionID string, np tmuxctl.SpawnParams) (tmuxctl.SpawnResult, error) {
-	if !b.rexEnvEnabled() || sessionID == "" {
+// rexEnvKeys are the variables InjectRexEnv adds.
+var rexEnvKeys = []string{"REX_SERVER", "REX_SESSION", "REX_BLOCK"}
+
+// clearRexSessionEnv removes the Rex variables InjectRexEnv added for the
+// session's first pane from the tmux session environment. new-session stores
+// -e values in the session environment, which every later window, split and
+// viewer in the session would inherit. Variables the caller set explicitly in
+// origEnv stay.
+func (b *Backend) clearRexSessionEnv(ctx context.Context, sessionID string, origEnv map[string]string) {
+	var keys []string
+	for _, k := range rexEnvKeys {
+		if _, ok := origEnv[k]; !ok {
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) == 0 {
+		return
+	}
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := b.D.UnsetEnvironment(cctx, sessionID, keys...); err != nil {
+		log.Printf("tmux: clear Rex env on session %s: %v", sessionID, err)
+	}
+}
+
+func (b *Backend) spawnWindow(ctx context.Context, sessionID string, np tmuxctl.SpawnParams, viewer bool) (tmuxctl.SpawnResult, error) {
+	if !b.rexEnvEnabled() || sessionID == "" || viewer {
 		return b.D.NewWindow(ctx, np)
 	}
 	preBID := b.IDs.NewRex("block")
 	np.Env = backend.InjectRexEnv(np.Env, backend.RexEnv{
-		Server:     b.rexServer(),
-		SessionID:  sessionID,
-		BlockID:    preBID,
-		ProgramVer: b.Version,
+		Server:    b.rexServer(),
+		SessionID: sessionID,
+		BlockID:   preBID,
 	})
 	b.transferMu.Lock()
 	res, err := b.D.NewWindow(ctx, np)
 	if err == nil {
 		b.IDs.Bind("block", res.PaneID, preBID)
+		b.noteBinding("block", res.PaneID, preBID)
 	}
 	b.transferMu.Unlock()
 	if err != nil {
 		return res, err
 	}
-	_ = b.D.SetOption(ctx, "pane", res.PaneID, "@rex_block_id", preBID)
+	b.setRexOption(ctx, "pane", res.PaneID, "@rex_block_id", preBID)
 	return res, nil
 }
 
-func (b *Backend) spawnSplit(ctx context.Context, sessionID string, np tmuxctl.SpawnParams) (tmuxctl.SpawnResult, error) {
-	if !b.rexEnvEnabled() || sessionID == "" {
+func (b *Backend) spawnSplit(ctx context.Context, sessionID string, np tmuxctl.SpawnParams, viewer bool) (tmuxctl.SpawnResult, error) {
+	if !b.rexEnvEnabled() || sessionID == "" || viewer {
 		return b.D.SplitWindow(ctx, np)
 	}
 	preBID := b.IDs.NewRex("block")
 	np.Env = backend.InjectRexEnv(np.Env, backend.RexEnv{
-		Server:     b.rexServer(),
-		SessionID:  sessionID,
-		BlockID:    preBID,
-		ProgramVer: b.Version,
+		Server:    b.rexServer(),
+		SessionID: sessionID,
+		BlockID:   preBID,
 	})
 	b.transferMu.Lock()
 	res, err := b.D.SplitWindow(ctx, np)
 	if err == nil {
 		b.IDs.Bind("block", res.PaneID, preBID)
+		b.noteBinding("block", res.PaneID, preBID)
 	}
 	b.transferMu.Unlock()
 	if err != nil {
 		return res, err
 	}
-	_ = b.D.SetOption(ctx, "pane", res.PaneID, "@rex_block_id", preBID)
+	b.setRexOption(ctx, "pane", res.PaneID, "@rex_block_id", preBID)
 	return res, nil
+}
+
+// setRexOption persists a bound Rex id on the tmux server so a restarted
+// bridge takes it up again.
+func (b *Backend) setRexOption(ctx context.Context, scope, target, name, value string) {
+	if err := b.D.SetOption(ctx, scope, target, name, value); err != nil {
+		log.Printf("tmux: set %s on %s %s: %v", name, scope, target, err)
+	}
 }
 
 // fillLayout populates a Rex layout from the pane addr, which takes the first
@@ -352,7 +391,7 @@ func (b *Backend) fillLayout(ctx context.Context, c *server.Client, sessionID, a
 	p.TargetPane = addr
 	p.Horizontal = sp.Str("direction") == "horizontal"
 	p.Percent = splitPercent(ratio, "after")
-	res, err := b.spawnSplit(ctx, sessionID, p)
+	res, err := b.spawnSplit(ctx, sessionID, p, spec.viewer)
 	if err != nil {
 		return nil, nil, []spawnSpec{spec}, tmuxError(err)
 	}

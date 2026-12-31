@@ -6,15 +6,17 @@ import (
 	"strings"
 )
 
-var tailscaleCGNAT = netip.MustParsePrefix("100.64.0.0/10")
+var (
+	tailscaleCGNAT = netip.MustParsePrefix("100.64.0.0/10")
+	tailscaleV6    = netip.MustParsePrefix("fd7a:115c:a1e0::/48")
+)
 
 // RexEnv holds the Rex terminal environment variables injected into panes
 // created through a bridge.
 type RexEnv struct {
-	Server     string // REX_SERVER (empty when unreachable from the pane's host)
-	SessionID  string // REX_SESSION
-	BlockID    string // REX_BLOCK
-	ProgramVer string // TERM_PROGRAM_VERSION (paired with TERM_PROGRAM=rex)
+	Server    string // REX_SERVER (empty when unreachable from the pane's host)
+	SessionID string // REX_SESSION
+	BlockID   string // REX_BLOCK
 }
 
 // LocalRexServer picks the URL a process on this machine should use in
@@ -54,8 +56,9 @@ func LocalRexServer(listeners []Listener) string {
 // the bridge only listens locally (loopback or Unix socket).
 //
 // It prefers an admitted non-loopback primary listener (such as --ts or --lan
-// with --allow), then any Tailscale listener (100.64.0.0/10, which is always
-// admitted even when --allow-for keeps primary on loopback).
+// with --allow), then any Tailscale listener (100.64.0.0/10 or
+// fd7a:115c:a1e0::/48, which is always admitted even when --allow-for keeps
+// primary on loopback).
 func RemoteRexServer(listeners []Listener) string {
 	for _, l := range listeners {
 		if !Val(l.Primary) {
@@ -66,7 +69,7 @@ func RemoteRexServer(listeners []Listener) string {
 		}
 	}
 	for _, l := range listeners {
-		if ap, ok := tcpAddrPort(l); ok && tailscaleCGNAT.Contains(ap.Addr()) {
+		if ap, ok := tcpAddrPort(l); ok && (tailscaleCGNAT.Contains(ap.Addr()) || tailscaleV6.Contains(ap.Addr())) {
 			return "http://" + ap.String()
 		}
 	}
@@ -74,7 +77,7 @@ func RemoteRexServer(listeners []Listener) string {
 }
 
 func tcpAddrPort(l Listener) (netip.AddrPort, bool) {
-	if l.Transport != "tcp" {
+	if l.Transport != "tcp" && l.Transport != "tailscale" {
 		return netip.AddrPort{}, false
 	}
 	ep := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(l.Endpoint), "http://"), "https://")
@@ -82,7 +85,7 @@ func tcpAddrPort(l Listener) (netip.AddrPort, bool) {
 	if err != nil {
 		return netip.AddrPort{}, false
 	}
-	return ap, true
+	return netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port()), true
 }
 
 func listenerURL(l Listener) string {
@@ -103,10 +106,11 @@ func listenerURL(l Listener) string {
 }
 
 // InjectRexEnv returns a copy of env with Rex terminal variables added
-// (TERM_PROGRAM, TERM_PROGRAM_VERSION, REX_SERVER, REX_SESSION, REX_BLOCK),
-// preserving any values the caller already set explicitly.
+// (REX_SERVER, REX_SESSION, REX_BLOCK), preserving any values the caller
+// already set explicitly. TERM_PROGRAM is left alone: each backend publishes
+// its own.
 func InjectRexEnv(env map[string]string, re RexEnv) map[string]string {
-	out := make(map[string]string, len(env)+5)
+	out := make(map[string]string, len(env)+3)
 	maps.Copy(out, env)
 	put := func(k, v string) {
 		if v == "" {
@@ -116,8 +120,6 @@ func InjectRexEnv(env map[string]string, re RexEnv) map[string]string {
 			out[k] = v
 		}
 	}
-	put("TERM_PROGRAM", "rex")
-	put("TERM_PROGRAM_VERSION", re.ProgramVer)
 	put("REX_SERVER", re.Server)
 	put("REX_SESSION", re.SessionID)
 	put("REX_BLOCK", re.BlockID)
@@ -127,7 +129,7 @@ func InjectRexEnv(env map[string]string, re RexEnv) map[string]string {
 // InjectRexEnvAny is InjectRexEnv for backends whose spawn RPC takes
 // map[string]any env maps (such as Herdr).
 func InjectRexEnvAny(env map[string]any, re RexEnv) map[string]any {
-	out := make(map[string]any, len(env)+5)
+	out := make(map[string]any, len(env)+3)
 	maps.Copy(out, env)
 	put := func(k, v string) {
 		if v == "" {
@@ -137,8 +139,6 @@ func InjectRexEnvAny(env map[string]any, re RexEnv) map[string]any {
 			out[k] = v
 		}
 	}
-	put("TERM_PROGRAM", "rex")
-	put("TERM_PROGRAM_VERSION", re.ProgramVer)
 	put("REX_SERVER", re.Server)
 	put("REX_SESSION", re.SessionID)
 	put("REX_BLOCK", re.BlockID)
